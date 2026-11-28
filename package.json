@@ -1,6 +1,6 @@
 {
   "name": "cultpodcasts-api",
-  "version": "2.24.5",
+  "version": "2.25.1",
   "private": true,
   "scripts": {
     "deploy": "wrangler deploy",
