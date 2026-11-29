@@ -1420,6 +1420,32 @@ export const episodeFilmMoveResponseSchema = z.object({
 });
 
 /**
+ * EpisodeMergeRequest — RedditPodcastPoster Api.Dtos.EpisodeMergeRequest (POST episode/{podcastId}/{episodeId}/merge, RPP #1471).
+ */
+export const episodeMergeRequestSchema = z.object({
+	sourceEpisodeIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("One or more same-podcast episode ids to merge into the path target episode.")
+});
+
+/**
+ * EpisodeMergeResponse — command outcome (not the episode read model). GET the target episode after Accepted.
+ * `mergedSourceEpisodeIds` is omitted on failureIndexing 500s (sources kept).
+ */
+export const episodeMergeResponseSchema = z.object({
+	targetEpisodeId: z.string().uuid().optional().nullable().describe("The path target episode id."),
+	mergedSourceEpisodeIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("Source episode ids retired by an Accepted merge. Omitted on failureIndexing 500s."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional()
+});
+
+/**
  * FilmCreateRequest — RedditPodcastPoster Api.Dtos.FilmCreateRequest (POST /film, RPP #1413). Every field is optional
  * here; Azure refuses a body with no ids and no title (400) and validates the id formats.
  */
