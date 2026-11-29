@@ -226,6 +226,7 @@ const curatePaths = [
 	"post /tvshowepisode/{id}/publish",
 	"post /film",
 	"post /episode/{podcastId}/{episodeId}/film",
+	"post /episode/{podcastId}/{episodeId}/merge",
 	"post /episode/{podcastId}/{episodeId}/trailer",
 	"post /episode/{podcastId}/{episodeId}/tvshow-trailer",
 	"post /episode/{podcastId}/{episodeId}/youtube-alternate",
