@@ -61,6 +61,7 @@ import {
 	PreviewPodcastBacklogByNameRoute,
 	IndexTvShowRoute,
 	MoveEpisodeToFilmRoute,
+	MergeEpisodeRoute,
 	MoveEpisodeToNewsRoute,
 	MoveEpisodeToTvShowRoute,
 	MoveNewsOrganisationReportsRoute,
@@ -199,6 +200,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("patch", "/episode/:podcastId/:episodeId", UpdatePodcastEpisodeRoute);
 	add("delete", "/episode/:podcastId/:episodeId", DeletePodcastEpisodeRoute);
 	add("post", "/episode/:podcastId/:episodeId/film", MoveEpisodeToFilmRoute);
+	add("post", "/episode/:podcastId/:episodeId/merge", MergeEpisodeRoute);
 	add("post", "/episode/:podcastId/:episodeId/trailer", AttachEpisodeAsTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow-trailer", AttachEpisodeAsTvShowTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/youtube-alternate", AttachEpisodeYouTubeAlternateRoute);

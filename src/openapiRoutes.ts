@@ -142,6 +142,8 @@ import {
 	episodeFilmMoveRequestSchema,
 	podcastEpisodeFilmMoveRequestSchema,
 	episodeFilmMoveResponseSchema,
+	episodeMergeRequestSchema,
+	episodeMergeResponseSchema,
 	filmCreateRequestSchema,
 	filmCreateResponseSchema,
 	episodeTrailerAttachRequestSchema,
@@ -244,6 +246,7 @@ import { getPodcastKindTransferStatus } from "./getPodcastKindTransferStatus";
 import { transferPodcastKind } from "./transferPodcastKind";
 import { createFilm } from "./createFilm";
 import { moveEpisodeToFilm } from "./moveEpisodeToFilm";
+import { mergeEpisode } from "./mergeEpisode";
 import { attachEpisodeAsTrailer } from "./attachEpisodeAsTrailer";
 import { attachEpisodeAsTvShowTrailer } from "./attachEpisodeAsTvShowTrailer";
 import { attachEpisodeYouTubeAlternate } from "./attachEpisodeYouTubeAlternate";
@@ -1133,6 +1136,27 @@ export const MoveEpisodeToFilmRoute = createOpenApiRoute(moveEpisodeToFilm, {
             409: { description: "Another film already has the name; with filmId, the film already has a different Spotify, Apple or other non-YouTube link for one of the episode's services (filmId names it)", ...contentJson(episodeFilmMoveResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const MergeEpisodeRoute = createOpenApiRoute(mergeEpisode, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Episodes],
+        summary: "Merge duplicate podcast episodes into one target",
+        description:
+            "Curator command (RPP #1471). Merges one or more same-podcast source episodes into the path target via service-link move. " +
+            "Hard service-link conflicts are 409. Search upsert of the target then search-delete/hard-delete of sources; a failed search step keeps sources (`failureIndexing`) and a re-send resumes. " +
+            "CQRS: the 202 body is a command outcome only — GET the target episode for the read model.",
+        request: { params: podcastIdAndEpisodeParam, body: jsonBody(episodeMergeRequestSchema) },
+        responses: {
+            202: { description: "Merged (command outcome; GET the target episode). `mergedSourceEpisodeIds` lists retired sources.", ...contentJson(episodeMergeResponseSchema) },
+            400: { description: "Missing/empty sourceEpisodeIds, held/removed target or source, or sources not in the same podcast", ...contentJson(errorSchema) },
+            409: { description: "A source and the target (or accumulated planned target) both have a conflicting Spotify, Apple, YouTube or other link", ...contentJson(episodeMergeResponseSchema) },
+            500: { description: "Search upsert/delete failed (`failureIndexing: true`); sources kept, re-send resumes. `mergedSourceEpisodeIds` omitted.", ...contentJson(episodeMergeResponseSchema) },
+            ...notFoundResponse,
             ...authResponses
         }
     }
