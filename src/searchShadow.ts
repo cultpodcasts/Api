@@ -283,17 +283,12 @@ class ShadowTimeout extends Error {
 	}
 }
 
-/**
- * Query the D1 search Worker with the same rewritten body Azure just saw, then log a compact
- * comparison. Never throws: waitUntil work must not surface as an unhandled rejection.
- * The caller's Azure result is already on its way to the client.
- */
-/** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time from {@link started}. */
+/** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time for this attempt only. */
 async function fetchShadowD1Once(
 	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN">,
-	timeoutMs: number,
-	started: number
+	timeoutMs: number
 ): Promise<SearchEngineSnapshot> {
+	const started = Date.now();
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const timedOut = new Promise<never>((_, reject) => {
@@ -345,18 +340,24 @@ async function fetchShadowD1Once(
 	}
 }
 
+/**
+ * Query the D1 search Worker with the same rewritten body Azure just saw, then log a compact
+ * comparison. Never throws: waitUntil work must not surface as an unhandled rejection.
+ * The caller's Azure result is already on its way to the client.
+ */
 export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShadowLog> {
 	const write = args.log ?? ((payload: SearchShadowLog) => console.info(payload));
-	const started = Date.now();
 	const timeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
 	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
 	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
 	// One retry on timeout only (Api#334): soak week of 23–29 Nov was 100% browse timeouts.
+	// Final d1.latencyMs is the last attempt only (not cumulative), so a successful retry does not
+	// poison soak SLO 1 (D1 p95 among bothOk samples).
 	let attempts = 1;
-	let d1 = await fetchShadowD1Once(args, timeoutMs, started);
+	let d1 = await fetchShadowD1Once(args, timeoutMs);
 	if (d1.error === "timeout") {
 		attempts = 2;
-		d1 = await fetchShadowD1Once(args, timeoutMs, started);
+		d1 = await fetchShadowD1Once(args, timeoutMs);
 	}
 	const overlap = compareSearchSnapshots(args.azure.topIds, d1.topIds, args.topN);
 	const payload: SearchShadowLog = {

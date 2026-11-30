@@ -17,10 +17,14 @@ flowchart TD
   API --> S{"searchShadowEnabled = true and random draw under searchShadowSampleRate 0.1?"}
   S -- "no, 90%" --> X["Nothing else happens"]
   S -- "yes, 10%" --> W["ctx.waitUntil: send the same query to the D1 search Worker via SEARCH binding"]
-  W --> T{"D1 answers within searchShadowTimeoutMs 3000 ms?"}
-  T -- yes --> C["Compare first searchShadowTopN 10 result ids, Azure vs D1"]
-  T -- no --> TO["Abort, log d1.error = timeout, count as D1 unavailable"]
+  W --> T1{"D1 answers within searchShadowTimeoutMs 3000 ms?"}
+  T1 -- yes --> C["Compare first searchShadowTopN 10 result ids, Azure vs D1; attempts = 1"]
+  T1 -- no --> R1["Abort attempt 1; retry once"]
+  R1 --> T2{"Second attempt answers within timeout?"}
+  T2 -- yes --> C2["Compare top ids; attempts = 2; d1.latencyMs = second attempt only"]
+  T2 -- no --> TO["Abort; log d1.error = timeout, attempts = 2, count as D1 unavailable"]
   C --> L["One 'search shadow' log line in Workers Observability"]
+  C2 --> L
   TO --> L
   L --> SLO["Soak: 7 consecutive days meeting every SLO, RPP #1316"]
 ```
@@ -30,16 +34,18 @@ flowchart TD
 | `searchShadowEnabled` | `"true"` | On/off kill switch. `"false"` (or a rate of `"0"`) stops the sampler. |
 | `searchShadowSampleRate` | `"0.1"` | 1 in 10 production searches is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
-| `searchShadowTimeoutMs` | `"3000"` | Abort the D1 call after 3 seconds. A timeout is logged as `d1.error = "timeout"` and counted as D1 unavailable (`slo.d1Unavailable = true`). Allowed range: 100–30000. |
+| `searchShadowTimeoutMs` | `"3000"` | Per-attempt abort after 3 seconds. On timeout the api Worker retries **once** (Api #334); waitUntil may therefore spend up to 2× this budget. A sample that still times out after the retry is logged as `d1.error = "timeout"` and counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
 These settings, including the kill switch, only take effect after Jon's manual production `api` deploy (`npm run deploy`). Merging to `main` alone does not deploy `api` (`docs/workers-builds-deploy.md`).
 
 - The api Worker samples production `POST /search` requests when the switch is on (see the table). Preview and local stay off.
 - Each sampled request sends the same rewritten body to the D1 search Worker over the `SEARCH`
   binding, on `ctx.waitUntil`. Azure is still the result users get, and their latency is unchanged.
-- Each sample logs one line, `message = "search shadow"`, on the **`api`** Worker.
-- A timed-out D1 call is still logged, with `d1.error = "timeout"`, no `d1.status` and `slo.d1Unavailable = true`.
-  A hung D1 therefore counts against availability instead of disappearing from the log.
+- Each sample logs one line, `message = "search shadow"`, on the **`api`** Worker, including `attempts` (1 or 2).
+- A timed-out D1 call is retried once. If both attempts time out, the sample is still logged with
+  `d1.error = "timeout"`, no `d1.status`, `attempts = 2`, and `slo.d1Unavailable = true`. A hung D1
+  therefore counts against availability instead of disappearing from the log. A successful retry is
+  available (`slo.d1Unavailable = false`); its `d1.latencyMs` is only the second attempt.
 - **Kill switch:** set `searchShadowEnabled` to `"false"`, or the rate to `"0"`, then deploy production `api` as above.
 
 ## The soak

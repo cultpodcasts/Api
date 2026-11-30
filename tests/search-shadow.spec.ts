@@ -271,38 +271,49 @@ describe("runSearchShadow timeout", () => {
 	});
 
 	it("retries once after a timeout and records the successful second attempt as available", async () => {
-		let calls = 0;
-		const fetcher = {
-			fetch: vi.fn((_url: string, init?: RequestInit) => {
-				calls += 1;
-				if (calls === 1) {
-					return new Promise<Response>(() => {});
-				}
-				return Promise.resolve(
-					new Response(JSON.stringify(azureDoc(["a"], 1)), {
-						status: 200,
-						headers: { "content-type": "application/json" }
-					})
-				);
-			})
-		} as unknown as Fetcher;
+		vi.useFakeTimers();
+		try {
+			let calls = 0;
+			const fetcher = {
+				fetch: vi.fn((_url: string, _init?: RequestInit) => {
+					calls += 1;
+					if (calls === 1) {
+						return new Promise<Response>(() => {});
+					}
+					return Promise.resolve(
+						new Response(JSON.stringify(azureDoc(["a"], 1)), {
+							status: 200,
+							headers: { "content-type": "application/json" }
+						})
+					);
+				})
+			} as unknown as Fetcher;
 
-		const payload = await runSearchShadow({
-			fetcher,
-			url: "https://search/indexes/test/docs/search",
-			requestBody: "{}",
-			azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
-			topN: 10,
-			timeoutMs: 20,
-			log: () => {}
-		});
+			const pending = runSearchShadow({
+				fetcher,
+				url: "https://search/indexes/test/docs/search",
+				requestBody: "{}",
+				azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+				topN: 10,
+				timeoutMs: 20,
+				log: () => {}
+			});
+			// First attempt hits the 20ms abort; second attempt resolves without further time advance.
+			await vi.advanceTimersByTimeAsync(20);
+			const payload = await pending;
 
-		expect(fetcher.fetch).toHaveBeenCalledTimes(2);
-		expect(payload.attempts).toBe(2);
-		expect(payload.d1.error).toBeUndefined();
-		expect(payload.d1.status).toBe(200);
-		expect(payload.slo.d1Unavailable).toBe(false);
-		expect(payload.slo.d1Ok).toBe(true);
+			expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+			expect(payload.attempts).toBe(2);
+			expect(payload.d1.error).toBeUndefined();
+			expect(payload.d1.status).toBe(200);
+			// Per-attempt clock: successful retry must not include the timed-out first attempt.
+			expect(payload.d1.latencyMs).toBeLessThan(20);
+			expect(payload.slo.d1Unavailable).toBe(false);
+			expect(payload.slo.d1Ok).toBe(true);
+			expect(payload.slo.bothOk).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
