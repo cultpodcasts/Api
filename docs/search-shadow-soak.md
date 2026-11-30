@@ -152,6 +152,12 @@ would sit behind the same cache.
 `slo.d1Ok = false`. On the search Worker (`$metadata.service = "search"`), D1 failures log
 `$metadata.message = "search: D1 failure"`.
 
+**Error-class breakdown (Analytics Engine `search_shadow`):** group unavailable samples by
+`blob1` (queryKind), `blob3` (d1.status), `blob4` (d1.error). Week of 23–29 Nov 2026 was
+**100% browse + `timeout`** (Api #334). The api Worker retries the shadow D1 call **once** on
+timeout; `attempts` on the `search shadow` log is 1 or 2. **Final** `slo.d1Unavailable` still
+drives this SLO (a successful retry counts as available).
+
 ### 3. `soak 3 counts`
 
 ```json
