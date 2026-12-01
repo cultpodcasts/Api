@@ -10,11 +10,13 @@ import {
 	SearchErrorClass,
 	SearchRoute,
 	d1PrimaryIsRetriable,
+	d1PrimaryRetryDelayMs,
 	d1SearchFetchErrorMessage,
 	d1SearchFetcher,
 	extractSearchErrorMessage,
 	fetchD1Search,
 	parseSearchPrimaryConfig,
+	sleepMs,
 	type D1SearchFetchFailure
 } from "./searchEngine";
 import { searchLogCollector } from "./searchLogCollector";
@@ -420,7 +422,8 @@ function d1PrimaryGiveUp(
  * When searchPrimaryEngine is d1, the selected D1 Worker is the only served engine
  * (never Azure). Each attempt uses {@link SEARCH_PRIMARY_TIMEOUT_MS} via
  * {@link fetchD1Search}. Transient failures (timeout, thrown fetch, HTTP 5xx) are
- * retried once ({@link SEARCH_PRIMARY_MAX_ATTEMPTS}); 400 and other 4xx are not.
+ * retried once ({@link SEARCH_PRIMARY_MAX_ATTEMPTS}) after
+ * {@link d1PrimaryRetryDelayMs} (SP-3.3); 400 and other 4xx are not.
  * After that: 504 on timeout, 502 otherwise, both as `UpstreamSearchError` stamped
  * `@search.engine` d1. D1 4xx responses are forwarded (429 includes `Retry-After`).
  */
@@ -445,6 +448,7 @@ async function tryServeD1Primary(
 		}
 		lastFailure = result;
 		if (d1PrimaryIsRetriable(result) && attempt < SEARCH_PRIMARY_MAX_ATTEMPTS) {
+			await sleepMs(d1PrimaryRetryDelayMs(result));
 			continue;
 		}
 		if (result.error === D1SearchFetchError.Status && !d1PrimaryIsRetriable(result)) {

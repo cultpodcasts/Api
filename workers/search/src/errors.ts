@@ -38,6 +38,13 @@ export const SERVICE_UNAVAILABLE = {
 	error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." }
 } as const;
 
+/**
+ * Hint for callers (api Worker D1 primary retry, SP-3.3) when D1 reports overload.
+ * Kept short of the ~10s overload window so a single retry can land after pressure eases
+ * without holding the request for the full window.
+ */
+export const D1_OVERLOAD_RETRY_AFTER_SECONDS = "2";
+
 export function classifyD1Error(message: string): SearchWorkerErrorClass {
 	if (/overloaded|too many resources consumed|too many requests queued/i.test(message)) {
 		return SearchWorkerErrorClass.D1Overloaded;
@@ -90,7 +97,11 @@ export function d1Unavailable(e: unknown, context: SearchWorkerErrorContext = {}
 		retryCount: context.retryCount ?? 0,
 		durationMs: context.durationMs
 	});
-	return json(SERVICE_UNAVAILABLE, 503);
+	const headers =
+		errorClass === SearchWorkerErrorClass.D1Overloaded
+			? { "retry-after": D1_OVERLOAD_RETRY_AFTER_SECONDS }
+			: undefined;
+	return json(SERVICE_UNAVAILABLE, 503, headers);
 }
 
 export function workerErrorResponse(

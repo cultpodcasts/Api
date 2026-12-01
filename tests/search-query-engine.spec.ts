@@ -10,7 +10,12 @@ import {
 	type AzureSearchDocRow
 } from "../workers/search/src/azure-response";
 import { parseRequest, prepareSearch } from "../workers/search/src/docs-search";
-import { badRequest, d1Unavailable, SERVICE_UNAVAILABLE } from "../workers/search/src/errors";
+import {
+	badRequest,
+	d1Unavailable,
+	D1_OVERLOAD_RETRY_AFTER_SECONDS,
+	SERVICE_UNAVAILABLE
+} from "../workers/search/src/errors";
 import { SearchRequestError } from "../workers/search/src/errors";
 import { SearchWorkerRoute } from "../workers/search/src/d1-session";
 import { parseFacet, parseODataFilter } from "../workers/search/src/odata";
@@ -898,7 +903,10 @@ describe("search worker structured logging for non-2xx and headers (#319)", () =
 			expect(routes).not.toContain(SearchWorkerRoute.DocsSearch);
 
 			badRequest(new Error("no route"));
-			d1Unavailable(new Error("D1 is overloaded"));
+			const overload = d1Unavailable(new Error("D1 is overloaded"));
+			expect(overload.headers.get("retry-after")).toBe(D1_OVERLOAD_RETRY_AFTER_SECONDS);
+			const other = d1Unavailable(new Error("D1_ERROR: SQLITE_ERROR"));
+			expect(other.headers.get("retry-after")).toBeNull();
 			expect(warn).toHaveBeenCalledWith(
 				"search: bad request",
 				expect.objectContaining({ route: SearchWorkerRoute.Unknown, errorClass: "bad_request" })
