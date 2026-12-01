@@ -94,4 +94,14 @@ Immediate retries during the D1 ~10 s overload window previously amplified 503â†
 
 Failure latencies clustered ~1.5â€“2.5 s (one backoff then give-up while D1 still overloaded).
 Further hardening (3 attempts, 2500 ms scaled backoff, batched page-subjects, `Retry-After: 3`)
-lands in the same PR; re-run after Workers Builds publishes api-preview **and** search-preview.
+lands in the same PR.
+
+### After `7f6a8c4` (3 attempts / scaled 2500 ms + batched page-subjects)
+
+| concurrency | n | 200 | 502 | 5xx rate | p95 ms |
+|---|---:|---:|---:|---:|---:|
+| 1 | 54 | 54 | 0 | **0.00%** | 2665 |
+| 5 | 54 | 54 | 0 | **0.00%** | 4518 |
+| 8 | 54 | 54 | 0 | **0.00%** | 5165 |
+
+**No storm** at concurrency 1, 5, or 8 (gate pass).
