@@ -1,4 +1,11 @@
 import type { Env } from "./Env";
+import {
+	D1SearchFetchError,
+	d1SearchFetchErrorMessage,
+	fetchD1Search,
+	parseSearchTimeoutMs,
+	type D1SearchFetchResult
+} from "./searchEngine";
 import { writeShadowDataPoint } from "./searchShadowSoak";
 
 /** Service-binding origin; the search Worker ignores the host and routes on the path. */
@@ -143,13 +150,6 @@ function parseTopNEnv(value: string | undefined, defaultValue: number): number {
 	return n;
 }
 
-function parseTimeoutEnv(value: string | undefined, defaultValue: number): number {
-	if (value === undefined || value.trim() === "") return defaultValue;
-	const n = Number(value);
-	if (!Number.isSafeInteger(n) || n < 100 || n > 30000) return defaultValue;
-	return n;
-}
-
 /** Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10, 3 s timeout. */
 export function parseSearchShadowConfig(
 	env: Pick<Env, "searchShadowEnabled" | "searchShadowSampleRate" | "searchShadowTopN" | "searchShadowTimeoutMs">
@@ -158,7 +158,7 @@ export function parseSearchShadowConfig(
 		enabled: parseBooleanEnv(env.searchShadowEnabled, DEFAULT_SEARCH_SHADOW_ENABLED),
 		sampleRate: parseRateEnv(env.searchShadowSampleRate, DEFAULT_SEARCH_SHADOW_SAMPLE_RATE),
 		topN: parseTopNEnv(env.searchShadowTopN, DEFAULT_SEARCH_SHADOW_TOP_N),
-		timeoutMs: parseTimeoutEnv(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS)
+		timeoutMs: parseSearchTimeoutMs(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS)
 	};
 }
 
@@ -278,100 +278,49 @@ export type SearchShadowRun = {
 	analytics?: AnalyticsEngineDataset;
 };
 
-class ShadowTimeout extends Error {
-	constructor() {
-		super("timeout");
-		this.name = "ShadowTimeout";
+/** Map a shared {@link fetchD1Search} result onto the soak snapshot shape (preserves header fields). */
+function snapshotFromD1Fetch(fetched: D1SearchFetchResult, topN: number): SearchEngineSnapshot {
+	let body: unknown;
+	let error: string | undefined;
+	if (fetched.ok) {
+		body = fetched.body;
+	} else {
+		body = fetched.body;
+		error = compactSearchError(body, fetched.status) ?? d1SearchFetchErrorMessage(fetched);
 	}
-}
-
-/** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time for this attempt only. */
-async function fetchShadowD1Once(
-	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN" | "requestId">,
-	timeoutMs: number
-): Promise<SearchEngineSnapshot> {
-	const started = Date.now();
-	const controller = new AbortController();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timedOut = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
-			controller.abort();
-			reject(new ShadowTimeout());
-		}, timeoutMs);
-	});
-	const call = async (): Promise<SearchEngineSnapshot> => {
-		const headers: Record<string, string> = {
-			"content-type": "application/json;charset=UTF-8"
-		};
-		if (args.requestId) {
-			headers["x-request-id"] = args.requestId;
-		}
-		const response = await args.fetcher.fetch(args.url, {
-			method: "POST",
-			headers,
-			body: args.requestBody,
-			signal: controller.signal
-		});
-		const latencyMs = Date.now() - started;
-		let body: unknown;
-		let error: string | undefined;
-		try {
-			const raw = await response.text();
-			if (raw) {
-				try {
-					body = JSON.parse(raw);
-				} catch {
-					error = "non_json_body";
-				}
-			} else if (response.status !== 200) {
-				error = `status_${response.status}`;
-			}
-		} catch {
-			error = "unreadable_body";
-		}
-		const snap = snapshotSearchResponse(response.status, latencyMs, body, args.topN, error);
-		const region = response.headers.get("x-search-served-by-region");
-		if (region) snap.servedByRegion = region;
-		const sessionConstraint = response.headers.get("x-search-session-constraint");
-		if (sessionConstraint) snap.sessionConstraint = sessionConstraint;
-		return snap;
-	};
-	try {
-		const pending = call();
-		// If the timeout wins, the aborted call rejects later; that rejection is expected and ignored.
-		pending.catch(() => {});
-		return await Promise.race([pending, timedOut]);
-	} catch (e) {
-		return {
-			latencyMs: Math.max(0, Math.round(Date.now() - started)),
-			count: null,
-			topIds: [],
-			error: e instanceof ShadowTimeout ? "timeout" : e instanceof Error ? e.message : String(e)
-		};
-	} finally {
-		clearTimeout(timer);
-	}
+	const snap = snapshotSearchResponse(fetched.status, fetched.latencyMs, body, topN, error);
+	if (fetched.servedByRegion) snap.servedByRegion = fetched.servedByRegion;
+	if (fetched.sessionConstraint) snap.sessionConstraint = fetched.sessionConstraint;
+	return snap;
 }
 
 /**
  * Query the D1 search Worker with the same rewritten body Azure just saw, then log a compact
  * comparison. Never throws: waitUntil work must not surface as an unhandled rejection.
  * The caller's Azure result is already on its way to the client.
+ *
+ * Each attempt uses {@link fetchD1Search} (same timeout/call path as D1 primary). One retry on
+ * timeout only (Api#334): soak week of 23–29 Nov was 100% browse timeouts. Final `d1.latencyMs`
+ * is the last attempt only (not cumulative), so a successful retry does not poison soak SLO 1.
  */
 export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShadowLog> {
 	const write = args.log ?? ((payload: SearchShadowLog) => console.info(payload));
 	const timeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
-	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
-	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
-	// One retry on timeout only (Api#334): soak week of 23–29 Nov was 100% browse timeouts.
-	// Final d1.latencyMs is the last attempt only (not cumulative), so a successful retry does not
-	// poison soak SLO 1 (D1 p95 among bothOk samples).
+	const callOnce = () =>
+		fetchD1Search({
+			fetcher: args.fetcher,
+			url: args.url,
+			requestBody: args.requestBody,
+			timeoutMs,
+			requestId: args.requestId
+		});
 	let attempts = 1;
-	let d1 = await fetchShadowD1Once(args, timeoutMs);
-	if (d1.error === "timeout") {
+	let fetched = await callOnce();
+	if (!fetched.ok && fetched.error === D1SearchFetchError.Timeout) {
 		attempts = 2;
-		d1 = await fetchShadowD1Once(args, timeoutMs);
+		fetched = await callOnce();
 	}
+	const d1 = snapshotFromD1Fetch(fetched, args.topN);
 	const overlap = compareSearchSnapshots(args.azure.topIds, d1.topIds, args.topN);
 	const payload: SearchShadowLog = {
 		message: "search shadow",

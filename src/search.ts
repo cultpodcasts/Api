@@ -304,13 +304,7 @@ export async function search(c: ActionContext): Promise<Response> {
 			maybeScheduleSearchShadow(c, shadowRequest, azureStarted, 200, body, "non-object 200 body");
 			return badGateway(c, searchLog, started, SearchErrorClass.UpstreamInvalidBody, "non-object 200 body", 200);
 		}
-		AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
-		body["@odata.context"] = null;
-		// Azure is the served engine today. When cutover forwards the D1 worker body, that
-		// envelope already carries @search.engine "d1" — keep it.
-		if (body["@search.engine"] !== SearchEngine.D1) {
-			body["@search.engine"] = SearchEngine.Azure;
-		}
+		// Snapshot for shadow before serveSearchSuccess mutates @odata.context / @search.engine.
 		maybeScheduleSearchShadow(c, shadowRequest, azureStarted, 200, body, undefined, response.headers.get("cf-cache-status"));
 		return serveSearchSuccess(c, searchLog, body as Record<string, unknown>, SearchEngine.Azure, started);
 	} catch (e) {
@@ -360,18 +354,62 @@ function serveSearchSuccess(
 	return c.json(body, 200);
 }
 
+/** Map a D1 primary fetch failure onto the same {@link SearchErrorClass} values the Azure path uses. */
+function d1PrimarySearchErrorClass(result: D1SearchFetchFailure): SearchErrorClass {
+	switch (result.error) {
+		case D1SearchFetchError.Timeout:
+		case D1SearchFetchError.RequestFailed:
+			return SearchErrorClass.UpstreamFetchError;
+		case D1SearchFetchError.Status:
+			return SearchErrorClass.UpstreamHttpError;
+		case D1SearchFetchError.UnreadableBody:
+			return SearchErrorClass.UpstreamUnreadableBody;
+		case D1SearchFetchError.NonJsonBody:
+		case D1SearchFetchError.NonObjectBody:
+			return SearchErrorClass.UpstreamInvalidBody;
+		default:
+			return SearchErrorClass.UnexpectedError;
+	}
+}
+
+function d1PrimaryErrorMessage(result: D1SearchFetchFailure): string {
+	return extractSearchErrorMessage(result.body, UPSTREAM_ERROR_LOG_LIMIT) ?? d1SearchFetchErrorMessage(result);
+}
+
+function emitD1PrimaryError(
+	searchLog: searchLogCollector,
+	result: D1SearchFetchFailure,
+	searchStatus: number,
+	attempts: number,
+	started: number
+): void {
+	const errorMessage = d1PrimaryErrorMessage(result);
+	searchLog.addMessage("upstream_error");
+	searchLog.emitError({
+		message: "search d1 primary error: " + errorMessage,
+		route: SearchRoute.Search,
+		engine: SearchEngine.D1,
+		searchStatus,
+		upstreamStatus: result.status,
+		errorClass: d1PrimarySearchErrorClass(result),
+		errorMessage,
+		attempts,
+		retryCount: attempts - 1,
+		durationMs: Date.now() - started
+	});
+}
+
 function d1PrimaryGiveUp(
 	c: ActionContext,
 	searchLog: searchLogCollector,
 	result: D1SearchFetchFailure,
-	attempts: number
+	attempts: number,
+	started: number
 ): Response {
 	const timedOut = result.error === D1SearchFetchError.Timeout;
 	const status = timedOut ? D1PrimaryGiveUpStatus.Timeout : D1PrimaryGiveUpStatus.Unavailable;
 	const message = timedOut ? "Upstream search timed out" : "Upstream search unavailable";
-	searchLog.add({ searchStatus: status, engine: SearchEngine.D1, attempts });
-	searchLog.addMessage("upstream_error");
-	searchLog.emitError({ message: "search d1 primary error: " + d1SearchFetchErrorMessage(result) });
+	emitD1PrimaryError(searchLog, result, status, attempts, started);
 	return searchError(c, status, stampSearchEngine(
 		{ error: { code: "UpstreamSearchError", message } },
 		SearchEngine.D1
@@ -411,7 +449,6 @@ async function tryServeD1Primary(
 		}
 		if (result.error === D1SearchFetchError.Status && !d1PrimaryIsRetriable(result)) {
 			const status = upstreamSearchErrorStatus(result.status ?? 502);
-			searchLog.add({ searchStatus: status, engine: SearchEngine.D1, attempts: attempt });
 			let errorBody: object = GENERIC_UPSTREAM_ERROR;
 			if (result.body !== null && typeof result.body === "object" && !Array.isArray(result.body)) {
 				errorBody = result.body as object;
@@ -419,12 +456,12 @@ async function tryServeD1Primary(
 			if (result.retryAfter) {
 				c.header("retry-after", result.retryAfter);
 			}
-			searchLog.emitError({ message: "search d1 primary error: " + d1SearchFetchErrorMessage(result) });
+			emitD1PrimaryError(searchLog, result, status, attempt, started);
 			return searchError(c, status, stampSearchEngine(errorBody, SearchEngine.D1));
 		}
-		return d1PrimaryGiveUp(c, searchLog, result, attempt);
+		return d1PrimaryGiveUp(c, searchLog, result, attempt, started);
 	}
-	return d1PrimaryGiveUp(c, searchLog, lastFailure!, SEARCH_PRIMARY_MAX_ATTEMPTS);
+	return d1PrimaryGiveUp(c, searchLog, lastFailure!, SEARCH_PRIMARY_MAX_ATTEMPTS, started);
 }
 
 async function evalIsLeech(leechHandlingActive: boolean, data: R2Bucket, ipAddress: string | undefined): Promise<boolean> {

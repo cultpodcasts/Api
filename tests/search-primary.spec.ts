@@ -15,6 +15,8 @@ import {
 	SEARCH_PRIMARY_TIMEOUT_MS,
 	SearchD1Index,
 	SearchEngine,
+	SearchErrorClass,
+	SearchRoute,
 	d1PrimaryIsRetriable,
 	d1SearchFetcher,
 	parseSearchD1Index,
@@ -291,7 +293,7 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("gives up with 504 after a timeout and one retried timeout, and logs requestId and attempts", async () => {
+	it("gives up with 504 after a timeout and one retried timeout, and logs Azure-parity structured fields", async () => {
 		vi.useFakeTimers();
 		const azure = stubAzure(envelope(["azure-1"]));
 		const errors: unknown[] = [];
@@ -311,10 +313,17 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 		expect(errors).toEqual(expect.arrayContaining([
 			expect.objectContaining({
+				requestId: "ray-timeout",
+				route: SearchRoute.Search,
 				engine: SearchEngine.D1,
 				attempts: 2,
-				requestId: "ray-timeout",
-				errors: expect.objectContaining({ searchStatus: D1PrimaryGiveUpStatus.Timeout })
+				retryCount: 1,
+				durationMs: expect.any(Number),
+				errors: expect.objectContaining({
+					searchStatus: D1PrimaryGiveUpStatus.Timeout,
+					errorClass: SearchErrorClass.UpstreamFetchError,
+					errorMessage: D1SearchFetchError.Timeout
+				})
 			})
 		]));
 	});
@@ -344,18 +353,39 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("forwards a D1 429 with Retry-After, stamps @search.engine d1, and does not retry or call Azure", async () => {
+	it("forwards a D1 429 with Retry-After, stamps @search.engine d1, and logs structured upstream fields", async () => {
 		const azure = stubAzure(envelope(["azure-1"]));
-		vi.spyOn(console, "error").mockImplementation(() => { });
+		const errors: unknown[] = [];
+		vi.spyOn(console, "error").mockImplementation((row: unknown) => { errors.push(row); });
 		const d1Error = { error: { message: "rate limited" } };
 		const d1 = d1Fetcher(d1Error, 429, { "retry-after": "7" });
-		const resp = await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		const resp = await postSearch(
+			env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }),
+			{ headers: { "cf-ray": "ray-429" } }
+		);
 		expect(resp.status).toBe(429);
 		expectCors(resp);
 		expect(resp.headers.get("retry-after")).toBe("7");
 		expect(await resp.json()).toEqual({ ...d1Error, "@search.engine": SearchEngine.D1 });
 		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledOnce();
 		expect(azure).not.toHaveBeenCalled();
+		expect(errors).toEqual(expect.arrayContaining([
+			expect.objectContaining({
+				requestId: "ray-429",
+				route: SearchRoute.Search,
+				engine: SearchEngine.D1,
+				upstreamStatus: 429,
+				attempts: 1,
+				retryCount: 0,
+				durationMs: expect.any(Number),
+				errors: expect.objectContaining({
+					searchStatus: 429,
+					upstreamStatus: 429,
+					errorClass: SearchErrorClass.UpstreamHttpError,
+					errorMessage: "rate limited"
+				})
+			})
+		]));
 	});
 
 	it("returns 502 when D1 returns a non-JSON 200 and does not call Azure", async () => {
@@ -395,20 +425,38 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("forwards a D1 400 with CORS, stamps @search.engine d1, and does not retry or call Azure", async () => {
+	it("forwards a D1 400 with CORS, stamps @search.engine d1, and logs structured upstream fields", async () => {
 		const azure = stubAzure(envelope(["azure-1"]));
-		vi.spyOn(console, "error").mockImplementation(() => { });
+		const errors: unknown[] = [];
+		vi.spyOn(console, "error").mockImplementation((row: unknown) => { errors.push(row); });
 		const d1Error = { error: { message: "filter is invalid" } };
 		const d1 = d1Fetcher(d1Error, 400);
 		const resp = await postSearch(
 			env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }),
-			{ body: { search: "x", filter: "bad" } }
+			{ body: { search: "x", filter: "bad" }, headers: { "cf-ray": "ray-400" } }
 		);
 		expect(resp.status).toBe(400);
 		expectCors(resp);
 		expect(await resp.json()).toEqual({ ...d1Error, "@search.engine": SearchEngine.D1 });
 		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledOnce();
 		expect(azure).not.toHaveBeenCalled();
+		expect(errors).toEqual(expect.arrayContaining([
+			expect.objectContaining({
+				requestId: "ray-400",
+				route: SearchRoute.Search,
+				engine: SearchEngine.D1,
+				upstreamStatus: 400,
+				attempts: 1,
+				retryCount: 0,
+				durationMs: expect.any(Number),
+				errors: expect.objectContaining({
+					searchStatus: 400,
+					upstreamStatus: 400,
+					errorClass: SearchErrorClass.UpstreamHttpError,
+					errorMessage: "filter is invalid"
+				})
+			})
+		]));
 	});
 
 	it("when primary is Azure, shadow uses the selected D1 index", async () => {
