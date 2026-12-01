@@ -287,7 +287,7 @@ class ShadowTimeout extends Error {
 
 /** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time for this attempt only. */
 async function fetchShadowD1Once(
-	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN">,
+	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN" | "requestId">,
 	timeoutMs: number
 ): Promise<SearchEngineSnapshot> {
 	const started = Date.now();
