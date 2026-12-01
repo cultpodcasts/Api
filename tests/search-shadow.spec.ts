@@ -233,17 +233,19 @@ describe("runSearchShadow", () => {
 		expect(payload.overlap.matched).toBe(0);
 		expect(payload.queryKind).toBe("text");
 		expect(payload.slo).toEqual({ d1Ok: false, d1Unavailable: true, bothOk: false });
+		expect(payload.attempts).toBe(1);
+		expect(fetcher.fetch).toHaveBeenCalledTimes(1);
 		expect(logs).toHaveLength(1);
 		expect(JSON.stringify(payload)).not.toMatch(/ipAddress|userAgent|cf-connecting-ip/i);
 	});
 });
 
 describe("runSearchShadow timeout", () => {
-	it("aborts a D1 call that never answers and still logs the sample as unavailable", async () => {
-		let signal: AbortSignal | undefined;
+	it("aborts a D1 call that never answers, retries once, and still logs unavailable when both attempts time out", async () => {
+		let lastSignal: AbortSignal | undefined;
 		const fetcher = {
 			fetch: vi.fn((_url: string, init?: RequestInit) => {
-				signal = init?.signal ?? undefined;
+				lastSignal = init?.signal ?? undefined;
 				return new Promise<Response>(() => {});
 			})
 		} as unknown as Fetcher;
@@ -259,11 +261,59 @@ describe("runSearchShadow timeout", () => {
 			log: (row) => logs.push(row)
 		});
 
-		expect(signal?.aborted).toBe(true);
+		expect(lastSignal?.aborted).toBe(true);
+		expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+		expect(payload.attempts).toBe(2);
 		expect(payload.d1).toMatchObject({ count: null, topIds: [], error: "timeout" });
 		expect(payload.d1.status).toBeUndefined();
 		expect(payload.slo).toEqual({ d1Ok: false, d1Unavailable: true, bothOk: false });
 		expect(logs).toHaveLength(1);
+	});
+
+	it("retries once after a timeout and records the successful second attempt as available", async () => {
+		vi.useFakeTimers();
+		try {
+			let calls = 0;
+			const fetcher = {
+				fetch: vi.fn((_url: string, _init?: RequestInit) => {
+					calls += 1;
+					if (calls === 1) {
+						return new Promise<Response>(() => {});
+					}
+					return Promise.resolve(
+						new Response(JSON.stringify(azureDoc(["a"], 1)), {
+							status: 200,
+							headers: { "content-type": "application/json" }
+						})
+					);
+				})
+			} as unknown as Fetcher;
+
+			const pending = runSearchShadow({
+				fetcher,
+				url: "https://search/indexes/test/docs/search",
+				requestBody: "{}",
+				azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+				topN: 10,
+				timeoutMs: 20,
+				log: () => {}
+			});
+			// First attempt hits the 20ms abort; second attempt resolves without further time advance.
+			await vi.advanceTimersByTimeAsync(20);
+			const payload = await pending;
+
+			expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+			expect(payload.attempts).toBe(2);
+			expect(payload.d1.error).toBeUndefined();
+			expect(payload.d1.status).toBe(200);
+			// Per-attempt clock: successful retry must not include the timed-out first attempt.
+			expect(payload.d1.latencyMs).toBeLessThan(20);
+			expect(payload.slo.d1Unavailable).toBe(false);
+			expect(payload.slo.d1Ok).toBe(true);
+			expect(payload.slo.bothOk).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 
@@ -371,6 +421,7 @@ describe("POST /search shadow sampler", () => {
 		expect(logs).toHaveLength(1);
 		expect(logs[0].d1.error).toBe("timeout");
 		expect(logs[0].slo.d1Unavailable).toBe(true);
+		expect(logs[0].attempts).toBe(2);
 	});
 
 	it("does not query D1 when the kill switch is off", async () => {
