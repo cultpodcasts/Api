@@ -1,5 +1,4 @@
 import type { Env } from "./Env";
-import { d1SearchFetchErrorMessage, fetchD1Search, parseSearchTimeoutMs } from "./searchEngine";
 import { writeShadowDataPoint } from "./searchShadowSoak";
 
 /** Service-binding origin; the search Worker ignores the host and routes on the path. */
@@ -87,6 +86,11 @@ export type SearchShadowLog = {
 	d1: SearchEngineSnapshot;
 	overlap: SearchShadowOverlap;
 	slo: SearchShadowSlo;
+	/**
+	 * How many D1 fetch attempts ran (1 = first try; 2 = one timeout retry).
+	 * Final `d1` / `slo.d1Unavailable` always reflect the last attempt (Api#334).
+	 */
+	attempts?: number;
 };
 
 export function searchQueryKind(query: string | undefined): SearchQueryKind {
@@ -140,7 +144,10 @@ function parseTopNEnv(value: string | undefined, defaultValue: number): number {
 }
 
 function parseTimeoutEnv(value: string | undefined, defaultValue: number): number {
-	return parseSearchTimeoutMs(value, defaultValue);
+	if (value === undefined || value.trim() === "") return defaultValue;
+	const n = Number(value);
+	if (!Number.isSafeInteger(n) || n < 100 || n > 30000) return defaultValue;
+	return n;
 }
 
 /** Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10, 3 s timeout. */
@@ -271,6 +278,81 @@ export type SearchShadowRun = {
 	analytics?: AnalyticsEngineDataset;
 };
 
+class ShadowTimeout extends Error {
+	constructor() {
+		super("timeout");
+		this.name = "ShadowTimeout";
+	}
+}
+
+/** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time for this attempt only. */
+async function fetchShadowD1Once(
+	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN" | "requestId">,
+	timeoutMs: number
+): Promise<SearchEngineSnapshot> {
+	const started = Date.now();
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timedOut = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			reject(new ShadowTimeout());
+		}, timeoutMs);
+	});
+	const call = async (): Promise<SearchEngineSnapshot> => {
+		const headers: Record<string, string> = {
+			"content-type": "application/json;charset=UTF-8"
+		};
+		if (args.requestId) {
+			headers["x-request-id"] = args.requestId;
+		}
+		const response = await args.fetcher.fetch(args.url, {
+			method: "POST",
+			headers,
+			body: args.requestBody,
+			signal: controller.signal
+		});
+		const latencyMs = Date.now() - started;
+		let body: unknown;
+		let error: string | undefined;
+		try {
+			const raw = await response.text();
+			if (raw) {
+				try {
+					body = JSON.parse(raw);
+				} catch {
+					error = "non_json_body";
+				}
+			} else if (response.status !== 200) {
+				error = `status_${response.status}`;
+			}
+		} catch {
+			error = "unreadable_body";
+		}
+		const snap = snapshotSearchResponse(response.status, latencyMs, body, args.topN, error);
+		const region = response.headers.get("x-search-served-by-region");
+		if (region) snap.servedByRegion = region;
+		const sessionConstraint = response.headers.get("x-search-session-constraint");
+		if (sessionConstraint) snap.sessionConstraint = sessionConstraint;
+		return snap;
+	};
+	try {
+		const pending = call();
+		// If the timeout wins, the aborted call rejects later; that rejection is expected and ignored.
+		pending.catch(() => {});
+		return await Promise.race([pending, timedOut]);
+	} catch (e) {
+		return {
+			latencyMs: Math.max(0, Math.round(Date.now() - started)),
+			count: null,
+			topIds: [],
+			error: e instanceof ShadowTimeout ? "timeout" : e instanceof Error ? e.message : String(e)
+		};
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /**
  * Query the D1 search Worker with the same rewritten body Azure just saw, then log a compact
  * comparison. Never throws: waitUntil work must not surface as an unhandled rejection.
@@ -279,24 +361,17 @@ export type SearchShadowRun = {
 export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShadowLog> {
 	const write = args.log ?? ((payload: SearchShadowLog) => console.info(payload));
 	const timeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
-	const fetched = await fetchD1Search({
-		fetcher: args.fetcher,
-		url: args.url,
-		requestBody: args.requestBody,
-		timeoutMs,
-		requestId: args.requestId
-	});
-	const d1 = snapshotSearchResponse(
-		fetched.status,
-		fetched.latencyMs,
-		fetched.body,
-		args.topN,
-		fetched.ok
-			? undefined
-			: compactSearchError(fetched.body, fetched.status) ?? d1SearchFetchErrorMessage(fetched)
-	);
-	if (fetched.servedByRegion) d1.servedByRegion = fetched.servedByRegion;
-	if (fetched.sessionConstraint) d1.sessionConstraint = fetched.sessionConstraint;
+	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
+	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
+	// One retry on timeout only (Api#334): soak week of 23–29 Nov was 100% browse timeouts.
+	// Final d1.latencyMs is the last attempt only (not cumulative), so a successful retry does not
+	// poison soak SLO 1 (D1 p95 among bothOk samples).
+	let attempts = 1;
+	let d1 = await fetchShadowD1Once(args, timeoutMs);
+	if (d1.error === "timeout") {
+		attempts = 2;
+		d1 = await fetchShadowD1Once(args, timeoutMs);
+	}
 	const overlap = compareSearchSnapshots(args.azure.topIds, d1.topIds, args.topN);
 	const payload: SearchShadowLog = {
 		message: "search shadow",
@@ -304,7 +379,8 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 		azure: args.azure,
 		d1,
 		overlap,
-		slo: shadowSlo(args.azure, d1, overlap)
+		slo: shadowSlo(args.azure, d1, overlap),
+		attempts
 	};
 	if (args.requestId) payload.requestId = args.requestId;
 	if (args.query) payload.query = args.query;

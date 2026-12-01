@@ -689,6 +689,44 @@ export const subjectTypeSchema = z.enum(["Unset", "Canonical", "Meta"]);
 /** Api.Models.ApprovalDecision (RPP #1484): a curator's decision on an episode held for approval. */
 export const approvalDecisionSchema = z.enum(["Approve", "Reject"]);
 
+/** Api.Dtos.YouTubeAlternateDto: one additional YouTube upload (RPP #1411). */
+export const youTubeAlternateDtoSchema = z.object({
+	youTubeId: z.string(),
+	url: z.string().url(),
+	image: z.string().url().optional().nullable(),
+	title: z.string().optional().nullable(),
+	channelId: z.string().optional().nullable(),
+	channelName: z.string().optional().nullable(),
+	release: z.string().optional().nullable(),
+	duration: z.string().optional().nullable(),
+	sourceEpisodeId: z.string().uuid().optional().nullable()
+});
+
+/** Api.Dtos.YouTubeAlternateChangeRequest: keep an existing upload or add one from a YouTube url. */
+export const youTubeAlternateChangeSchema = z.object({
+	youTubeId: z.string().optional().nullable(),
+	url: z.string().optional().nullable(),
+	title: z.string().optional().nullable(),
+	channelName: z.string().optional().nullable()
+});
+
+/**
+ * Additional YouTube keep-list on a playable PATCH (film already inlines the same fields; news report, TV episode
+ * and podcast episode share this shape, RPP #1526).
+ */
+const additionalYouTubeChangeShape = {
+	additionalYouTube: z.array(youTubeAlternateChangeSchema).optional().nullable()
+		.describe("Additional YouTube uploads to keep, in display order (RPP #1411). Existing entries are identified by youTubeId; a new entry is added from a YouTube url. Omitted entries are removed; [] removes all. Send expectedAdditionalYouTubeIds with this field."),
+	expectedAdditionalYouTubeIds: z.array(z.string()).optional().nullable()
+		.describe("Additional YouTube ids the client last saw. When additionalYouTube is sent, a stored id not in this list is a 409 and nothing is saved."),
+	promoteYouTubeId: z.string().optional().nullable()
+		.describe("The YouTube id of an additional upload to swap into the primary services.youtube link. The previous primary becomes an additional upload.")
+};
+
+/** Extra YouTube uploads on a playable GET. Omitted when there are none. */
+const additionalYouTubeDtoField = z.array(youTubeAlternateDtoSchema).optional().nullable()
+	.describe("Extra YouTube uploads in display order (RPP #1411). Omitted when there are none.");
+
 /** Api.Models.EpisodeChangeRequest */
 export const episodeChangeRequestSchema = z.object({
 	title: z.string().optional().nullable(),
@@ -716,7 +754,8 @@ export const episodeChangeRequestSchema = z.object({
 		.describe(
 			"Curator decision on an episode held for approval, e.g. a split-off (RPP #1484). `Approve` clears its `approvalStatus` (absent means approved): it becomes public and the posting jobs may post it under their usual rules (an old release falls outside the posting window and is not posted); approving an episode that is not held changes nothing. `Reject` sets `approvalStatus: Rejected`: it stays hidden, is never posted, and its search entry is removed. " +
 			"400 when rejecting an episode that is not held, or when the decision contradicts `removed` (Approve with `removed: true`, Reject with `removed: false`). An episode held for approval cannot be made public with `removed: false`: approve it instead (400)."
-		)
+		),
+	...additionalYouTubeChangeShape
 });
 
 /** Api.Models.PersonChangeRequest */
@@ -800,7 +839,7 @@ export const peopleListResponseSchema = z.array(personDtoSchema);
 
 /**
  * Api.Dtos.EpisodeDto (generated). TimeSpan `duration` serialises as a string (e.g. "01:30:00"); `release` is a UTC
- * instant ending in `Z`. Only OpenAPI descriptions are added here.
+ * instant ending in `Z`. OpenAPI descriptions are added here, plus `additionalYouTube` (RPP #1526) until the generated contract includes it.
  */
 export const episodeDtoSchema = generatedEpisodeDtoSchema.extend({
 	contentKind: generatedEpisodeDtoSchema.shape.contentKind
@@ -816,7 +855,8 @@ export const episodeDtoSchema = generatedEpisodeDtoSchema.extend({
 	approvalStatus: generatedEpisodeDtoSchema.shape.approvalStatus
 		.describe("Only on an episode held for curator approval (RPP #1484): `AwaitingApproval` or `Rejected`, both hidden and never posted. Omitted means approved (every ordinary episode, and a split-off once approved)."),
 	alternativeTitles: generatedEpisodeDtoSchema.shape.alternativeTitles
-		.describe("Film only: other titles the film is known by (RedditPodcastPoster#1431). Omitted when the film has none or when the playable is not a film.")
+		.describe("Film only: other titles the film is known by (RedditPodcastPoster#1431). Omitted when the film has none or when the playable is not a film."),
+	additionalYouTube: additionalYouTubeDtoField
 });
 
 export const episodeListResponseSchema = z.array(episodeDtoSchema);
@@ -1268,6 +1308,14 @@ export const indexPodcastResponseSchema = z.object({
 	searchIndexerState: searchIndexerStateSchema.optional()
 });
 
+/** Api.Dtos.IndexPodcastBacklogPreviewResponse: the read model of the admin dry run of a backlog index (RPP #1433). */
+export const indexPodcastBacklogPreviewResponseSchema = z.object({
+	newEpisodeCount: z.number().int().nonnegative().describe(
+		"Episodes not yet in the catalogue that a backlog index would ingest (short-episode, catalogue-owned URL and elimination rules applied)."),
+	ignoredEpisodeCount: z.number().int().nonnegative().describe(
+		"How many of newEpisodeCount would be ingested as ignored (the podcast ignores all episodes).")
+});
+
 /** Api.Dtos.CatalogueIndexRejection with `reason: "indexingInProgress"`: 409 when a curator index is already running. */
 export const podcastIndexBusySchema = z.object({
 	reason: z.literal("indexingInProgress"),
@@ -1372,6 +1420,68 @@ export const episodeFilmMoveResponseSchema = z.object({
 		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
 });
 
+/**
+ * EpisodeMergeRequest — RedditPodcastPoster Api.Dtos.EpisodeMergeRequest (POST episode/{podcastId}/{episodeId}/merge, RPP #1471).
+ */
+export const episodeMergeRequestSchema = z.object({
+	sourceEpisodeIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("One or more same-podcast episode ids to merge into the path target episode.")
+});
+
+/**
+ * EpisodeMergeResponse — command outcome (not the episode read model). GET the target episode after Accepted.
+ * `mergedSourceEpisodeIds` is omitted on failureIndexing 500s (sources kept).
+ */
+export const episodeMergeResponseSchema = z.object({
+	targetEpisodeId: z.string().uuid().optional().nullable().describe("The path target episode id."),
+	mergedSourceEpisodeIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("Source episode ids retired by an Accepted merge. Omitted on failureIndexing 500s."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional()
+});
+
+/**
+ * FilmCreateRequest — RedditPodcastPoster Api.Dtos.FilmCreateRequest (POST /film, RPP #1413). Every field is optional
+ * here; Azure refuses a body with no ids and no title (400) and validates the id formats.
+ */
+export const filmCreateRequestSchema = z.object({
+	tmdbId: z.number().int().nullable().optional()
+		.describe("TMDB movie id. A film that already has it is a 409 carrying that film's id, before any TMDB call."),
+	imdbId: z.string().nullable().optional()
+		.describe("IMDb title id: `tt` then digits. With tmdbId, both must identify the same TMDB movie (otherwise 400)."),
+	title: z.string().nullable().optional()
+		.describe("The film name. With ids it overrides the identity title; with no ids it is the title to look up. Must not contain '/'."),
+	publisher: z.string().nullable().optional().describe("Overrides the identity's publisher."),
+	identityDecision: z.enum(["select", "continue", "cancel"]).nullable().optional()
+		.describe("Answer after an ambiguous IMDb/TMDB prompt for a title-only request (same as Move to film). `continue` creates a film with no identity."),
+	selectedIdentityKey: z.string().nullable().optional()
+		.describe("Candidate key when identityDecision is select (e.g. tmdb:123).")
+});
+
+/**
+ * FilmCreateResponse — RedditPodcastPoster Api.Dtos.FilmCreateResponse. Command outcome (not the film read model);
+ * GET /film/:id for the film. 202 carries filmId + name; 200 carries identityDecision or cancelled; 409 carries the existing
+ * film's filmId (absent when the winner of a create race was deleted: send again); 500 carries failureIndexing + filmId.
+ */
+export const filmCreateResponseSchema = z.object({
+	filmId: z.string().uuid().optional().nullable()
+		.describe("The new film id. On 409, the film that already has the identity or name. On 500 with failureIndexing, the film that was kept."),
+	name: z.string().optional().nullable().describe("Film name; the /film/{name}/{shortId} slug."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional()
+		.describe("True on 500 when the film was created but the search push failed. The film is kept; a film save or the scheduled film push indexes it."),
+	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
+		.describe("Present on 200 when authority search is ambiguous; nothing was created. Re-POST with identityDecision + selectedIdentityKey."),
+	cancelled: z.boolean().optional()
+		.describe("True on 200 when the curator cancelled the identity prompt; nothing was created.")
+});
+
 /** EpisodeTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTrailerAttachRequest. */
 export const episodeTrailerAttachRequestSchema = z.object({
 	filmId: z.string().uuid().optional().nullable()
@@ -1402,6 +1512,32 @@ export const episodeTrailerAttachResponseSchema = z.object({
 		.describe("createFilm only: present on 200 when the new film's IMDb/TMDB match is ambiguous; nothing was written. Re-POST with identityDecision + selectedIdentityKey."),
 	cancelled: z.boolean().optional()
 		.describe("createFilm only: true on 200 when the curator cancelled the identity prompt; nothing was written.")
+});
+
+/** EpisodeTvShowTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTvShowTrailerAttachRequest (#1412). */
+export const episodeTvShowTrailerAttachRequestSchema = z.object({
+	tvShowId: z.string().uuid().optional().nullable()
+		.describe("The existing TV show that takes the episode as a trailer. Omit when createShow is true."),
+	title: z.string().optional().nullable().describe("Trailer title. Blank or missing keeps the episode title."),
+	createShow: z.boolean().optional().nullable()
+		.describe("With tvShowName instead of tvShowId: attach to the show with that name (case-insensitive), creating it when no show has it."),
+	tvShowName: z.string().optional().nullable().describe("Show name used with createShow. Must not contain '/'."),
+	publisher: z.string().optional().nullable().describe("Publisher of a show this attach creates. Only valid with createShow.")
+}).refine(
+	(body) => body.createShow === true
+		? body.tvShowId == null && (body.tvShowName ?? "").trim().length > 0
+		: body.tvShowId != null,
+	"Give tvShowId, or createShow with tvShowName (not both)."
+);
+
+/** EpisodeTvShowTrailerAttachResponse — command outcome (not the TV show read model). GET /tvshow/:id for the show. */
+export const episodeTvShowTrailerAttachResponseSchema = z.object({
+	tvShowId: z.string().uuid().optional().nullable()
+		.describe("The show that now holds the trailer. On 409, the show that already holds (or has claimed) the trailer."),
+	tvShowName: z.string().optional().nullable().describe("Show name; the /tv/{name} slug."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional(),
+	showCreated: z.boolean().optional().describe("True when createShow created the show on this call.")
 });
 
 /** Api.Dtos.CatalogueIdentityIdsBody */
@@ -1895,7 +2031,8 @@ const playableFieldsDtoShape = {
 	guests: z.array(z.string()).optional().nullable(),
 	guestPeople: z.array(personDtoSchema).optional().nullable(),
 	guestSuggestions: z.array(episodeDtoPersonMatchSchema).optional().nullable(),
-	services: z.record(z.string(), serviceLinkDtoSchema).optional().nullable()
+	services: z.record(z.string(), serviceLinkDtoSchema).optional().nullable(),
+	additionalYouTube: additionalYouTubeDtoField
 };
 
 /** Guests, as in the episode edit API: replaces the list; `[]` clears (stored null); blank names dropped, names trimmed. */
@@ -1948,7 +2085,8 @@ const playableFieldsChangeShape = {
 		.nullable()
 		.describe(
 			"Per key, as the episode / film edit: the key is resolved from the URL (youtube, bbcIplayer, internetArchive, …); blank url and image removes the key. Absolute http(s) only."
-		)
+		),
+	...additionalYouTubeChangeShape
 };
 
 /**
@@ -2074,6 +2212,28 @@ const serviceIdsDtoShape = {
 	...catalogueParentFlagsDtoShape
 };
 
+/** Api.Dtos.TvShowTrailerDto: same shape as FilmTrailerDto; `id` is the episode the trailer was attached from; `duration` is `h:mm:ss`. */
+export const tvShowTrailerDtoSchema = z.object({
+	id: z.string().uuid(),
+	title: z.string(),
+	url: z.string().url(),
+	image: z.string().url().optional().nullable(),
+	release: z.string().optional().nullable().describe("When the trailer was published (UTC, ISO 8601)."),
+	duration: z.string()
+});
+
+/** Api.Dtos.TvShowTrailerChangeRequest: a trailer to keep, with an optional new title (blank keeps it). */
+export const tvShowTrailerChangeSchema = z.object({
+	id: z.string().uuid(),
+	title: z.string().optional().nullable()
+});
+
+/** PATCH /tvshow 409: the keep-list did not list a trailer that is stored. Nothing was saved. */
+export const tvShowStaleTrailersConflictSchema = z.object({
+	message: z.string().optional(),
+	unexpectedTrailerIds: z.array(z.string().uuid()).optional()
+});
+
 /** Api.Dtos.TvShowDto: publisher fields (RPP #1053) + canonical ids + service ids. */
 export const tvShowDtoSchema = z.object({
 	id: z.string().uuid(),
@@ -2083,6 +2243,8 @@ export const tvShowDtoSchema = z.object({
 	tvdb: z.string().url().optional().nullable(),
 	tvdbId: z.number().int().optional().nullable(),
 	tmdbId: z.number().int().optional().nullable(),
+	trailers: z.array(tvShowTrailerDtoSchema).optional().nullable()
+		.describe("Trailers attached from podcast episodes, in display order (RPP #1412). Omitted when the show has none."),
 	...optionalShape(publisherFieldsDtoExtras),
 	...serviceIdsDtoShape
 });
@@ -2112,6 +2274,10 @@ export const tvShowChangeRequestSchema = z.object({
 	imdbId: z.string().optional().nullable().describe("IMDb title id: `tt` + 7–10 digits. `\"\"` clears."),
 	tvdbId: z.number().int().optional().nullable().describe("TheTVDB series id. `0` clears; negative is a 400."),
 	tmdbId: z.number().int().optional().nullable().describe("TMDB series id. `0` clears; negative is a 400."),
+	trailers: z.array(tvShowTrailerChangeSchema).optional().nullable()
+		.describe("The trailers to keep, in display order, with optional rename. Omitted trailers are removed; [] removes all. Unknown or repeated id is a 400. Trailers are added by POST /episode/{podcastId}/{episodeId}/tvshow-trailer. Send expectedTrailerIds with this field."),
+	expectedTrailerIds: z.array(z.string().uuid()).optional().nullable()
+		.describe("Trailer ids the client last saw. When trailers is sent, a stored trailer whose id is not in this list is a 409 and nothing is saved. Omitted or empty means the client listed no trailer ids."),
 	...publisherFieldsChangeShape,
 	...serviceIdsChangeShape
 });
@@ -2141,27 +2307,6 @@ export const filmTrailerDtoSchema = z.object({
 export const filmTrailerChangeSchema = z.object({
 	id: z.string().uuid(),
 	title: z.string().optional().nullable()
-});
-
-/** Api.Dtos.YouTubeAlternateDto: one additional YouTube upload (RPP #1411). */
-export const youTubeAlternateDtoSchema = z.object({
-	youTubeId: z.string(),
-	url: z.string().url(),
-	image: z.string().url().optional().nullable(),
-	title: z.string().optional().nullable(),
-	channelId: z.string().optional().nullable(),
-	channelName: z.string().optional().nullable(),
-	release: z.string().optional().nullable(),
-	duration: z.string().optional().nullable(),
-	sourceEpisodeId: z.string().uuid().optional().nullable()
-});
-
-/** Api.Dtos.YouTubeAlternateChangeRequest: keep an existing upload or add one from a YouTube url. */
-export const youTubeAlternateChangeSchema = z.object({
-	youTubeId: z.string().optional().nullable(),
-	url: z.string().optional().nullable(),
-	title: z.string().optional().nullable(),
-	channelName: z.string().optional().nullable()
 });
 
 export const episodeYouTubeAlternateAttachRequestSchema = z.object({
@@ -2250,6 +2395,12 @@ export const filmChangeRequestSchema = z.object({
 export const filmStaleTrailersConflictSchema = z.object({
 	message: z.string().optional(),
 	unexpectedTrailerIds: z.array(z.string().uuid()).optional(),
+	unexpectedAdditionalYouTubeIds: z.array(z.string()).optional()
+});
+
+/** PATCH 409 for a news report, TV episode or podcast episode: stored additional YouTube ids were not in expectedAdditionalYouTubeIds. Nothing was saved. */
+export const staleAdditionalYouTubeConflictSchema = z.object({
+	message: z.string().optional(),
 	unexpectedAdditionalYouTubeIds: z.array(z.string()).optional()
 });
 
