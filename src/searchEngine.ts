@@ -31,21 +31,23 @@ export type SearchPrimaryConfig = {
  * In-code safety timeout for a D1 *primary* `/search` call. Not an env var — soak
  * tuning of `searchShadowTimeoutMs` must not change served latency. Passed to
  * {@link fetchD1Search} so shadow and primary share one timeout implementation.
+ * 4500 ms covers subject browse page+count under replica contention (SP-3.3).
  */
-export const SEARCH_PRIMARY_TIMEOUT_MS = 3000;
+export const SEARCH_PRIMARY_TIMEOUT_MS = 4500;
 
-/** Initial attempt plus one retry for transient D1 primary failures. */
-export const SEARCH_PRIMARY_MAX_ATTEMPTS = 2;
+/** Initial attempt plus two retries for transient D1 primary failures (SP-3.3). */
+export const SEARCH_PRIMARY_MAX_ATTEMPTS = 3;
 
 /**
- * Minimum wait before the second D1 primary attempt (SP-3.3 / Api#229).
+ * Minimum wait before the first D1 primary retry (SP-3.3 / Api#229).
  * Immediate retries during a D1 overload window (Api#319) doubled pressure and
- * turned brief 503s into client 502 storms; a short backoff lets the 10s window ease.
+ * turned brief 503s into client 502 storms; later retries scale this by retry
+ * number so a single give-up does not land still inside the ~10s window.
  */
-export const SEARCH_PRIMARY_RETRY_BACKOFF_MS = 1500;
+export const SEARCH_PRIMARY_RETRY_BACKOFF_MS = 2500;
 
-/** Cap when honouring an upstream `Retry-After` on the primary retry path. */
-export const SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS = 5000;
+/** Cap when honouring an upstream `Retry-After` or a scaled later retry. */
+export const SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS = 10000;
 
 /** HTTP status when the D1 primary path gives up after retries. */
 export enum D1PrimaryGiveUpStatus {
@@ -73,10 +75,11 @@ export function d1PrimaryIsRetriable(result: D1SearchFetchFailure): boolean {
 
 /**
  * Delay before a D1 primary retry. Uses the larger of {@link SEARCH_PRIMARY_RETRY_BACKOFF_MS}
- * and a numeric upstream `Retry-After` (seconds), capped at
- * {@link SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS}. Non-numeric `Retry-After` is ignored.
+ * and a numeric upstream `Retry-After` (seconds), scaled by `retryNumber` (1 = first retry,
+ * 2 = second, …), capped at {@link SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS}.
+ * Non-numeric `Retry-After` is ignored.
  */
-export function d1PrimaryRetryDelayMs(result: D1SearchFetchFailure): number {
+export function d1PrimaryRetryDelayMs(result: D1SearchFetchFailure, retryNumber = 1): number {
 	let fromHeader = 0;
 	const raw = result.retryAfter?.trim();
 	if (raw) {
@@ -85,9 +88,10 @@ export function d1PrimaryRetryDelayMs(result: D1SearchFetchFailure): number {
 			fromHeader = Math.round(sec * 1000);
 		}
 	}
+	const scale = Number.isSafeInteger(retryNumber) && retryNumber > 1 ? retryNumber : 1;
 	return Math.min(
 		SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS,
-		Math.max(SEARCH_PRIMARY_RETRY_BACKOFF_MS, fromHeader)
+		Math.max(SEARCH_PRIMARY_RETRY_BACKOFF_MS, fromHeader) * scale
 	);
 }
 

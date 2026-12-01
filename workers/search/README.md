@@ -446,10 +446,10 @@ which Worker: `production` (default today, Worker `search` / `cultpodcasts-searc
 ([Api#231](https://github.com/cultpodcasts/Api/issues/231)). When primary is D1, the shadow sampler is skipped
 so D1 is not compared with itself, and Azure is not called. Each D1 primary attempt uses the
 in-code constant `SEARCH_PRIMARY_TIMEOUT_MS` (3000 ms, not an env var) via shared `fetchD1Search`.
-Timeout, a thrown call, or HTTP 5xx is retried once after `SEARCH_PRIMARY_RETRY_BACKOFF_MS`
-(1500 ms, or upstream `Retry-After` up to 5 s — SP-3.3 / [Api#229](https://github.com/cultpodcasts/Api/issues/229));
+Timeout, a thrown call, or HTTP 5xx is retried up to three attempts after `SEARCH_PRIMARY_RETRY_BACKOFF_MS`
+(2500 ms, scaled by retry number, or upstream `Retry-After` up to 10 s — SP-3.3 / [Api#229](https://github.com/cultpodcasts/Api/issues/229));
 400 is not retried; 429 is forwarded with `Retry-After`. Overload 503s from this Worker include
-`Retry-After: 2`. After giving up, a timeout is 504 and other failures are 502 (`UpstreamSearchError`),
+`Retry-After: 3`. After giving up, a timeout is 504 and other failures are 502 (`UpstreamSearchError`),
 stamped `@search.engine: "d1"` and logged with `requestId` and `attempts`. Other D1 HTTP errors
 are returned to the client with the same stamp. The `SEARCH` binding is required; api-preview also
 binds `SEARCH_PREVIEW`. The search Worker uses 400 for unsupported facet/filter syntax

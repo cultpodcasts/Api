@@ -55,15 +55,28 @@ No secrets. Exit `0` when every concurrency level stays under the storm threshol
 
 ## Search-path hardening (when storms appear)
 
-D1 primary retries wait `SEARCH_PRIMARY_RETRY_BACKOFF_MS` (1500 ms) before the second attempt,
-honouring a numeric upstream `Retry-After` up to 5 s (`src/searchEngine.ts`). The search Worker
-sets `Retry-After: 2` on overload 503s (`workers/search/src/errors.ts`). Immediate retries during
-the D1 10 s overload window previously amplified 503→502 storms (Api#319).
+D1 primary path (`src/searchEngine.ts` / `src/search.ts`):
 
-## Live run snapshot (api-preview, pre-backoff)
+- Up to **3** attempts (`SEARCH_PRIMARY_MAX_ATTEMPTS`)
+- Per-attempt timeout `SEARCH_PRIMARY_TIMEOUT_MS` (4500 ms)
+- Backoff `SEARCH_PRIMARY_RETRY_BACKOFF_MS` (2500 ms) before the first retry; scales by retry
+  number (2× on the second retry), honouring numeric upstream `Retry-After` up to
+  `SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS` (10 s)
 
-`npm run search:load-test` against `https://api-preview.cultpodcasts.com/search` on 2026-12-01
-(engine `@search.engine: d1` on every response; no secrets):
+Search Worker (`workers/search`):
+
+- Overload 503 sets `Retry-After: 3` (`D1_OVERLOAD_RETRY_AFTER_SECONDS`)
+- Page document subjects are batched with page/count/facets (no follow-up `json_each` round-trip)
+  so subject-results browse is one D1 batch under concurrency
+
+Immediate retries during the D1 ~10 s overload window previously amplified 503→502 storms (Api#319).
+
+## Live run snapshots (api-preview)
+
+`npm run search:load-test` against `https://api-preview.cultpodcasts.com/search`
+(engine `@search.engine: d1` on every response; no secrets).
+
+### Pre-backoff (baseline)
 
 | concurrency | n | 200 | 502 | 5xx rate | p95 ms |
 |---|---:|---:|---:|---:|---:|
@@ -71,7 +84,14 @@ the D1 10 s overload window previously amplified 503→502 storms (Api#319).
 | 5 | 54 | 1 | 53 | 98.2% | 335 |
 | 8 | 54 | 8 | 46 | 85.2% | 3023 |
 
-**Storms seen** at concurrency 1, 5, and 8 (gate fail). After cool-down (~12 s), spaced probes of
-Synanon facets / free-text / subject results all returned 200. Hardening above lands in the same
-PR; re-run after api-preview publishes this tip (Workers Builds) — search Worker `Retry-After` needs
-a separate search Worker publish when that is approved.
+### After first backoff tip (`f4e5a51`, 1 retry / 1500 ms)
+
+| concurrency | n | 200 | 502 | 5xx rate | notes |
+|---|---:|---:|---:|---:|---|
+| 1 | 54 | 53 | 1 | **1.85%** | pass |
+| 5 | 54 | 50 | 4 | **7.41%** | STORM — mostly browse-subject-results |
+| 8 | 54 | 47 | 7 | **12.96%** | STORM |
+
+Failure latencies clustered ~1.5–2.5 s (one backoff then give-up while D1 still overloaded).
+Further hardening (3 attempts, 2500 ms scaled backoff, batched page-subjects, `Retry-After: 3`)
+lands in the same PR; re-run after Workers Builds publishes api-preview **and** search-preview.

@@ -40,10 +40,10 @@ export const SERVICE_UNAVAILABLE = {
 
 /**
  * Hint for callers (api Worker D1 primary retry, SP-3.3) when D1 reports overload.
- * Kept short of the ~10s overload window so a single retry can land after pressure eases
- * without holding the request for the full window.
+ * Long enough that the first retry clears brief overload; scaled later retries cover
+ * the rest of the ~10s window without holding every request for the full window.
  */
-export const D1_OVERLOAD_RETRY_AFTER_SECONDS = "2";
+export const D1_OVERLOAD_RETRY_AFTER_SECONDS = "3";
 
 export function classifyD1Error(message: string): SearchWorkerErrorClass {
 	if (/overloaded|too many resources consumed|too many requests queued/i.test(message)) {
