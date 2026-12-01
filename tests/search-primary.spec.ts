@@ -12,12 +12,15 @@ import {
 	D1PrimaryGiveUpStatus,
 	D1SearchFetchError,
 	SEARCH_PRIMARY_MAX_ATTEMPTS,
+	SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS,
+	SEARCH_PRIMARY_RETRY_BACKOFF_MS,
 	SEARCH_PRIMARY_TIMEOUT_MS,
 	SearchD1Index,
 	SearchEngine,
 	SearchErrorClass,
 	SearchRoute,
 	d1PrimaryIsRetriable,
+	d1PrimaryRetryDelayMs,
 	d1SearchFetcher,
 	parseSearchD1Index,
 	parseSearchPrimaryConfig,
@@ -172,8 +175,10 @@ describe("parseSearchPrimaryConfig", () => {
 	});
 
 	it("retries only timeout, thrown fetch, and 5xx — not 400 or 429", () => {
-		expect(SEARCH_PRIMARY_TIMEOUT_MS).toBe(3000);
-		expect(SEARCH_PRIMARY_MAX_ATTEMPTS).toBe(2);
+		expect(SEARCH_PRIMARY_TIMEOUT_MS).toBe(4500);
+		expect(SEARCH_PRIMARY_MAX_ATTEMPTS).toBe(3);
+		expect(SEARCH_PRIMARY_RETRY_BACKOFF_MS).toBe(2500);
+		expect(SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS).toBe(10000);
 		expect(D1PrimaryGiveUpStatus.Timeout).toBe(504);
 		expect(D1PrimaryGiveUpStatus.Unavailable).toBe(502);
 		expect(d1PrimaryIsRetriable({ ok: false, error: D1SearchFetchError.Timeout, latencyMs: 10 })).toBe(true);
@@ -184,6 +189,39 @@ describe("parseSearchPrimaryConfig", () => {
 		expect(d1PrimaryIsRetriable({ ok: false, error: D1SearchFetchError.Status, status: 429, latencyMs: 10 })).toBe(false);
 		expect(d1PrimaryIsRetriable({ ok: false, error: D1SearchFetchError.Status, status: 404, latencyMs: 10 })).toBe(false);
 		expect(d1PrimaryIsRetriable({ ok: false, error: D1SearchFetchError.NonJsonBody, status: 200, latencyMs: 10 })).toBe(false);
+	});
+
+	it("backs off at least SEARCH_PRIMARY_RETRY_BACKOFF_MS, scales by retry number, and honours Retry-After up to the max", () => {
+		expect(d1PrimaryRetryDelayMs({ ok: false, error: D1SearchFetchError.Timeout, latencyMs: 1 }))
+			.toBe(SEARCH_PRIMARY_RETRY_BACKOFF_MS);
+		expect(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1,
+			retryAfter: "3"
+		})).toBe(Math.max(SEARCH_PRIMARY_RETRY_BACKOFF_MS, 3000));
+		expect(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1,
+			retryAfter: "3"
+		}, 2)).toBe(Math.min(SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS, Math.max(SEARCH_PRIMARY_RETRY_BACKOFF_MS, 3000) * 2));
+		expect(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1,
+			retryAfter: "30"
+		})).toBe(SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS);
+		expect(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1,
+			retryAfter: "soon"
+		})).toBe(SEARCH_PRIMARY_RETRY_BACKOFF_MS);
 	});
 });
 
@@ -285,6 +323,7 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		const d1 = d1Sequence(hungResponse(), jsonResponse(envelope(["d1-1"], SearchEngine.D1)));
 		const pending = postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
 		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS);
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_RETRY_BACKOFF_MS);
 		const resp = await pending;
 		expect(resp.status).toBe(200);
 		expectCors(resp);
@@ -293,31 +332,34 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("gives up with 504 after a timeout and one retried timeout, and logs Azure-parity structured fields", async () => {
+	it("gives up with 504 after timeouts exhaust primary attempts, and logs Azure-parity structured fields", async () => {
 		vi.useFakeTimers();
 		const azure = stubAzure(envelope(["azure-1"]));
 		const errors: unknown[] = [];
 		vi.spyOn(console, "error").mockImplementation((row: unknown) => { errors.push(row); });
-		const d1 = d1Sequence(hungResponse(), hungResponse());
+		const d1 = d1Sequence(hungResponse(), hungResponse(), hungResponse());
 		const pending = postSearch(
 			env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }),
 			{ headers: { "cf-ray": "ray-timeout" } }
 		);
 		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS);
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({ ok: false, error: D1SearchFetchError.Timeout, latencyMs: 1 }, 1));
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS);
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({ ok: false, error: D1SearchFetchError.Timeout, latencyMs: 1 }, 2));
 		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS);
 		const resp = await pending;
 		expect(resp.status).toBe(D1PrimaryGiveUpStatus.Timeout);
 		expectCors(resp);
 		expect(await resp.json()).toEqual(upstreamTimedOut);
-		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
+		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(3);
 		expect(azure).not.toHaveBeenCalled();
 		expect(errors).toEqual(expect.arrayContaining([
 			expect.objectContaining({
 				requestId: "ray-timeout",
 				route: SearchRoute.Search,
 				engine: SearchEngine.D1,
-				attempts: 2,
-				retryCount: 1,
+				attempts: 3,
+				retryCount: 2,
 				durationMs: expect.any(Number),
 				errors: expect.objectContaining({
 					searchStatus: D1PrimaryGiveUpStatus.Timeout,
@@ -328,28 +370,45 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		]));
 	});
 
-	it("retries a D1 503 once and serves success, without calling Azure", async () => {
+	it("retries a D1 503 after backoff and serves success, without calling Azure", async () => {
+		vi.useFakeTimers();
 		const azure = stubAzure(envelope(["azure-1"]));
 		const d1 = d1Sequence(
 			jsonResponse({ error: { message: "unavailable" } }, 503),
 			jsonResponse(envelope(["d1-1"], SearchEngine.D1))
 		);
-		const resp = await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		const pending = postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_RETRY_BACKOFF_MS);
+		const resp = await pending;
 		expect(resp.status).toBe(200);
 		expect((await resp.json() as { value: { id: string }[] }).value[0].id).toBe("d1-1");
 		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("gives up with 502 after a retried D1 503", async () => {
+	it("gives up with 502 after D1 503s exhaust primary attempts", async () => {
+		vi.useFakeTimers();
 		const azure = stubAzure(envelope(["azure-1"]));
 		vi.spyOn(console, "error").mockImplementation(() => { });
 		const d1 = d1Fetcher({ error: { message: "unavailable" } }, 503);
-		const resp = await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		const pending = postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1
+		}, 1));
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.Status,
+			status: 503,
+			latencyMs: 1
+		}, 2));
+		const resp = await pending;
 		expect(resp.status).toBe(D1PrimaryGiveUpStatus.Unavailable);
 		expectCors(resp);
 		expect(await resp.json()).toEqual(upstreamUnavailable);
-		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
+		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(3);
 		expect(azure).not.toHaveBeenCalled();
 	});
 
@@ -413,15 +472,29 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(azure).not.toHaveBeenCalled();
 	});
 
-	it("retries once when the D1 fetch throws, then gives up with 502", async () => {
+	it("retries when the D1 fetch throws, then gives up with 502 after attempts are exhausted", async () => {
+		vi.useFakeTimers();
 		const azure = stubAzure(envelope(["azure-1"]));
 		vi.spyOn(console, "error").mockImplementation(() => { });
 		const d1 = { fetch: vi.fn(async () => { throw new Error("binding failed"); }) } as unknown as Fetcher;
-		const resp = await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		const pending = postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }));
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.RequestFailed,
+			latencyMs: 1,
+			message: "binding failed"
+		}, 1));
+		await vi.advanceTimersByTimeAsync(d1PrimaryRetryDelayMs({
+			ok: false,
+			error: D1SearchFetchError.RequestFailed,
+			latencyMs: 1,
+			message: "binding failed"
+		}, 2));
+		const resp = await pending;
 		expect(resp.status).toBe(D1PrimaryGiveUpStatus.Unavailable);
 		expectCors(resp);
 		expect(await resp.json()).toEqual(upstreamUnavailable);
-		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(2);
+		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(3);
 		expect(azure).not.toHaveBeenCalled();
 	});
 

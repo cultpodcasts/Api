@@ -31,11 +31,23 @@ export type SearchPrimaryConfig = {
  * In-code safety timeout for a D1 *primary* `/search` call. Not an env var — soak
  * tuning of `searchShadowTimeoutMs` must not change served latency. Passed to
  * {@link fetchD1Search} so shadow and primary share one timeout implementation.
+ * 4500 ms covers subject browse page+count under replica contention (SP-3.3).
  */
-export const SEARCH_PRIMARY_TIMEOUT_MS = 3000;
+export const SEARCH_PRIMARY_TIMEOUT_MS = 4500;
 
-/** Initial attempt plus one retry for transient D1 primary failures. */
-export const SEARCH_PRIMARY_MAX_ATTEMPTS = 2;
+/** Initial attempt plus two retries for transient D1 primary failures (SP-3.3). */
+export const SEARCH_PRIMARY_MAX_ATTEMPTS = 3;
+
+/**
+ * Minimum wait before the first D1 primary retry (SP-3.3 / Api#229).
+ * Immediate retries during a D1 overload window (Api#319) doubled pressure and
+ * turned brief 503s into client 502 storms; later retries scale this by retry
+ * number so a single give-up does not land still inside the ~10s window.
+ */
+export const SEARCH_PRIMARY_RETRY_BACKOFF_MS = 2500;
+
+/** Cap when honouring an upstream `Retry-After` or a scaled later retry. */
+export const SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS = 10000;
 
 /** HTTP status when the D1 primary path gives up after retries. */
 export enum D1PrimaryGiveUpStatus {
@@ -59,6 +71,33 @@ export function d1PrimaryIsRetriable(result: D1SearchFetchFailure): boolean {
 		&& typeof result.status === "number"
 		&& result.status >= 500
 		&& result.status <= 599;
+}
+
+/**
+ * Delay before a D1 primary retry. Uses the larger of {@link SEARCH_PRIMARY_RETRY_BACKOFF_MS}
+ * and a numeric upstream `Retry-After` (seconds), scaled by `retryNumber` (1 = first retry,
+ * 2 = second, …), capped at {@link SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS}.
+ * Non-numeric `Retry-After` is ignored.
+ */
+export function d1PrimaryRetryDelayMs(result: D1SearchFetchFailure, retryNumber = 1): number {
+	let fromHeader = 0;
+	const raw = result.retryAfter?.trim();
+	if (raw) {
+		const sec = Number(raw);
+		if (Number.isFinite(sec) && sec > 0) {
+			fromHeader = Math.round(sec * 1000);
+		}
+	}
+	const scale = Number.isSafeInteger(retryNumber) && retryNumber > 1 ? retryNumber : 1;
+	return Math.min(
+		SEARCH_PRIMARY_RETRY_BACKOFF_MAX_MS,
+		Math.max(SEARCH_PRIMARY_RETRY_BACKOFF_MS, fromHeader) * scale
+	);
+}
+
+/** Testable sleep used by the D1 primary retry path. */
+export function sleepMs(ms: number): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** Allowed range for the shadow sampler timeout (100–30000). */
