@@ -246,7 +246,7 @@ export const pageDetailsParam = z.object({
 	episodeId: z
 		.string()
 		.describe(
-			"Episode UUID or catalogue short id. After `news` / `tv`, a value that is not an id is the outlet / show name (hub page)."
+			"Episode UUID or catalogue short id. After `news` / `tv`, a value that is not an id is the outlet / show name (hub page); after `news` it is also a news show slug (e.g. `panorama`)."
 		)
 });
 export const podcastIdAndEpisodeParam = z.object({ podcastId: z.string(), episodeId: z.string() });

@@ -6,7 +6,13 @@ vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 import type { Env } from "../src/Env";
 import type { ActionContext } from "../src/ActionContext";
 import { getPageDetails } from "../src/getPageDetails";
-import { catalogueHubPageDetailsTarget, hubPageDetailsFilters } from "../src/hubPageDetails";
+import {
+	catalogueHubPageDetailsTarget,
+	hubPageDetailsFilters,
+	newsShowHubFilter,
+	newsShowNameSlug,
+	newsShowSlug
+} from "../src/hubPageDetails";
 import { testEnv } from "./honoTestApp";
 import { GetPageDetailsRoute } from "../src/openapiRoutes";
 import { pageDetailsParam } from "../src/openapiRouteFactory";
@@ -33,7 +39,20 @@ function env(kvPuts: string[] = []): Env {
 	} as Partial<Env>);
 }
 
-type SearchBody = { filter: string; top?: number; count?: boolean; orderby?: string };
+type SearchBody = {
+	filter: string;
+	search?: string;
+	searchFields?: string;
+	searchMode?: string;
+	select?: string;
+	top?: number;
+	count?: boolean;
+	orderby?: string;
+};
+
+/** The hub query itself (empty `search`); a NewsShow lookup is the full-text query before it. */
+const hubQueries = (bodies: SearchBody[]) => bodies.filter((b) => b.search === "");
+const showLookups = (bodies: SearchBody[]) => bodies.filter((b) => b.search !== "");
 
 function stubSearch(respond: (body: SearchBody) => Response) {
 	const bodies: SearchBody[] = [];
@@ -79,8 +98,8 @@ describe("GET /pagedetails/news|tv/{name}", () => {
 		expect(details.image).toContain("/og-image?");
 		expect(new URL(details.image).searchParams.get("t")).toBe("Desk News");
 		expect(details.imageAspect).toBe("wide");
-		expect(bodies).toHaveLength(1);
-		expect(bodies[0]).toMatchObject({
+		expect(hubQueries(bodies)).toHaveLength(1);
+		expect(hubQueries(bodies)[0]).toMatchObject({
 			filter: "(seriesName eq 'Desk News') and (contentKind eq 'NewsReport')",
 			orderby: "release desc",
 			top: 1,
@@ -95,6 +114,7 @@ describe("GET /pagedetails/news|tv/{name}", () => {
 		expect(resp.status).toBe(200);
 		const details = (await resp.json()) as Record<string, string | undefined>;
 		expect(details).toEqual({ title: "Nightly", description: "Nightly has 1 episode found by CultPodcasts.com" });
+		expect(bodies).toHaveLength(1);
 		expect(bodies[0].filter).toBe("(seriesName eq 'Nightly') and (contentKind eq 'TvShowEpisode')");
 	});
 
@@ -104,7 +124,7 @@ describe("GET /pagedetails/news|tv/{name}", () => {
 		);
 		const resp = await app().request("/pagedetails/news/Desk%20News", {}, env());
 		expect(resp.status).toBe(200);
-		expect(bodies.map((b) => b.filter)).toEqual([
+		expect(hubQueries(bodies).map((b) => b.filter)).toEqual([
 			"(seriesName eq 'Desk News') and (contentKind eq 'NewsReport')",
 			"(podcastName eq 'Desk News') and (contentKind eq 'NewsReport')"
 		]);
@@ -127,7 +147,7 @@ describe("GET /pagedetails/news|tv/{name}", () => {
 		const preEncoded = encodeURIComponent("Jon%27s Desk");
 		const resp = await app().request(`/pagedetails/news/${preEncoded}`, {}, env());
 		expect(resp.status).toBe(200);
-		expect(bodies[0].filter).toBe("(seriesName eq 'Jon''s Desk') and (contentKind eq 'NewsReport')");
+		expect(hubQueries(bodies)[0].filter).toBe("(seriesName eq 'Jon''s Desk') and (contentKind eq 'NewsReport')");
 	});
 
 	it("leaves a podcast called news with an episode id on the episode path", async () => {
@@ -135,6 +155,154 @@ describe("GET /pagedetails/news|tv/{name}", () => {
 		const resp = await app().request(`/pagedetails/news/${episodeUuid}`, {}, env());
 		expect(resp.status).toBe(400);
 		expect(bodies[0].filter).toBe(`(seriesName eq 'news') and (id eq '${episodeUuid}')`);
+	});
+});
+
+const showId = "5f3c1d52-9a41-4c1e-8f0b-2d7e6a9b1c34";
+const otherShowId = "a1b2c3d4-0000-4000-8000-00000000abcd";
+const showReport = {
+	id: episodeUuid,
+	title: "Evening bulletin",
+	seriesName: "Desk News",
+	newsShowId: showId,
+	newsShowName: "Evening Brief",
+	contentKind: "NewsReport",
+	release: "2026-10-01T00:00:00Z",
+	youtubeId: "abc123def45"
+};
+
+/** Search stub: the full-text show lookup returns `lookupHits`; a hub query returns the show hub or the org hub. */
+function stubShowSearch(lookupHits: Record<string, unknown>[], showCount = 7, orgCount = 40) {
+	return stubSearch((body) => {
+		if (body.search !== "") {
+			return searchJson(lookupHits);
+		}
+		return body.filter.startsWith("(newsShowId")
+			? searchJson([showReport], showCount)
+			: searchJson([latestReport], orgCount);
+	});
+}
+
+describe("GET /pagedetails/news/{show} (NewsShow hub)", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("resolves a show slug first and filters its hub on newsShowId, not seriesName", async () => {
+		const { bodies } = stubShowSearch([
+			{ newsShowId: showId, newsShowName: "Evening Brief" },
+			{ newsShowId: showId, newsShowName: "Evening Brief" }
+		]);
+		const resp = await app().request("/pagedetails/news/evening_brief", {}, env());
+		expect(resp.status).toBe(200);
+		const details = (await resp.json()) as Record<string, string>;
+		expect(details.title).toBe("Evening Brief");
+		expect(details.description).toBe("Evening Brief has 7 reports found by CultPodcasts.com");
+		expect(new URL(details.image).searchParams.get("t")).toBe("Evening Brief");
+		expect(bodies[0]).toMatchObject({
+			search: "evening brief",
+			searchFields: "newsShowName",
+			searchMode: "all",
+			select: "newsShowId,newsShowName",
+			filter: "(contentKind eq 'NewsReport') and (newsShowId ne null)"
+		});
+		expect(hubQueries(bodies)).toHaveLength(1);
+		expect(hubQueries(bodies)[0]).toMatchObject({
+			filter: `(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`,
+			orderby: "release desc",
+			top: 1,
+			count: true
+		});
+		expect(hubQueries(bodies)[0].filter).not.toContain("seriesName");
+		expect(hubQueries(bodies)[0].filter).not.toContain("podcastName");
+	});
+
+	it("resolves a hyphenated slug and a plain show name to the same show", async () => {
+		for (const segment of ["evening-brief", "Evening%20Brief"]) {
+			const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: "Evening Brief" }]);
+			const resp = await app().request(`/pagedetails/news/${segment}`, {}, env());
+			expect(resp.status).toBe(200);
+			expect(hubQueries(bodies)[0].filter).toBe(`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("keeps the org hub (seriesName, then podcastName) when the segment matches no show slug", async () => {
+		const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: "Evening Brief Extra" }]);
+		const resp = await app().request("/pagedetails/news/Desk%20News", {}, env());
+		expect(resp.status).toBe(200);
+		expect(showLookups(bodies)).toHaveLength(1);
+		expect(hubQueries(bodies).map((b) => b.filter)).toEqual([
+			"(seriesName eq 'Desk News') and (contentKind eq 'NewsReport')"
+		]);
+		expect(((await resp.json()) as Record<string, string>).description).toBe(
+			"Desk News has 40 reports found by CultPodcasts.com"
+		);
+	});
+
+	it("falls back to the org hub when two shows share the slug instead of guessing", async () => {
+		const { bodies } = stubShowSearch([
+			{ newsShowId: showId, newsShowName: "Evening Brief" },
+			{ newsShowId: otherShowId, newsShowName: "Evening Brief" }
+		]);
+		const resp = await app().request("/pagedetails/news/evening_brief", {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies).map((b) => b.filter)).toEqual([
+			"(seriesName eq 'evening_brief') and (contentKind eq 'NewsReport')"
+		]);
+	});
+
+	it("keeps serving the org hub when the show lookup fails upstream", async () => {
+		const { bodies } = stubSearch((body) =>
+			body.search !== "" ? new Response("{}", { status: 400 }) : searchJson([latestReport], 5)
+		);
+		const resp = await app().request("/pagedetails/news/Desk%20News", {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies)[0].filter).toBe("(seriesName eq 'Desk News') and (contentKind eq 'NewsReport')");
+	});
+
+	it("returns 400 No item found for a resolved show whose hub query is empty", async () => {
+		stubSearch((body) =>
+			body.search !== "" ? searchJson([{ newsShowId: showId, newsShowName: "Evening Brief" }]) : searchJson([], 0)
+		);
+		const resp = await app().request("/pagedetails/news/evening_brief", {}, env());
+		expect(resp.status).toBe(400);
+		expect(await resp.text()).toBe("No item found");
+	});
+
+	it("never looks up a show for a TV hub", async () => {
+		const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: "Evening Brief" }]);
+		const resp = await app().request("/pagedetails/tv/evening_brief", {}, env());
+		expect(resp.status).toBe(200);
+		expect(showLookups(bodies)).toEqual([]);
+		expect(bodies[0].filter).toBe("(seriesName eq 'evening_brief') and (contentKind eq 'TvShowEpisode')");
+	});
+
+	it("keeps a show slug that is not an id on the hub path and an id-like second segment on the episode path", () => {
+		expect(catalogueHubPageDetailsTarget("news", "evening_brief")).toEqual({ hub: "news", name: "evening_brief" });
+		expect(catalogueHubPageDetailsTarget("news", "panorama")).toEqual({ hub: "news", name: "panorama" });
+		expect(catalogueHubPageDetailsTarget("news", episodeUuid)).toBeNull();
+		expect(catalogueHubPageDetailsTarget("news", "ABEiM0RVRneImaq7zN3u_w")).toBeNull();
+	});
+});
+
+describe("news show slugs", () => {
+	it("matches RPP FileKeyFactory.GetFileKey for ordinary names", () => {
+		expect(newsShowNameSlug("Evening Brief")).toBe("evening_brief");
+		expect(newsShowNameSlug("Dateline: London!")).toBe("dateline_london");
+		expect(newsShowNameSlug("Don't Panic")).toBe("dont_panic");
+		expect(newsShowNameSlug("Two  Spaces")).toBe("twospaces");
+	});
+
+	it("falls back to an id slug when the name gives no usable slug", () => {
+		expect(newsShowSlug("Evening Brief", showId)).toBe("evening_brief");
+		expect(newsShowSlug("\u65B0\u805E", showId)).toBe("id_5f3c1d529a41");
+	});
+
+	it("builds the show hub filter with the id escaped", () => {
+		expect(newsShowHubFilter(showId)).toBe(`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`);
+		expect(newsShowHubFilter("a'b")).toBe("(newsShowId eq 'a''b') and (contentKind eq 'NewsReport')");
 	});
 });
 
