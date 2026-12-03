@@ -12,4 +12,6 @@ export interface oDataSearchModel {
     searchMode?: string;
     /** Azure Search query language. Set to full when an unquoted phrase is boosted (RPP #1434). */
     queryType?: string;
+    /** Azure Search `searchFields`: comma-separated fields the full-text `search` is matched against. */
+    searchFields?: string;
 }
