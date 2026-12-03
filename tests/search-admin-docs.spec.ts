@@ -179,6 +179,47 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 		expect(row(db, "film-1")).toMatchObject({ alternative_titles: "Line one still one\nTwo", guests: "A B" });
 	});
 
+	it("stores a show report's show columns and answers the show hub, while the organisation stays its seriesName", async () => {
+		const { db, env } = fixture();
+		const resp = await write(env, {
+			upserts: [
+				doc("nrep-pano", {
+					contentKind: "NewsReport",
+					title: "Panorama investigates the yachts",
+					seriesName: "BBC World Service",
+					newsShowId: "newsshow-bbc-panorama",
+					newsShowName: "Panorama"
+				}),
+				doc("nrep-desk", { contentKind: "NewsReport", title: "World desk brief", seriesName: "BBC World Service" })
+			]
+		});
+		expect(resp.body).toEqual({ upserted: 2, deleted: 0, stale: [], notFound: [] });
+		expect(row(db, "nrep-pano")).toMatchObject({
+			news_show_id: "newsshow-bbc-panorama",
+			news_show_name: "Panorama",
+			series_name: "BBC World Service"
+		});
+		expect(row(db, "nrep-desk")).toMatchObject({ news_show_id: null, news_show_name: null });
+		const show = await search(env, { filter: "newsShowId eq 'newsshow-bbc-panorama'" });
+		expect(show.value.map((d: any) => d.id)).toEqual(["nrep-pano"]);
+		expect(show.value[0]).toMatchObject({
+			newsShowId: "newsshow-bbc-panorama",
+			newsShowName: "Panorama",
+			seriesName: "BBC World Service"
+		});
+		const byName = await search(env, { filter: "newsShowName eq 'Panorama'" });
+		expect(byName.value.map((d: any) => d.id)).toEqual(["nrep-pano"]);
+		const org = await search(env, { filter: "seriesName eq 'BBC World Service'" });
+		expect(org.value.map((d: any) => d.id).sort()).toEqual(["nrep-desk", "nrep-pano"]);
+		const facet = await search(env, { filter: "seriesName eq 'BBC World Service'", facets: ["newsShowId"] });
+		// The null bucket is the desk report (no show), as for a null seriesName: the facets share one GROUP BY.
+		expect(facet["@search.facets"].newsShowId).toEqual([
+			{ value: null, count: 1 },
+			{ value: "newsshow-bbc-panorama", count: 1 }
+		]);
+		ftsIntact(db);
+	});
+
 	it("splits large upserts into chunks that each bind under D1's 2 MB value limit, and writes them all", async () => {
 		const spy = d1Spy();
 		const db = migratedSearchDb();

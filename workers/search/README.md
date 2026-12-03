@@ -32,7 +32,11 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
 - `search_docs`: one row per playable (Episode, TvShowEpisode, Film, NewsReport), mirroring
   RPP `EpisodeSearchRecord`, plus **full descriptions**, **guests**, film
   **`alternative_titles`**, identity ids (`imdb_id`, `tmdb_id`, `tvdb_id`, series variants)
-  and `modified_at` for the SP-1.4 stale-replay guard.
+  and `modified_at` for the SP-1.4 stale-replay guard. Since migration `0004` it also carries
+  `news_show_id` / `news_show_name` (RPP #1647, NewsShow under a NewsOrganisation: the show-hub
+  filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
+  filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
+  should filter on the indexed `newsShowId`.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
@@ -263,7 +267,7 @@ sequenceDiagram
 - **Verified** on local workerd D1 (`wrangler dev --env local`): two full cycles (finish, then
   swap-back + abort), with updates and deletes reaching the FTS index after each swap. A preview run
   is the remaining check before production.
-- **Preview-proof step: index build time.** The swap batch recreates five secondary indexes over the
+- **Preview-proof step: index build time.** The swap batch recreates six secondary indexes over the
   whole new generation (`idx_search_docs_*` and `idx_doc_subjects_subject`, ~92k documents in
   production). Each `CREATE INDEX` is its own statement and must stay inside D1's 30 s
   per-statement limit. Building them during the load instead would leave them with `_new` names
@@ -357,7 +361,7 @@ read-only, against the SP-1.1 schema:
 |------|------|
 | `src/query.ts` | Azure "simple" syntax → FTS5 `MATCH`, mirroring `en.lucene` (stopwords, hyphen split, possessives). Every atom is quoted, so user text cannot inject FTS5 syntax. |
 | `src/odata.ts` | The OData subset the website sends: `eq` / `ne` / `null`, `search.in`, `subjects/any`, `and` / `or` / parentheses; facet specs. `lang` NULL means English. A top-level `subjects/any` AND conjunct is a materialized `subject_hits` CTE and, on a browse, the left side of a `CROSS JOIN`, so the subject index drives the page, count and facets (including the subject page's English lang clause). `any()` under `or` stays a WHERE predicate. |
-| `src/azure-response.ts` | The live Azure document (25 retrievable keys, Azure order) and envelope (`@odata.context: null`). |
+| `src/azure-response.ts` | The live Azure document (28 retrievable keys, Azure order; the two after `seriesName` are `newsShowId`/`newsShowName`) and envelope (`@odata.context: null`). |
 | `src/docs-search.ts` | The route: body parsing, SQL, facets, `select`, errors. |
 
 Contract (same as `search-demo`): `search`, `searchMode` (`any` default, `all`), `filter`,
@@ -369,6 +373,10 @@ over a service binding.
 
 - **Indexed, not returned:** full descriptions are indexed uncapped and returned in full. `guests`
   and the hidden curator terms are searchable but, as in Azure, never returned.
+- **Stored, not FTS:** `news_show_id` / `news_show_name`, `youtube_alternates` (migration 0003) and
+  the identity ids are retrievable / filter / facet columns, not part of the FTS column list
+  (a change there needs a shadow rebuild, SP-2.3). The show hub filters on `news_show_id`, so it
+  never needs to search the show name's text.
 - **Errors:** a bad body, filter or facet is **400** `{ error: { code: "", message } }` like Azure;
   a D1 failure, overload or missing schema is **503** with the fixed body
   `{ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }`,
