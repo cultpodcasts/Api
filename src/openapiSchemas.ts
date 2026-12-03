@@ -1756,7 +1756,7 @@ export const searchIndexDocSchema = z.object({
 	newsShowId: z.string().nullable().optional()
 		.describe("Branded news show under the organisation (RPP #1616): the show-hub filter key. Null/absent for desk reports and non-news kinds."),
 	newsShowName: z.string().nullable().optional()
-		.describe("Denormalised show name (searchable, returned). Null/absent for desk reports and non-news kinds."),
+		.describe("Denormalised show name: retrievable and filterable (newsShowName eq ...), not full-text searchable; the show hub filters on newsShowId. Null/absent for desk reports and non-news kinds."),
 	description: z.string().nullable().optional().describe("Full description, never truncated"),
 	release: z.string().describe("ISO-8601 date-time with a zone (Z or ±hh:mm); stored as UTC yyyy-MM-ddTHH:mm:ssZ"),
 	duration: z.string().describe(".NET TimeSpan string"),

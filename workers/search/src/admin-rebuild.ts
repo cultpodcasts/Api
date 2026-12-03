@@ -361,7 +361,7 @@ export async function liveSchema(db: D1Database): Promise<LiveSchema> {
  * also gets the live triggers under its suffix, so writes can keep reaching it.
  *
  * Recreating the secondary indexes builds them over the whole incoming generation inside this batch
- * (five `CREATE INDEX` on ~92k rows in production). Each is a separate statement well inside D1's
+ * (six `CREATE INDEX` on ~92k rows in production). Each is a separate statement well inside D1's
  * per-statement limit locally; a timeout rolls the whole batch back (503, state unchanged). Prove the
  * timing on preview before the first production rebuild (README).
  */

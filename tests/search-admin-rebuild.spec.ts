@@ -2,7 +2,6 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import searchWorker from "../workers/search/src/index";
 import type { SearchDocUpsert } from "../workers/search/src/admin-docs";
-import { SEARCH_SCHEMA_VERSION } from "../workers/search/src/health";
 import { generationTriggerSql, REBUILD_ACTIONS, shadowTableSql, shadowTriggerSql } from "../workers/search/src/admin-rebuild";
 import { PARKED_TABLES } from "../workers/search/src/index-generations";
 import type { SearchEnv } from "../workers/search/src/env";
@@ -480,9 +479,9 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 	});
 
 	it("answers 409 for swap-back when the parked generation predates a later live migration", async () => {
-		// Arrange: swap a schema-2 shadow into live (empty: docs would write youtube_alternates
-		// which schema 2 does not have), then migrate, so the parked copy is stale.
-		const db = migratedSearchDbThrough(2);
+		// Arrange: swap a schema-3 shadow into live (empty: docs would write the news show columns
+		// which schema 3 does not have), then apply migration 4, so the parked copy is stale.
+		const db = migratedSearchDbThrough(3);
 		const env: SearchEnv = { SEARCH_DB: d1(db), searchEnvironment: "preview" };
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -500,7 +499,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		// Assert
 		expect(back.status).toBe(409);
 		expect(back.body.error.code).toBe("RebuildConflict");
-		expect(back.body.error.message).toBe(`parked generation predates migration ${SEARCH_SCHEMA_VERSION}: finish, don't swap back`);
+		expect(back.body.error.message).toBe("parked generation predates migration 4: finish, don't swap back");
 	});
 });
 

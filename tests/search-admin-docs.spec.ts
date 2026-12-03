@@ -207,9 +207,12 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 			newsShowName: "Panorama",
 			seriesName: "BBC World Service"
 		});
+		const byName = await search(env, { filter: "newsShowName eq 'Panorama'" });
+		expect(byName.value.map((d: any) => d.id)).toEqual(["nrep-pano"]);
 		const org = await search(env, { filter: "seriesName eq 'BBC World Service'" });
 		expect(org.value.map((d: any) => d.id).sort()).toEqual(["nrep-desk", "nrep-pano"]);
 		const facet = await search(env, { filter: "seriesName eq 'BBC World Service'", facets: ["newsShowId"] });
+		// The null bucket is the desk report (no show), as for a null seriesName: the facets share one GROUP BY.
 		expect(facet["@search.facets"].newsShowId).toEqual([
 			{ value: null, count: 1 },
 			{ value: "newsshow-bbc-panorama", count: 1 }

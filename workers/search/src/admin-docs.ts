@@ -52,7 +52,10 @@ export type SearchDocUpsert = {
 	seriesName?: string | null;
 	/** Branded news show under the organisation (RPP #1616): filterable show-hub key, null for desk/non-news. */
 	newsShowId?: string | null;
-	/** Denormalised show name (searchable, returned). Null for desk/non-news. */
+	/**
+	 * Denormalised show name: retrievable and filterable (`newsShowName eq ...`, unindexed, so a scan;
+	 * the show hub filters on `newsShowId`), not full-text searchable. Null for desk/non-news.
+	 */
 	newsShowName?: string | null;
 	/** Full description, never truncated (SP-0.3). */
 	description?: string | null;
