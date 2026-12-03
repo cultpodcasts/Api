@@ -5,7 +5,10 @@ import { IPageDetails } from "./ipage-details";
 import { LogCollector } from "./LogCollector";
 import { oDataSearchModel } from "./oDataSearchModel";
 
-/** `/news/{name}` (NewsReport) and `/tv/{name}` (TvShowEpisode). Film has no hub. */
+/**
+ * `/news/{outlet}` (NewsReport organisation hub), `/news/{outlet}/{show}` (NewsShow hub, see
+ * {@link getNewsShowHubPageDetails}) and `/tv/{name}` (TvShowEpisode). Film has no hub.
+ */
 export type CatalogueHub = "news" | "tv";
 
 const hubContentKind: Record<CatalogueHub, string> = {
@@ -19,9 +22,30 @@ const hubItemNoun: Record<CatalogueHub, string> = {
 };
 
 /**
+ * A path segment as a name. Same double decode as podcastName: the Worker router decodes once, and the website
+ * pre-encodes "'" as %27 before encodeURIComponent, so a second decode yields the apostrophe. Trimmed.
+ */
+export function decodePageDetailsSegment(raw: string | undefined): string {
+	const segment = raw ?? "";
+	try {
+		return decodeURIComponent(segment).trim();
+	} catch {
+		return segment.trim();
+	}
+}
+
+/** True when the segment is an episode UUID or a catalogue short id (the item half of a 2-segment news path). */
+export function isCatalogueIdSegment(segment: string): boolean {
+	const guids = new GuidService();
+	return Boolean(guids.getEpisodeUuid(segment) || guids.parseCatalogueShortId(segment));
+}
+
+/**
  * `GET /pagedetails/{news|tv}/{name}` is a hub page, not an episode: the first segment is the hub and
- * the second is the outlet / show name. A second segment that is a UUID or a catalogue short id stays
- * on the episode path, so a podcast literally called "news" or "tv" keeps working.
+ * the second is the outlet (news organisation) / TV show name. A second segment that is a UUID or a catalogue
+ * short id stays on the episode path, so a podcast literally called "news" or "tv" keeps working. For `news`
+ * the name is always an organisation: a NewsShow is only reachable nested under its outlet
+ * (`/pagedetails/news/{outlet}/{show}`, cultpodcasts/RedditPodcastPoster#1652).
  */
 export function catalogueHubPageDetailsTarget(
 	firstSegment: string | undefined,
@@ -30,20 +54,8 @@ export function catalogueHubPageDetailsTarget(
 	if (firstSegment !== "news" && firstSegment !== "tv") {
 		return null;
 	}
-	const raw = secondSegment ?? "";
-	let name = raw;
-	try {
-		// Same double decode as podcastName: the website pre-encodes "'" as %27 before encodeURIComponent.
-		name = decodeURIComponent(raw);
-	} catch {
-		name = raw;
-	}
-	name = name.trim();
-	if (!name) {
-		return null;
-	}
-	const guids = new GuidService();
-	if (guids.getEpisodeUuid(name) || guids.parseCatalogueShortId(name)) {
+	const name = decodePageDetailsSegment(secondSegment);
+	if (!name || isCatalogueIdSegment(name)) {
 		return null;
 	}
 	return { hub: firstSegment, name };
@@ -118,7 +130,20 @@ function newsShowSearchTerms(input: string): string {
 }
 
 /**
- * Resolves the `/news/{name}` segment to a NewsShow by name or slug before the org hub is tried.
+ * True when `segment` names the show: its name equals the segment (trimmed, case-insensitive) or its RPP slug
+ * ({@link newsShowSlug}) is one of the segment's slug forms. Shared by the show lookup and the item path check.
+ */
+export function newsShowMatchesSegment(show: NewsShowIdentity, segment: string): boolean {
+	return (
+		show.name.trim().toLowerCase() === segment.trim().toLowerCase() ||
+		newsShowSlugInputs(segment).includes(newsShowSlug(show.name, show.id))
+	);
+}
+
+/**
+ * Resolves the `{show}` segment of `/news/{outlet}/{show}` to a NewsShow **within the organisation `organisation`**
+ * (cultpodcasts/RedditPodcastPoster#1652). The flat `/news/{show}` form is gone: a show is only reachable under its
+ * outlet, so a show that exists under another organisation resolves to `none` and is never leaked.
  *
  * The Worker has no read path to the public `newsshow-{slug}.json` files (RPP's PublicDatabasePublisher writes them
  * to a git folder, not R2/KV) and the Azure `GET /newsshow/{id}` is curator-only. The search index is the one source
@@ -143,28 +168,42 @@ function newsShowSearchTerms(input: string): string {
  * is a filterable `newsShowSlug` on the search document; this lookup then becomes one exact filter and the port,
  * the full-text query and the ambiguity case can go.
  *
- * Cost: this is one extra Azure AI Search call per `/news/{name}` render, and it is **not cached**. Cloudflare's
+ * Organisation scope: the candidate query is also filtered on the outlet (`seriesName eq '{outlet}'`, then
+ * `podcastName` when the live index lacks `seriesName`, as the org hub does), so only that organisation's shows are
+ * candidates. Slug ambiguity is therefore judged inside one organisation.
+ *
+ * Cost: this is one extra Azure AI Search call per nested show hub render, and it is **not cached**. Cloudflare's
  * edge cache stores only GET and HEAD, so `cf.cacheEverything` / `cacheTtl` on {@link postSearch} do nothing for these
- * POST subrequests. Every organisation hub render therefore makes 2 uncached calls (this lookup + the `seriesName`
- * hub query; 3 with the legacy `podcastName` fallback). Accepted for now on the search Free tier; #1651 makes the
- * lookup a single exact filter.
+ * POST subrequests. A show hub render therefore makes 2 uncached calls (this lookup + the `newsShowId` hub query;
+ * 3 with the legacy `podcastName` fallback). Accepted for now on the search Free tier; #1651 makes the lookup a
+ * single exact filter.
  */
-export async function resolveNewsShow(c: ActionContext, input: string): Promise<NewsShowResolution> {
+export async function resolveNewsShow(
+	c: ActionContext,
+	input: string,
+	organisation: string
+): Promise<NewsShowResolution> {
 	const words = newsShowSearchTerms(input);
 	const wanted = newsShowSlugInputs(input);
 	const wantedName = input.trim().toLowerCase();
-	if (!words || wanted.length === 0) {
+	if (!words || wanted.length === 0 || !organisation.trim()) {
 		return { outcome: "none" };
 	}
-	const response = await postSearch(c, {
-		search: words,
-		searchFields: "newsShowName",
-		searchMode: "any",
-		filter: `(contentKind eq '${hubContentKind.news}') and (newsShowId ne null)`,
-		select: "newsShowId,newsShowName",
-		skip: "0",
-		top: 100
-	});
+	const escapedOrganisation = organisation.replaceAll("'", "''");
+	const lookup = (organisationField: "seriesName" | "podcastName") =>
+		postSearch(c, {
+			search: words,
+			searchFields: "newsShowName",
+			searchMode: "any",
+			filter: `(contentKind eq '${hubContentKind.news}') and (newsShowId ne null) and (${organisationField} eq '${escapedOrganisation}')`,
+			select: "newsShowId,newsShowName",
+			skip: "0",
+			top: 100
+		});
+	let response = await lookup("seriesName");
+	if (response.status !== 200) {
+		response = await lookup("podcastName");
+	}
 	if (response.status !== 200) {
 		return { outcome: "unavailable", status: response.status };
 	}
@@ -248,49 +287,16 @@ export function hubPageDetails(
 	return details;
 }
 
-/**
- * Page details for a news hub (a NewsShow, else a news organisation) or a TV show hub. Read-only: no shortener KV
- * record (hubs have no short id). 400 "No item found" when the hub has no items, matching the episode path.
- *
- * `/news/{name}` resolves a NewsShow first (name or slug, see {@link resolveNewsShow}) and filters
- * `contentKind=NewsReport AND newsShowId={show}`. Anything else stays the org hub (`seriesName`, with the legacy
- * `podcastName` fallback). TV hubs are untouched.
- *
- * **The show wins.** RPP allocates file keys per kind (`news-x` and `newsshow-x` are separate claims), so a news
- * organisation and a show can share a name or slug. Because the show is tried first, that organisation's hub page
- * details are not reachable on `/news/{name}` while the show exists. This matches the website's `/news/{name}`
- * precedence; whether RPP should prevent the overlap is raised in cultpodcasts/RedditPodcastPoster#1651.
- */
-export async function getHubPageDetails(
+
+/** Shared tail of every hub response: upstream error and empty hub are 400 plain text, otherwise the hub details. */
+function respondHub(
 	c: ActionContext,
 	logCollector: LogCollector,
-	target: { hub: CatalogueHub; name: string }
-): Promise<Response> {
-	let displayName = target.name;
-	let result: HubSearch | undefined;
-	if (target.hub === "news") {
-		const resolution = await resolveNewsShow(c, target.name);
-		if (resolution.outcome === "found") {
-			displayName = resolution.show.name;
-			logCollector.addMessage(`news hub '${target.name}' resolved to show '${resolution.show.id}'`);
-			result = await searchHub(c, newsShowHubFilter(resolution.show.id));
-		} else if (resolution.outcome === "ambiguous") {
-			logCollector.addMessage(
-				`news hub '${target.name}' matches ${resolution.shows.length} shows; using the organisation hub`
-			);
-		} else if (resolution.outcome === "unavailable") {
-			logCollector.addMessage(
-				`news show lookup for '${target.name}' got status '${resolution.status}'; using the organisation hub`
-			);
-		}
-	}
-	if (!result) {
-		const [seriesFilter, legacyFilter] = hubPageDetailsFilters(target.hub, target.name);
-		result = await searchHub(c, seriesFilter);
-		if (result.status !== 200) {
-			result = await searchHub(c, legacyFilter);
-		}
-	}
+	hub: CatalogueHub,
+	label: string,
+	displayName: string,
+	result: HubSearch
+): Response {
 	if (result.status !== 200) {
 		logCollector.add({ status: result.status });
 		logCollector.addMessage(`Search-api responded with status '${result.status}'`);
@@ -298,10 +304,71 @@ export async function getHubPageDetails(
 		return c.text(logCollector.message ?? "Search-api error", 400);
 	}
 	if (!result.latest || result.count === 0) {
-		logCollector.addMessage(`No item for ${target.hub} hub '${target.name}'`);
+		logCollector.addMessage(`No item for ${hub} hub '${label}'`);
 		logCollector.emitError({ event: "page_details.hub_search_empty", outcome: "error" });
 		return c.text(logCollector.message ?? "No item found", 400);
 	}
 	logCollector.emit({ event: "page_details.hub_hit", outcome: "success" });
-	return c.json(hubPageDetails(target.hub, displayName, result.count, c.req.url, result.latest));
+	return c.json(hubPageDetails(hub, displayName, result.count, c.req.url, result.latest));
+}
+
+/**
+ * Page details for a news organisation hub (`/news/{outlet}`) or a TV show hub (`/tv/{name}`). Read-only: no shortener
+ * KV record (hubs have no short id). 400 "No item found" when the hub has no items, matching the episode path.
+ *
+ * The hub is `seriesName` (with the legacy `podcastName` fallback) and the kind. **A news name here is only ever an
+ * organisation**: the flat `/news/{show}` route is dropped (cultpodcasts/RedditPodcastPoster#1652), so a show name
+ * on its own has no reports under any organisation and returns "No item found". Shows resolve only through
+ * {@link getNewsShowHubPageDetails}. TV hubs are untouched.
+ */
+export async function getHubPageDetails(
+	c: ActionContext,
+	logCollector: LogCollector,
+	target: { hub: CatalogueHub; name: string }
+): Promise<Response> {
+	const [seriesFilter, legacyFilter] = hubPageDetailsFilters(target.hub, target.name);
+	let result = await searchHub(c, seriesFilter);
+	if (result.status !== 200) {
+		result = await searchHub(c, legacyFilter);
+	}
+	return respondHub(c, logCollector, target.hub, target.name, target.name, result);
+}
+
+/**
+ * Page details for a NewsShow hub `GET /pagedetails/news/{outlet}/{show}` (cultpodcasts/RedditPodcastPoster#1652).
+ *
+ * `{outlet}` is the organisation's display name (matched exactly on `seriesName`, then `podcastName`, as the org hub
+ * does). `{show}` is resolved **within that organisation** ({@link resolveNewsShow}); exactly one show is a hit and
+ * its hub filters `contentKind=NewsReport AND newsShowId={show}`, titled with the show's name.
+ *
+ * Everything else is 400 "No item found", never a fall-through to the organisation hub (that is `/news/{outlet}`
+ * alone): an unknown show, a show that lives under a different organisation (not leaked), or a slug that fits two
+ * different shows of the organisation (not guessed at). A failing show lookup is 400 "Search-api error".
+ */
+export async function getNewsShowHubPageDetails(
+	c: ActionContext,
+	logCollector: LogCollector,
+	outlet: string,
+	show: string
+): Promise<Response> {
+	const label = `${outlet}/${show}`;
+	const resolution = await resolveNewsShow(c, show, outlet);
+	if (resolution.outcome === "unavailable") {
+		logCollector.add({ status: resolution.status });
+		logCollector.addMessage(`news show lookup for '${label}' got status '${resolution.status}'`);
+		logCollector.emitError({ event: "page_details.hub_search_upstream_error", outcome: "error" });
+		return c.text(logCollector.message ?? "Search-api error", 400);
+	}
+	if (resolution.outcome !== "found") {
+		logCollector.addMessage(
+			resolution.outcome === "ambiguous"
+				? `news show '${label}' matches ${resolution.shows.length} shows of the organisation; not guessing`
+				: `No news show '${show}' in organisation '${outlet}'`
+		);
+		logCollector.emitError({ event: "page_details.hub_search_empty", outcome: "error" });
+		return c.text("No item found", 400);
+	}
+	logCollector.addMessage(`news show hub '${label}' resolved to show '${resolution.show.id}'`);
+	const result = await searchHub(c, newsShowHubFilter(resolution.show.id));
+	return respondHub(c, logCollector, "news", label, resolution.show.name, result);
 }
