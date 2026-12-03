@@ -40,6 +40,8 @@ import {
 	GetNewsReportRoute,
 	GetOgShareImageRoute,
 	GetOutgoingRoute,
+	GetNewsNestedPageDetailsRoute,
+	GetNewsShowItemPageDetailsRoute,
 	GetPageDetailsRoute,
 	GetPeopleRoute,
 	GetPersonByNameRoute,
@@ -286,6 +288,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/podcast/:id/news", MovePodcastEpisodesToNewsRoute);
 	add("post", "/pushsubscription", PushSubscriptionRoute);
 	add("get", "/pagedetails/:podcastName/:episodeId", GetPageDetailsRoute);
+	add("get", "/pagedetails/news/:outlet/:second", GetNewsNestedPageDetailsRoute);
+	add("get", "/pagedetails/news/:outlet/:show/:id", GetNewsShowItemPageDetailsRoute);
 	add("get", "/og-image", GetOgShareImageRoute);
 	add("put", "/bookmark/:episodeId", AddBookmarkRoute);
 	add("delete", "/bookmark/:episodeId", DeleteBookmarkRoute);

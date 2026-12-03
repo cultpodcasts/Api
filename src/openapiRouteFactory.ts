@@ -238,7 +238,7 @@ export const identifierParam = z.object({
 });
 export const episodeIdParam = z.object({ episodeId: z.string().uuid() });
 export const podcastAndEpisodeParam = z.object({ podcastName: z.string(), episodeId: z.string() });
-/** `GET /pagedetails/:podcastName/:episodeId`: an episode, or a news outlet / TV show hub (Api #175). */
+/** `GET /pagedetails/:podcastName/:episodeId`: an episode, or a news organisation / TV show hub (Api #175). */
 export const pageDetailsParam = z.object({
 	podcastName: z
 		.string()
@@ -246,8 +246,23 @@ export const pageDetailsParam = z.object({
 	episodeId: z
 		.string()
 		.describe(
-			"Episode UUID or catalogue short id. After `news` / `tv`, a value that is not an id is the outlet / show name (hub page); after `news` it is also a news show name or slug (e.g. `panorama`). A news show wins over a news organisation with the same name or slug."
+			"Episode UUID or catalogue short id. After `news` / `tv`, a value that is not an id is the outlet / show name (hub page): after `news` it is always a news organisation (a news show is only reachable nested under its outlet, `/pagedetails/news/{outlet}/{show}`)."
 		)
+});
+/** `GET /pagedetails/news/:outlet/:second`: a NewsShow hub, or a desk item of the outlet (RPP #1652). */
+export const newsNestedPageDetailsParam = z.object({
+	outlet: z.string().describe("News organisation display name (exact, as the organisation hub `/pagedetails/news/{name}`)."),
+	second: z
+		.string()
+		.describe(
+			"Episode UUID or catalogue short id: a desk item of the outlet. Anything else is the news show name or slug within the outlet (the show hub)."
+		)
+});
+/** `GET /pagedetails/news/:outlet/:show/:id`: a report under a NewsShow (RPP #1652). */
+export const newsShowItemPageDetailsParam = z.object({
+	outlet: z.string().describe("News organisation display name."),
+	show: z.string().describe("News show name or slug within the outlet."),
+	id: z.string().describe("Episode UUID or catalogue short id of a report that belongs to the show.")
 });
 export const podcastIdAndEpisodeParam = z.object({ podcastId: z.string(), episodeId: z.string() });
 export const podcastNameAndIdParam = z.object({ name: z.string(), id: z.string() });
