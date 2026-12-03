@@ -66,7 +66,9 @@ export function newsShowHubFilter(newsShowId: string): string {
 
 /**
  * Port of RPP `FileKeyFactory.GetFileKey(name)`: ASCII letters, digits and spaces survive, a double space is
- * dropped, the rest of the spaces become `_`, lower-cased. The `/news/{slug}` of a show is this value.
+ * dropped, the rest of the spaces become `_`, lower-cased. The `/news/{slug}` of a show is this value, unless RPP
+ * stored a different key (a `_2` collision suffix, or a key kept after a rename), which this copy cannot know:
+ * see cultpodcasts/RedditPodcastPoster#1651.
  */
 export function newsShowNameSlug(name: string): string {
 	return name.replace(/[^a-zA-Z0-9 ]/g, "").replaceAll("  ", "").replaceAll(" ", "_").toLowerCase();
@@ -103,25 +105,61 @@ export type NewsShowResolution =
 	| { outcome: "unavailable"; status: number };
 
 /**
- * Resolves the `/news/{name}` segment to a NewsShow by slug or name before the org hub is tried.
+ * The words of a `/news/{name}` segment as full-text query terms. Punctuation and separators become spaces, but a
+ * straight apostrophe between two letters or digits stays, so `Don't` is queried as `don't` (what `en.lucene`
+ * indexes). `Today's` is indexed as `today`; the lookup uses `searchMode: any`, so it still finds that.
+ */
+function newsShowSearchTerms(input: string): string {
+	return input
+		.replace(/[^\p{L}\p{N}']+/gu, " ")
+		.replace(/(?<![\p{L}\p{N}])'+|'+(?![\p{L}\p{N}])/gu, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+/**
+ * Resolves the `/news/{name}` segment to a NewsShow by name or slug before the org hub is tried.
  *
  * The Worker has no read path to the public `newsshow-{slug}.json` files (RPP's PublicDatabasePublisher writes them
  * to a git folder, not R2/KV) and the Azure `GET /newsshow/{id}` is curator-only. The search index is the one source
- * the Worker already reads: `NewsReport` documents carry `newsShowId` + `newsShowName`. The words of the segment are
- * matched full-text against `newsShowName` (searchable, not filterable), then each distinct hit show is accepted
- * only when its RPP slug ({@link newsShowSlug}) equals the segment. Exactly one show wins; two shows with the same
- * slug on this lookup (same name under two organisations) are ambiguous and are not guessed at.
+ * the Worker already reads: `NewsReport` documents carry `newsShowId` + `newsShowName`.
+ *
+ * 1. Candidates: the segment's words are matched full-text against `newsShowName` (searchable, not filterable) with
+ *    `searchMode: any`. `en.lucene` drops possessives (`Today's` is indexed as `today`) and keeps `Don't` as
+ *    `don't`, while the slug form of a name has lost its punctuation and accents (`dont`, `todays`, `caf` from
+ *    `Café`). Requiring every word (`all`) would miss those names. Loose recall is safe: step 2 is the gate,
+ *    and BM25 field-length normalisation keeps the exact show's reports at the top of `top: 100`.
+ * 2. Gate: a candidate show is accepted when its name equals the segment (trimmed, case-insensitive) or its RPP slug
+ *    ({@link newsShowSlug}) is one of the segment's slug forms. The name match is what makes non-Latin names work
+ *    (`新聞` has an `id_…` slug, so `/news/新聞` can never match by slug). RPP keeps show names unique
+ *    case-insensitively across all organisations (`NewsShowService.CreateAsync` rejects a duplicate), so a name match
+ *    is exact and wins over slug matches.
+ * 3. Exactly one show wins. The ambiguous case is two **different** names with the same slug, for example
+ *    `Evening Brief` and `Evening Brief!` (both `evening_brief`; RPP stores the second as `evening_brief_2`): a slug
+ *    segment that fits both is not guessed at. The same name under two organisations cannot happen.
+ *
+ * Known limit (cultpodcasts/RedditPodcastPoster#1651): {@link newsShowSlug} is a TypeScript copy of RPP's
+ * `FileKeyFactory` rule, so it cannot know the `_2` collision suffix or a key RPP kept after a rename. The durable fix
+ * is a filterable `newsShowSlug` on the search document; this lookup then becomes one exact filter and the port,
+ * the full-text query and the ambiguity case can go.
+ *
+ * Cost: this is one extra Azure AI Search call per `/news/{name}` render, and it is **not cached**. Cloudflare's
+ * edge cache stores only GET and HEAD, so `cf.cacheEverything` / `cacheTtl` on {@link postSearch} do nothing for these
+ * POST subrequests. Every organisation hub render therefore makes 2 uncached calls (this lookup + the `seriesName`
+ * hub query; 3 with the legacy `podcastName` fallback). Accepted for now on the search Free tier; #1651 makes the
+ * lookup a single exact filter.
  */
 export async function resolveNewsShow(c: ActionContext, input: string): Promise<NewsShowResolution> {
-	const words = input.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+	const words = newsShowSearchTerms(input);
 	const wanted = newsShowSlugInputs(input);
+	const wantedName = input.trim().toLowerCase();
 	if (!words || wanted.length === 0) {
 		return { outcome: "none" };
 	}
 	const response = await postSearch(c, {
 		search: words,
 		searchFields: "newsShowName",
-		searchMode: "all",
+		searchMode: "any",
 		filter: `(contentKind eq '${hubContentKind.news}') and (newsShowId ne null)`,
 		select: "newsShowId,newsShowName",
 		skip: "0",
@@ -131,16 +169,22 @@ export async function resolveNewsShow(c: ActionContext, input: string): Promise<
 		return { outcome: "unavailable", status: response.status };
 	}
 	const json = await response.json<{ value?: { newsShowId?: unknown; newsShowName?: unknown }[] }>();
-	const shows = new Map<string, NewsShowIdentity>();
+	const byName = new Map<string, NewsShowIdentity>();
+	const bySlug = new Map<string, NewsShowIdentity>();
 	for (const hit of json.value ?? []) {
 		if (typeof hit.newsShowId !== "string" || typeof hit.newsShowName !== "string") {
 			continue;
 		}
+		const show = { id: hit.newsShowId, name: hit.newsShowName };
+		if (hit.newsShowName.trim().toLowerCase() === wantedName) {
+			byName.set(show.id, show);
+		}
 		if (wanted.includes(newsShowSlug(hit.newsShowName, hit.newsShowId))) {
-			shows.set(hit.newsShowId, { id: hit.newsShowId, name: hit.newsShowName });
+			bySlug.set(show.id, show);
 		}
 	}
-	const matched = [...shows.values()];
+	// A name match is exact (RPP show names are unique case-insensitively) so it outranks slug matches.
+	const matched = [...(byName.size > 0 ? byName : bySlug).values()];
 	if (matched.length === 1) {
 		return { outcome: "found", show: matched[0] };
 	}
@@ -149,6 +193,10 @@ export async function resolveNewsShow(c: ActionContext, input: string): Promise<
 
 type HubSearch = { status: number; count: number; latest?: Record<string, unknown> };
 
+/**
+ * POSTs one Azure AI Search query. The `cf` cache options are kept for parity with `getPageDetails`, but Cloudflare's
+ * edge cache stores only GET and HEAD responses, so they have no effect on this POST: every call reaches Azure.
+ */
 function postSearch(c: ActionContext, search: oDataSearchModel): Promise<Response> {
 	return fetch(`${c.env.apihost}`, {
 		cf: { cacheEverything: true, cacheTtl: 600 },
@@ -204,9 +252,14 @@ export function hubPageDetails(
  * Page details for a news hub (a NewsShow, else a news organisation) or a TV show hub. Read-only: no shortener KV
  * record (hubs have no short id). 400 "No item found" when the hub has no items, matching the episode path.
  *
- * `/news/{name}` resolves a NewsShow first (slug or name, see {@link resolveNewsShow}) and filters
+ * `/news/{name}` resolves a NewsShow first (name or slug, see {@link resolveNewsShow}) and filters
  * `contentKind=NewsReport AND newsShowId={show}`. Anything else stays the org hub (`seriesName`, with the legacy
  * `podcastName` fallback). TV hubs are untouched.
+ *
+ * **The show wins.** RPP allocates file keys per kind (`news-x` and `newsshow-x` are separate claims), so a news
+ * organisation and a show can share a name or slug. Because the show is tried first, that organisation's hub page
+ * details are not reachable on `/news/{name}` while the show exists. This matches the website's `/news/{name}`
+ * precedence; whether RPP should prevent the overlap is raised in cultpodcasts/RedditPodcastPoster#1651.
  */
 export async function getHubPageDetails(
 	c: ActionContext,

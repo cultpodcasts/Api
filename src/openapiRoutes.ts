@@ -2248,7 +2248,7 @@ export const GetPageDetailsRoute = createOpenApiRoute(getPageDetails, {
         tags: [OpenApiTags.Public],
         summary: "Get page details by podcast and episode, or for a news outlet / TV show hub",
         description:
-            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. For `news`, `{name}` is first resolved as a news show slug or name (reports filtered on `newsShowId`, title = the show name); otherwise it is the news organisation (reports filtered on `seriesName`). `tv` is always a TV show. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
+            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. For `news`, `{name}` is first resolved as a news show name or slug (reports filtered on `newsShowId`, title = the show name); otherwise it is the news organisation (reports filtered on `seriesName`). A news show wins over a news organisation with the same name or slug. `tv` is always a TV show. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
         request: { params: pageDetailsParam },
         responses: {
             200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },

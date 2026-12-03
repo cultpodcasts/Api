@@ -183,6 +183,33 @@ function stubShowSearch(lookupHits: Record<string, unknown>[], showCount = 7, or
 	});
 }
 
+/** Roughly how `en.lucene` indexes a name: lower-cased words, `'s` dropped, `Don't` kept as `don't`. */
+function indexedTerms(name: string): string[] {
+	return name
+		.toLowerCase()
+		.split(/[^\p{L}\p{N}']+/u)
+		.map((term) => term.replace(/'s$/, "").replace(/^'+|'+$/g, ""))
+		.filter((term) => term.length > 0);
+}
+
+/** Search stub backed by a tiny index: the lookup honours `searchMode` (`all` / `any`) over the shows' indexed terms. */
+function stubIndexedShows(shows: { id: string; name: string }[]) {
+	return stubSearch((body) => {
+		if (body.search === "") {
+			return body.filter.startsWith("(newsShowId")
+				? searchJson([showReport], 7)
+				: searchJson([latestReport], 40);
+		}
+		const queryTerms = body.search!.toLowerCase().split(/\s+/);
+		const hits = shows.filter((show) => {
+			const terms = indexedTerms(show.name);
+			const found = (term: string) => terms.includes(term);
+			return body.searchMode === "all" ? queryTerms.every(found) : queryTerms.some(found);
+		});
+		return searchJson(hits.map((show) => ({ newsShowId: show.id, newsShowName: show.name })));
+	});
+}
+
 describe("GET /pagedetails/news/{show} (NewsShow hub)", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
@@ -203,7 +230,7 @@ describe("GET /pagedetails/news/{show} (NewsShow hub)", () => {
 		expect(bodies[0]).toMatchObject({
 			search: "evening brief",
 			searchFields: "newsShowName",
-			searchMode: "all",
+			searchMode: "any",
 			select: "newsShowId,newsShowName",
 			filter: "(contentKind eq 'NewsReport') and (newsShowId ne null)"
 		});
@@ -241,16 +268,95 @@ describe("GET /pagedetails/news/{show} (NewsShow hub)", () => {
 		);
 	});
 
-	it("falls back to the org hub when two shows share the slug instead of guessing", async () => {
+	it("falls back to the org hub when two differently named shows share the slug instead of guessing", async () => {
+		// `Evening Brief` and `Evening Brief!` both slug to evening_brief (RPP stores the second as evening_brief_2).
 		const { bodies } = stubShowSearch([
 			{ newsShowId: showId, newsShowName: "Evening Brief" },
-			{ newsShowId: otherShowId, newsShowName: "Evening Brief" }
+			{ newsShowId: otherShowId, newsShowName: "Evening Brief!" }
 		]);
 		const resp = await app().request("/pagedetails/news/evening_brief", {}, env());
 		expect(resp.status).toBe(200);
 		expect(hubQueries(bodies).map((b) => b.filter)).toEqual([
 			"(seriesName eq 'evening_brief') and (contentKind eq 'NewsReport')"
 		]);
+	});
+
+	it("prefers the exact name match over a different show that shares its slug", async () => {
+		const { bodies } = stubShowSearch([
+			{ newsShowId: otherShowId, newsShowName: "Evening Brief!" },
+			{ newsShowId: showId, newsShowName: "Evening Brief" }
+		]);
+		const resp = await app().request("/pagedetails/news/evening%20brief", {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies)[0].filter).toBe(`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`);
+	});
+
+	it("resolves a possessive show name by name and by slug although the index drops the 's", async () => {
+		const todayShow = "11111111-2222-4333-8444-555555555555";
+		for (const segment of [encodeURIComponent("Today's Briefing"), "todays_briefing"]) {
+			const { bodies } = stubIndexedShows([{ id: todayShow, name: "Today's Briefing" }]);
+			const resp = await app().request(`/pagedetails/news/${segment}`, {}, env());
+			expect(resp.status, segment).toBe(200);
+			expect(hubQueries(bodies)[0].filter, segment).toBe(
+				`(newsShowId eq '${todayShow}') and (contentKind eq 'NewsReport')`
+			);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("resolves an apostrophe name by its slug and keeps the apostrophe in the name query", async () => {
+		const panicShow = "22222222-3333-4444-8555-666666666666";
+		const first = stubIndexedShows([{ id: panicShow, name: "Don't Panic" }]);
+		const byName = await app().request(`/pagedetails/news/${encodeURIComponent("Don't Panic")}`, {}, env());
+		expect(byName.status).toBe(200);
+		expect(showLookups(first.bodies)[0].search).toBe("Don't Panic");
+		vi.unstubAllGlobals();
+
+		const second = stubIndexedShows([{ id: panicShow, name: "Don't Panic" }]);
+		const bySlug = await app().request("/pagedetails/news/dont_panic", {}, env());
+		expect(bySlug.status).toBe(200);
+		expect(hubQueries(second.bodies)[0].filter).toBe(
+			`(newsShowId eq '${panicShow}') and (contentKind eq 'NewsReport')`
+		);
+	});
+
+	it("resolves an accented show name by its accent-stripped slug", async () => {
+		const cafeShow = "33333333-4444-4555-8666-777777777777";
+		const { bodies } = stubIndexedShows([{ id: cafeShow, name: "Caf\u00E9 Society" }]);
+		const resp = await app().request("/pagedetails/news/caf_society", {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies)[0].filter).toBe(`(newsShowId eq '${cafeShow}') and (contentKind eq 'NewsReport')`);
+	});
+
+	it("resolves a non-Latin show by its name although its slug is an id slug", async () => {
+		const name = "\u65B0\u805E";
+		const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: name }]);
+		const resp = await app().request(`/pagedetails/news/${encodeURIComponent(name)}`, {}, env());
+		expect(resp.status).toBe(200);
+		const details = (await resp.json()) as Record<string, string>;
+		expect(details.title).toBe(name);
+		expect(hubQueries(bodies)).toHaveLength(1);
+		expect(hubQueries(bodies)[0].filter).toBe(`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`);
+	});
+
+	it("matches a show name ignoring case", async () => {
+		const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: "\u00C9v\u00E9nement Soir" }]);
+		const resp = await app().request(`/pagedetails/news/${encodeURIComponent("\u00E9V\u00C9NEMENT soir")}`, {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies)[0].filter).toBe(`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`);
+	});
+
+	it("lets a show win over a news organisation that shares its name", async () => {
+		// Desk News is both an organisation (seriesName on every report) and a show; RPP keys them per kind.
+		const { bodies } = stubShowSearch([{ newsShowId: showId, newsShowName: "Desk News" }]);
+		const resp = await app().request("/pagedetails/news/Desk%20News", {}, env());
+		expect(resp.status).toBe(200);
+		expect(hubQueries(bodies).map((b) => b.filter)).toEqual([
+			`(newsShowId eq '${showId}') and (contentKind eq 'NewsReport')`
+		]);
+		expect(((await resp.json()) as Record<string, string>).description).toBe(
+			"Desk News has 7 reports found by CultPodcasts.com"
+		);
 	});
 
 	it("keeps serving the org hub when the show lookup fails upstream", async () => {
@@ -333,6 +439,14 @@ describe("GET /pagedetails OpenAPI", () => {
 		expect(schema.request.params).toBe(pageDetailsParam);
 		expect(pageDetailsParam.shape.podcastName.description).toContain("`news` / `tv`");
 		expect(pageDetailsParam.shape.episodeId.description).toContain("outlet / show name");
+	});
+
+	it("documents the news show meaning of the second segment and that a show wins over an organisation", () => {
+		const description = pageDetailsParam.shape.episodeId.description ?? "";
+		expect(description).toContain("news show name or slug");
+		expect(description).toContain("A news show wins over a news organisation");
+		expect(schema.description).toContain("newsShowId");
+		expect(schema.description).toContain("A news show wins over a news organisation");
 	});
 
 	it("documents the plain-text 400 next to the 200", () => {
