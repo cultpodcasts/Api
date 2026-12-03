@@ -220,6 +220,8 @@ const row = (over: Partial<AzureSearchDocRow> = {}): AzureSearchDocRow => ({
 	kind: "Film",
 	title: "The Source Family",
 	series_name: null,
+	news_show_id: null,
+	news_show_name: null,
 	description: "Full description",
 	release: "2026-10-01T10:00:00Z",
 	duration: "01:38:00",
@@ -247,7 +249,10 @@ const row = (over: Partial<AzureSearchDocRow> = {}): AzureSearchDocRow => ({
 describe("Azure document shape (SP-0.2) over the SP-1.1 columns", () => {
 	it("returns exactly the live Azure retrievable keys, in Azure order, after @search.score", () => {
 		const doc = toAzureSearchDocument(row(), 2.5, ["Cults"]);
-		expect(LIVE_AZURE_RETRIEVABLE_KEYS).toHaveLength(26);
+		// 28 since RPP #1647 (slice 4): newsShowId/newsShowName after seriesName. The RPP deploy
+		// note has `CreateSearchIndex --update-existing` adding those fields to the Azure index
+		// before the RPP merge, so this is the live Azure retrievable shape at cutover.
+		expect(LIVE_AZURE_RETRIEVABLE_KEYS).toHaveLength(28);
 		expect(Object.keys(doc)).toEqual(["@search.score", ...LIVE_AZURE_RETRIEVABLE_KEYS]);
 		for (const hidden of ["podcastName", "guests", "publisherSearchTerms", "episodeSearchTerms"]) {
 			expect(doc).not.toHaveProperty(hidden);

@@ -16,6 +16,8 @@ export const DOC_COLUMNS = [
 	"kind",
 	"title",
 	"series_name",
+	"news_show_id",
+	"news_show_name",
 	"description",
 	"release",
 	"duration",
@@ -45,6 +47,8 @@ export type AzureSearchDocRow = {
 	kind: string;
 	title: string | null;
 	series_name: string | null;
+	news_show_id: string | null;
+	news_show_name: string | null;
 	description: string | null;
 	/** ISO-8601 UTC with a trailing Z and no milliseconds, as Azure returns it. */
 	release: string;
@@ -83,6 +87,8 @@ export const LIVE_AZURE_RETRIEVABLE_KEYS = [
 	"contentKind",
 	"title",
 	"seriesName",
+	"newsShowId",
+	"newsShowName",
 	"description",
 	"release",
 	"duration",
@@ -133,6 +139,8 @@ export function toAzureSearchDocument(d: AzureSearchDocRow, score: number, subje
 		contentKind: d.kind, // pragma: allowlist secret
 		title: d.title,
 		seriesName: d.series_name,
+		newsShowId: d.news_show_id,
+		newsShowName: d.news_show_name,
 		description: d.description,
 		release: d.release,
 		duration: d.duration,

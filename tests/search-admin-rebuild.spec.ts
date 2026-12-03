@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import searchWorker from "../workers/search/src/index";
 import type { SearchDocUpsert } from "../workers/search/src/admin-docs";
+import { SEARCH_SCHEMA_VERSION } from "../workers/search/src/health";
 import { generationTriggerSql, REBUILD_ACTIONS, shadowTableSql, shadowTriggerSql } from "../workers/search/src/admin-rebuild";
 import { PARKED_TABLES } from "../workers/search/src/index-generations";
 import type { SearchEnv } from "../workers/search/src/env";
@@ -491,7 +492,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		const rebuildId = started.body.rebuildId as string;
 		const swapped = await rebuild(env, "swap", { rebuildId, expectedTotal: 0, maxShrink: 1 });
 		expect(swapped.status).toBe(200);
-		applySearchMigration(db, "0003_youtube_alternates.sql");
+		applySearchMigration(db, "0004_news_show_fields.sql");
 
 		// Act
 		const back = await rebuild(env, "swap-back", { rebuildId });
@@ -499,7 +500,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		// Assert
 		expect(back.status).toBe(409);
 		expect(back.body.error.code).toBe("RebuildConflict");
-		expect(back.body.error.message).toBe("parked generation predates migration 3: finish, don't swap back");
+		expect(back.body.error.message).toBe(`parked generation predates migration ${SEARCH_SCHEMA_VERSION}: finish, don't swap back`);
 	});
 });
 

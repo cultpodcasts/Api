@@ -28,6 +28,8 @@ import { SearchRequestError } from "./errors";
 const FIELD_MAP: Record<string, string> = {
 	seriesName: "d.series_name",
 	podcastName: "d.series_name",
+	newsShowId: "d.news_show_id",
+	newsShowName: "d.news_show_name",
 	contentKind: "d.kind",
 	lang: "d.lang",
 	id: "d.id",
@@ -387,7 +389,7 @@ export function parseFacet(spec: string): FacetSpec {
 		const m = /^count:(\d+)$/.exec(o);
 		if (m) count = Math.min(Number(m[1]), 1000);
 	}
-	if (!["seriesName", "podcastName", "contentKind", "lang", "subjects"].includes(field)) // pragma: allowlist secret
+	if (!["seriesName", "podcastName", "contentKind", "lang", "subjects", "newsShowId"].includes(field)) // pragma: allowlist secret
 		throw new SearchRequestError(`unsupported facet field: ${field}`);
 	return { field, count };
 }
