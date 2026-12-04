@@ -15,6 +15,7 @@ async function indexPodcastProxy(
 	c: Auth0ActionContext,
 	pathSuffix: string,
 	logName: string,
+	bodyHint: string,
 	permission: string = "curate"
 ): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
@@ -29,7 +30,7 @@ async function indexPodcastProxy(
 			forwardStatuses: [400, 404, 409, 504],
 			logName
 		},
-		"\"requirePreview\"?: boolean"
+		bodyHint
 	);
 }
 
@@ -38,7 +39,7 @@ async function indexPodcastProxy(
  */
 export async function indexPodcastByName(c: Auth0ActionContext): Promise<Response> {
 	const name = c.req.param("name");
-	return indexPodcastProxy(c, `/${encodeURIComponent(name)}`, "secure-podcast-index-endpoint");
+	return indexPodcastProxy(c, `/${encodeURIComponent(name)}`, "secure-podcast-index-endpoint", "");
 }
 
 /**
@@ -53,6 +54,7 @@ export async function indexPodcastBacklogByName(c: Auth0ActionContext): Promise<
 		c,
 		`/${encodeURIComponent(name)}/backlog`,
 		"secure-podcast-index-backlog-endpoint",
+		"\"requirePreview\"?: boolean",
 		"admin"
 	);
 }

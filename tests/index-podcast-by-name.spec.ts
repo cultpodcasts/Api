@@ -108,6 +108,21 @@ describe("indexPodcastByName Azure proxy", () => {
 		expect(gateway.status).toBe(500);
 		expect(await gateway.json()).toEqual({ error: "Error" });
 	});
+
+	it("rejects a non-JSON body with a hub-specific 400 that does not mention requirePreview", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		const app = appWithPermissions("/podcast/index/:name", "post", indexPodcastByName, ["curate"]);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}`,
+			{ method: "POST", headers: authJsonHeaders, body: "not-json" },
+			testEnv()
+		);
+		expect(resp.status).toBe(400);
+		const body = (await resp.json()) as { error: string };
+		expect(body.error).toMatch(/^Body must be JSON: \{/);
+		expect(body.error).not.toMatch(/requirePreview/);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
 });
 
 describe("indexPodcastBacklogByName Azure proxy", () => {
@@ -153,6 +168,26 @@ describe("indexPodcastBacklogByName Azure proxy", () => {
 		expect(resp.status).toBe(200);
 		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(init?.body).toBe("{}");
+	});
+
+	it("rejects a non-JSON body with a backlog 400 that documents optional requirePreview", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		const app = appWithPermissions(
+			"/podcast/index/:name/backlog",
+			"post",
+			indexPodcastBacklogByName,
+			["admin"]
+		);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}/backlog`,
+			{ method: "POST", headers: authJsonHeaders, body: "not-json" },
+			testEnv()
+		);
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual({
+			error: 'Body must be JSON: { "requirePreview"?: boolean }'
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("forwards { requirePreview: true } verbatim on the backlog confirm path", async () => {
