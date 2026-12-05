@@ -240,12 +240,29 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	const facets = facetSpecs.map((f) => {
 		// f.count is a parsed integer (parseFacet), safe to inline. Ties on count end in `value`, so
 		// a LIMIT that cuts a tie returns the same buckets every time (SP-1.7).
+		// series_name / news_show_id can be NULL (Films, desk reports). Azure never returns a null
+		// facet bucket; exclude those rows so D1 matches (Api #338). lang uses COALESCE; contentKind
+		// and subjects cannot be null.
 		const facetSql =
 			f.field === "subjects" // pragma: allowlist secret
 				? `SELECT s.subject AS value, COUNT(*) AS count FROM ${from} JOIN doc_subjects s ON s.rowid_ref = d.rowid ${whereSql} GROUP BY s.subject ORDER BY count DESC, value ASC LIMIT ${f.count}` // pragma: allowlist secret
 				: f.field === "lang"
 					? `SELECT COALESCE(d.lang, 'en') AS value, COUNT(*) AS count FROM ${from} ${whereSql} GROUP BY COALESCE(d.lang, 'en') ORDER BY count DESC, value ASC LIMIT ${f.count}`
-					: `SELECT ${f.field === "contentKind" ? "d.kind" : f.field === "newsShowId" ? "d.news_show_id" : "d.series_name"} AS value, COUNT(*) AS count FROM ${from} ${whereSql} GROUP BY 1 ORDER BY count DESC, value ASC LIMIT ${f.count}`;
+					: (() => {
+							const col =
+								f.field === "contentKind"
+									? "d.kind"
+									: f.field === "newsShowId"
+										? "d.news_show_id"
+										: "d.series_name";
+							const facetWhere =
+								f.field === "contentKind"
+									? whereSql
+									: whereSql
+										? `${whereSql} AND ${col} IS NOT NULL`
+										: `WHERE ${col} IS NOT NULL`;
+							return `SELECT ${col} AS value, COUNT(*) AS count FROM ${from} ${facetWhere} GROUP BY 1 ORDER BY count DESC, value ASC LIMIT ${f.count}`;
+						})();
 		return { field: f.field, statement: { sql: `${withSql}${facetSql}`, binds: [...withBinds, ...whereBinds] } };
 	});
 	return { page, count, facets, scored: match !== null };
