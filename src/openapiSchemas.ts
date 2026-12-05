@@ -517,6 +517,33 @@ export const episodeTvShowMoveResponseSchema = z.object({
 		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
 });
 
+/**
+ * EpisodePodcastMoveRequest — RedditPodcastPoster Api.Dtos.EpisodePodcastMoveRequest (RPP #1670).
+ * Exactly one of targetPodcastId / targetPodcastName.
+ */
+export const episodePodcastMoveRequestSchema = z.object({
+	targetPodcastId: z.string().uuid().optional().nullable().describe("An existing podcast, by id."),
+	targetPodcastName: z
+		.string()
+		.optional()
+		.nullable()
+		.describe("A podcast by name (case-insensitive, trimmed). Must not contain '/'. Only podcasts are matched.")
+});
+
+/** EpisodePodcastMoveResponse — command outcome (not the episode read model). GET the episode under the target podcast. */
+export const episodePodcastMoveResponseSchema = z.object({
+	targetPodcastId: z.string().uuid().optional().nullable().describe("The podcast that now holds the episode."),
+	targetPodcastName: z.string().optional().nullable().describe("Target podcast name; the /podcast/{name}/{shortId} slug."),
+	episodeId: z.string().uuid().optional().nullable().describe("The episode id (unchanged; same public shortId)."),
+	sitePath: z
+		.string()
+		.optional()
+		.nullable()
+		.describe("Canonical site path, e.g. `/podcast/New%20Name/{shortId}`."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional()
+});
+
 /** EpisodeNewsMoveRequest - RedditPodcastPoster Api.Dtos.EpisodeNewsMoveRequest. Exactly one of newsOrganisationId / newsOrganisationName. */
 export const episodeNewsMoveRequestSchema = z.object({
 	newsOrganisationId: z.string().uuid().optional().nullable().describe("An existing news organisation, by id."),

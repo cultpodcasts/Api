@@ -159,6 +159,8 @@ import {
 	episodeYouTubeAlternateAttachResponseSchema,
 	episodeTvShowMoveRequestSchema,
 	episodeTvShowMoveResponseSchema,
+	episodePodcastMoveRequestSchema,
+	episodePodcastMoveResponseSchema,
 	episodeNewsMoveRequestSchema,
 	podcastNewsMoveRequestSchema,
 	episodeNewsMoveResponseSchema,
@@ -251,6 +253,7 @@ import { getPodcastKindTransferStatus } from "./getPodcastKindTransferStatus";
 import { transferPodcastKind } from "./transferPodcastKind";
 import { createFilm } from "./createFilm";
 import { moveEpisodeToFilm } from "./moveEpisodeToFilm";
+import { moveEpisodeToPodcast } from "./moveEpisodeToPodcast";
 import { mergeEpisode } from "./mergeEpisode";
 import { attachEpisodeAsTrailer } from "./attachEpisodeAsTrailer";
 import { attachEpisodeAsTvShowTrailer } from "./attachEpisodeAsTvShowTrailer";
@@ -1141,6 +1144,42 @@ export const MoveEpisodeToFilmRoute = createOpenApiRoute(moveEpisodeToFilm, {
             409: { description: "Another film already has the name; with filmId, the film already has a different Spotify, Apple or other non-YouTube link for one of the episode's services (filmId names it)", ...contentJson(episodeFilmMoveResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const MoveEpisodeToPodcastRoute = createOpenApiRoute(moveEpisodeToPodcast, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Episodes],
+        summary: "Move one podcast episode into another podcast (keeps the guid / shortId)",
+        description:
+            "Admin only (RPP #1670). Re-parents the episode under the target podcast (same episode id), uploads search with the new series name, " +
+            "deletes the source partition row, and rewrites the short-link KV value to `/podcast/{newName}/{shortId}`. " +
+            "Neither podcast's YouTube / Spotify / Apple show ids or FileKey are changed. " +
+            "Body is exactly one of `targetPodcastId` or `targetPodcastName` (name is podcasts only; ambiguous name is 409). " +
+            "A failed search step keeps the source row when still present (`failureIndexing`); re-sending resumes. " +
+            "CQRS: the 202 body is a command outcome — GET the episode under the target podcast for the read model.",
+        request: { params: podcastIdAndEpisodeParam, body: jsonBody(episodePodcastMoveRequestSchema) },
+        responses: {
+            202: {
+                description: "Moved (command outcome; GET the episode under the target podcast). `sitePath` is the canonical /podcast/… path.",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            400: {
+                description: "Not exactly one of targetPodcastId / targetPodcastName, '/' in the name, same podcast, removed target, or removed/held episode",
+                ...contentJson(errorSchema)
+            },
+            409: {
+                description: "Several podcasts share the target name (pick by id)",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            500: {
+                description: "Search upload failed (`failureIndexing: true`); re-send resumes",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            ...notFoundResponse,
             ...authResponses
         }
     }
