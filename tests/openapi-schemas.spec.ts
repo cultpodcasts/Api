@@ -1118,6 +1118,19 @@ describe("openapi Zod schemas", () => {
 		expect(episodePublishResponseSchema.parse({ tweeted: true }).message).toBeUndefined();
 	});
 
+	it("EpisodePublishResponse accepts tweetFailureReason usage-capped, omission or null, and refuses other strings (website#744)", () => {
+		const capped = episodePublishResponseSchema.parse({
+			failedTweetContent: "draft that did not post",
+			tweetFailureReason: "usage-capped"
+		});
+		expect(capped.tweetFailureReason).toBe("usage-capped");
+		expect(capped.failedTweetContent).toBe("draft that did not post");
+		expect(episodePublishResponseSchema.parse({ tweeted: false }).tweetFailureReason).toBeUndefined();
+		expect(episodePublishResponseSchema.parse({ tweetFailureReason: null }).tweetFailureReason).toBeNull();
+		expect(episodePublishResponseSchema.safeParse({ tweetFailureReason: "rate-limited" }).success).toBe(false);
+		expect(episodePublishResponseSchema.safeParse({ tweetFailureReason: "Usage-capped" }).success).toBe(false);
+	});
+
 	it("accepts an approvalDecision Approve or Reject on EpisodeChangeRequest and refuses other values (RPP #1484)", () => {
 		expect(episodeChangeRequestSchema.parse({ approvalDecision: "Approve" }).approvalDecision).toBe("Approve");
 		expect(episodeChangeRequestSchema.parse({ approvalDecision: "Reject" }).approvalDecision).toBe("Reject");
