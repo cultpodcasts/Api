@@ -531,6 +531,15 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 			{ value: "fr", count: 1 }
 		]);
 		expect(body["@search.facets"].seriesName[0]).toEqual({ value: "Cult Stories", count: 2 });
+		// Film seed has null series_name; Azure omits null facet buckets (Api #338).
+		expect(body["@search.facets"].seriesName.every((b: { value: unknown }) => b.value != null)).toBe(true);
+		expect(body["@search.facets"].seriesName).toEqual(
+			expect.arrayContaining([
+				{ value: "Cult Stories", count: 2 },
+				{ value: "News 12", count: 1 }
+			])
+		);
+		expect(body["@search.facets"].seriesName).toHaveLength(2);
 	});
 
 	it("treats legacy podcastName in filter and facets as seriesName (SP-4.3 stale clients)", async () => {
