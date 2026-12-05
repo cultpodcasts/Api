@@ -900,6 +900,8 @@ export const episodePublishResponseSchema = z.object({
 	tweeted: z.boolean().optional().nullable(),
 	blueskyPosted: z.boolean().optional().nullable(),
 	failedTweetContent: z.string().optional().nullable(),
+	tweetFailureReason: z.literal("usage-capped").optional().nullable()
+		.describe("When failedTweetContent is set: `usage-capped` means X credits are exhausted (402); show the X console link (website#744)."),
 	podcastId: z.string().uuid().optional().nullable(),
 	message: z.string().optional()
 		.describe("Why nothing was published, on a refused 400. For example, an episode awaiting approval or rejected (RPP #1484) must be approved before it can be posted.")
