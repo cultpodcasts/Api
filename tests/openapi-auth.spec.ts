@@ -304,7 +304,8 @@ const adminPaths = [
 	"post /film/name/{identifier}{.+}",
 	"post /pushsubscription",
 	"get /podcast/index/{name}/backlog/preview",
-	"post /podcast/index/{name}/backlog"
+	"post /podcast/index/{name}/backlog",
+	"post /episode/{podcastId}/{episodeId}/podcast"
 ] as const;
 
 for (const key of curatePaths) {

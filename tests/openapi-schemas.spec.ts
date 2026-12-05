@@ -69,6 +69,8 @@ import {
 	episodeTrailerAttachResponseSchema,
 	episodeTvShowMoveRequestSchema,
 	episodeTvShowMoveResponseSchema,
+	episodePodcastMoveRequestSchema,
+	episodePodcastMoveResponseSchema,
 	episodeNewsMoveRequestSchema,
 	podcastNewsMoveRequestSchema,
 	episodeNewsMoveResponseSchema,
@@ -1548,6 +1550,24 @@ describe("openapi Zod schemas", () => {
 		expect(() => episodeTvShowMoveRequestSchema.parse({ tvShowId: "not-a-guid" })).toThrow();
 		expect(episodeTvShowMoveResponseSchema.parse({ tvShowId, tvShowName: "Synthetic Show", episodeId: tvShowId, createdShow: true, failureIndexing: false }).createdShow)
 			.toBe(true);
+	});
+
+	it("parses the move-to-podcast request and command outcome", () => {
+		const targetPodcastId = "925e2a11-668f-4dfa-a78d-57dd4de0051f";
+		const episodeId = "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d";
+		expect(episodePodcastMoveRequestSchema.parse({ targetPodcastId }).targetPodcastId).toBe(targetPodcastId);
+		expect(episodePodcastMoveRequestSchema.parse({ targetPodcastName: "Synthetic Target Show" }).targetPodcastName)
+			.toBe("Synthetic Target Show");
+		expect(() => episodePodcastMoveRequestSchema.parse({ targetPodcastId: "not-a-guid" })).toThrow();
+		expect(
+			episodePodcastMoveResponseSchema.parse({
+				targetPodcastId,
+				targetPodcastName: "Synthetic Target Show",
+				episodeId,
+				sitePath: `/podcast/Synthetic%20Target%20Show/${episodeId}`,
+				failureIndexing: false
+			}).sitePath
+		).toBe(`/podcast/Synthetic%20Target%20Show/${episodeId}`);
 	});
 
 	it("parses filmId on the podcast-episode move-to-film body only (RPP #1522 Move to an existing film)", () => {

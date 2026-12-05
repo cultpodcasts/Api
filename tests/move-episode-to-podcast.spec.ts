@@ -75,36 +75,18 @@ describe("move episode to podcast", () => {
 		expect(JSON.parse(String(init.body))).toEqual({ targetPodcastName: "Synthetic Target Show" });
 	});
 
-	it("forwards 409 when several podcasts share the target name", async () => {
-		const outcome = { error: "Several podcasts have this name. Pick the podcast by id" };
-		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(outcome), { status: 409 })));
+	it("returns 400 for a malformed body without calling Azure", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
 
 		const resp = await appWithAdmin().request(
 			podcastPath,
-			{
-				method: "POST",
-				headers: authJsonHeaders,
-				body: JSON.stringify({ targetPodcastName: "Ambiguous Name" })
-			},
+			{ method: "POST", headers: authJsonHeaders, body: "{not json" },
 			testEnv()
 		);
 
-		expect(resp.status).toBe(409);
-		expect(await resp.json()).toEqual(outcome);
-	});
-
-	it("forwards 500 with failureIndexing when search upload failed", async () => {
-		const outcome = { targetPodcastId, failureIndexing: true };
-		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(outcome), { status: 500 })));
-
-		const resp = await appWithAdmin().request(
-			podcastPath,
-			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ targetPodcastId }) },
-			testEnv()
-		);
-
-		expect(resp.status).toBe(500);
-		expect(await resp.json()).toEqual(outcome);
+		expect(resp.status).toBe(400);
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("returns 403, not 400, for a malformed body without admin", async () => {
@@ -122,29 +104,66 @@ describe("move episode to podcast", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
-	it("registers the OpenAPI route for POST /episode/:podcastId/:episodeId/podcast", () => {
+	it("returns 403 without admin", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions(route, "post", moveEpisodeToPodcast, ["curate"]);
+
+		const resp = await app.request(
+			podcastPath,
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ targetPodcastId }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(403);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		[400, { error: "Send exactly one of targetPodcastId or targetPodcastName" }],
+		[404, { podcastId, episodeId, error: "Podcast not found" }],
+		[409, { error: "Several podcasts have this name. Pick the podcast by id" }],
+		[500, { targetPodcastId, failureIndexing: true }]
+	] as const)("passes Azure %s through", async (status, body) => {
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+		const resp = await appWithAdmin().request(
+			podcastPath,
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ targetPodcastId }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(status);
+		expect(await resp.json()).toEqual(body);
+	});
+});
+
+describe("move episode to podcast route registration", () => {
+	it("registers openapi.post /episode/:podcastId/:episodeId/podcast with documented schemas", () => {
 		const registered = registerOpenApiRoutes({
 			get: () => undefined,
 			post: () => undefined,
+			put: () => undefined,
 			patch: () => undefined,
-			delete: () => undefined,
-			put: () => undefined
-		} as never);
-		expect(registered.some((r) => r.route === MoveEpisodeToPodcastRoute)).toBe(true);
-		const request = MoveEpisodeToPodcastRoute.openApiSchema.request as
-			{ body?: { content?: { "application/json"?: { schema?: unknown } } } };
-		expect(request.body?.content?.["application/json"]?.schema).toBe(episodePodcastMoveRequestSchema);
-		const response202 = MoveEpisodeToPodcastRoute.openApiSchema.responses?.[202] as
-			{ content?: { "application/json"?: { schema?: unknown } } };
-		expect(response202.content?.["application/json"]?.schema).toBe(episodePodcastMoveResponseSchema);
-		expect(episodePodcastMoveRequestSchema.safeParse({ targetPodcastId }).success).toBe(true);
-		expect(episodePodcastMoveRequestSchema.safeParse({ targetPodcastName: "x" }).success).toBe(true);
+			delete: () => undefined
+		});
 		expect(
-			episodePodcastMoveResponseSchema.safeParse({
-				targetPodcastId,
-				sitePath: "/podcast/x/y",
-				failureIndexing: false
-			}).success
+			registered.some(
+				(r) =>
+					r.method === "post" &&
+					r.path === "/episode/:podcastId/:episodeId/podcast" &&
+					r.route === MoveEpisodeToPodcastRoute
+			)
 		).toBe(true);
+
+		type JsonContent = { content?: { "application/json"?: { schema?: unknown } } };
+		const request = MoveEpisodeToPodcastRoute.openApiSchema.request as
+			| { body?: JsonContent }
+			| undefined;
+		const response202 = MoveEpisodeToPodcastRoute.openApiSchema.responses?.[202] as
+			| JsonContent
+			| undefined;
+		expect(request?.body?.content?.["application/json"]?.schema).toBe(episodePodcastMoveRequestSchema);
+		expect(response202?.content?.["application/json"]?.schema).toBe(episodePodcastMoveResponseSchema);
 	});
 });
