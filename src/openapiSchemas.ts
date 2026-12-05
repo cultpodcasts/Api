@@ -73,6 +73,18 @@ export function jsonBody(schema: z.ZodType) {
 	} as const;
 }
 
+/** Same as {@link jsonBody} but the body may be omitted (empty POST → Azure treats as `{}`). */
+export function optionalJsonBody(schema: z.ZodType) {
+	return {
+		content: {
+			"application/json": {
+				schema
+			}
+		},
+		required: false
+	} as const;
+}
+
 export const searchRequestSchema = z.object({
 	search: z.string().optional(),
 	filter: z.string().optional(),
@@ -1295,6 +1307,12 @@ export const podcastRenameResponseSchema = z.object({
 	indexState: searchIndexerStateSchema
 });
 
+/** Api.Dtos.IndexPodcastBacklogRequest: optional body on POST backlog index (RPP #1660 / Api #341). */
+export const indexPodcastBacklogRequestSchema = z.object({
+	requirePreview: z.boolean().optional().describe(
+		"When true, confirm a kept preview hand-off instead of walking the catalogue. Expired/missing preview → 409 previewExpired.")
+});
+
 /** Api.Dtos.IndexPodcastResponse */
 export const indexPodcastResponseSchema = z.object({
 	indexedEpisodes: z.array(z.object({
@@ -1306,15 +1324,23 @@ export const indexPodcastResponseSchema = z.object({
 		subjects: z.array(z.string())
 	})).optional().nullable(),
 	indexStatus: z.string(),
-	searchIndexerState: searchIndexerStateSchema.optional()
+	searchIndexerState: searchIndexerStateSchema.optional(),
+	usedPreview: z.boolean().optional().describe(
+		"True when a backlog index saved the episodes its preview found instead of walking again (RPP #1660)."),
+	message: z.string().optional().nullable().describe(
+		"With usedPreview: what the run did and did not include. Omitted otherwise.")
 });
 
-/** Api.Dtos.IndexPodcastBacklogPreviewResponse: the read model of the admin dry run of a backlog index (RPP #1433). */
+/** Api.Dtos.IndexPodcastBacklogPreviewResponse: the read model of the admin dry run of a backlog index (RPP #1433 / #1660). */
 export const indexPodcastBacklogPreviewResponseSchema = z.object({
 	newEpisodeCount: z.number().int().nonnegative().describe(
 		"Episodes not yet in the catalogue that a backlog index would ingest (short-episode, catalogue-owned URL and elimination rules applied)."),
 	ignoredEpisodeCount: z.number().int().nonnegative().describe(
-		"How many of newEpisodeCount would be ingested as ignored (the podcast ignores all episodes).")
+		"How many of newEpisodeCount would be ingested as ignored (the podcast ignores all episodes)."),
+	previewExpiresUtc: isoDateTime.optional().nullable().describe(
+		"When the kept preview hand-off expires (ISO-8601 UTC). Null/omitted when the confirm must discover for itself."),
+	message: z.string().optional().nullable().describe(
+		"Freshness note when previewExpiresUtc is set: confirm saves exactly these episodes.")
 });
 
 /** Api.Dtos.CatalogueIndexRejection with `reason: "indexingInProgress"`: 409 when a curator index is already running. */
@@ -1322,6 +1348,18 @@ export const podcastIndexBusySchema = z.object({
 	reason: z.literal("indexingInProgress"),
 	message: z.string()
 });
+
+/** Api.Dtos.CatalogueIndexRejection with `reason: "previewExpired"`: 409 when requirePreview confirm finds no live hand-off (RPP #1660). */
+export const podcastIndexPreviewExpiredSchema = z.object({
+	reason: z.literal("previewExpired"),
+	message: z.string()
+});
+
+/** 409 on POST backlog index: busy lease or expired preview confirm. */
+export const podcastIndexConflictSchema = z.union([
+	podcastIndexBusySchema,
+	podcastIndexPreviewExpiredSchema
+]);
 
 /** Api.Dtos.CatalogueIndexResponse: the command outcome of a TV show / news organisation index (RPP). */
 export const catalogueIndexResponseSchema = z.object({

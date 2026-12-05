@@ -10,8 +10,11 @@ import {
 import {
 	catalogueIndexTimedOutSchema,
 	indexPodcastBacklogPreviewResponseSchema,
+	indexPodcastBacklogRequestSchema,
 	indexPodcastResponseSchema,
-	podcastIndexBusySchema
+	podcastIndexBusySchema,
+	podcastIndexConflictSchema,
+	podcastIndexPreviewExpiredSchema
 } from "../src/openapiSchemas";
 import { appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
@@ -26,7 +29,17 @@ const busyBody = {
 	reason: "indexingInProgress",
 	message: "Another index of this parent is already running. Try again shortly."
 };
-const previewContractBody = { newEpisodeCount: 12, ignoredEpisodeCount: 3 };
+const previewExpiredBody = {
+	reason: "previewExpired",
+	message: "The preview expired (previews are kept for 10 minutes). Count the backlog again before indexing."
+};
+const previewContractBody = {
+	newEpisodeCount: 12,
+	ignoredEpisodeCount: 3,
+	previewExpiresUtc: "2026-12-04T22:10:00Z",
+	message:
+		"The index will save exactly these episodes without walking the catalogue again. Episodes published after this count are not included; the next hourly index picks them up."
+};
 const timedOutBody = {
 	reason: "TimedOut",
 	message: "Indexing ran out of time; anything it saved will reach search on the next pull-indexer run. Try again later."
@@ -95,6 +108,21 @@ describe("indexPodcastByName Azure proxy", () => {
 		expect(gateway.status).toBe(500);
 		expect(await gateway.json()).toEqual({ error: "Error" });
 	});
+
+	it("rejects a non-JSON body with a hub-specific 400 that does not mention requirePreview", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		const app = appWithPermissions("/podcast/index/:name", "post", indexPodcastByName, ["curate"]);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}`,
+			{ method: "POST", headers: authJsonHeaders, body: "not-json" },
+			testEnv()
+		);
+		expect(resp.status).toBe(400);
+		const body = (await resp.json()) as { error: string };
+		expect(body.error).toMatch(/^Body must be JSON: \{/);
+		expect(body.error).not.toMatch(/requirePreview/);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
 });
 
 describe("indexPodcastBacklogByName Azure proxy", () => {
@@ -121,9 +149,76 @@ describe("indexPodcastBacklogByName Azure proxy", () => {
 		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(String(url)).toBe(`${azureBase}${encodeURIComponent(name)}/backlog`);
 		expect(init?.method).toBe("POST");
+		expect(init?.body).toBe("{}");
 	});
 
-	it("forwards 409 indexingInProgress and 504 TimedOut with bodies on the backlog path", async () => {
+	it("treats an empty/absent body as {} so Azure still receives a JSON object (Api #341)", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		const app = appWithPermissions(
+			"/podcast/index/:name/backlog",
+			"post",
+			indexPodcastBacklogByName,
+			["admin"]
+		);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}/backlog`,
+			{ method: "POST", headers: authJsonHeaders },
+			testEnv()
+		);
+		expect(resp.status).toBe(200);
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(init?.body).toBe("{}");
+	});
+
+	it("rejects a non-JSON body with a backlog 400 that documents optional requirePreview", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		const app = appWithPermissions(
+			"/podcast/index/:name/backlog",
+			"post",
+			indexPodcastBacklogByName,
+			["admin"]
+		);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}/backlog`,
+			{ method: "POST", headers: authJsonHeaders, body: "not-json" },
+			testEnv()
+		);
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual({
+			error: 'Body must be JSON: { "requirePreview"?: boolean }'
+		});
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("forwards { requirePreview: true } verbatim on the backlog confirm path", async () => {
+		const fetchMock = stubFetch(200, {
+			...okBody,
+			usedPreview: true,
+			message:
+				"Indexed the episodes found by the preview. Episodes published since the preview are not included; the next hourly index picks them up."
+		});
+		const app = appWithPermissions(
+			"/podcast/index/:name/backlog",
+			"post",
+			indexPodcastBacklogByName,
+			["admin"]
+		);
+		const resp = await app.request(
+			`/podcast/index/${encodeURIComponent(name)}/backlog`,
+			{
+				method: "POST",
+				headers: authJsonHeaders,
+				body: JSON.stringify({ requirePreview: true })
+			},
+			testEnv()
+		);
+		expect(resp.status).toBe(200);
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(init?.body).toBe(JSON.stringify({ requirePreview: true }));
+		expect(await resp.json()).toMatchObject({ usedPreview: true });
+	});
+
+	it("forwards 409 indexingInProgress, 409 previewExpired, and 504 TimedOut with bodies on the backlog path", async () => {
 		const app = appWithPermissions(
 			"/podcast/index/:name/backlog",
 			"post",
@@ -132,6 +227,7 @@ describe("indexPodcastBacklogByName Azure proxy", () => {
 		);
 		for (const [status, body] of [
 			[409, busyBody],
+			[409, previewExpiredBody],
 			[504, timedOutBody]
 		] as const) {
 			stubFetch(status, body);
@@ -263,29 +359,52 @@ describe("indexPodcastByName OpenAPI contract", () => {
 		expect(timedOut?.content?.["application/json"]?.schema).toBe(catalogueIndexTimedOutSchema);
 	});
 
-	it("documents the dedicated backlog path with the same 409 and 504 outcomes", () => {
+	it("documents the dedicated backlog path with optional requirePreview body and 409 busy|previewExpired plus 504", () => {
 		const schema = IndexPodcastBacklogByNameRoute.openApiSchema;
 		expect(schema.summary).toMatch(/backlog/i);
 		expect(schema.description).toMatch(/\/api\/podcast\/index\/\{name\}\/backlog/);
-		const request = schema.request as { query?: unknown } | undefined;
+		expect(schema.description).toMatch(/requirePreview/i);
+		expect(schema.description).toMatch(/previewExpired/);
+		expect(indexPodcastBacklogRequestSchema.parse({ requirePreview: true })).toEqual({ requirePreview: true });
+		expect(indexPodcastBacklogRequestSchema.parse({})).toEqual({});
+		expect(podcastIndexPreviewExpiredSchema.parse(previewExpiredBody)).toEqual(previewExpiredBody);
+		expect(podcastIndexConflictSchema.parse(busyBody)).toEqual(busyBody);
+		expect(podcastIndexConflictSchema.parse(previewExpiredBody)).toEqual(previewExpiredBody);
+		const request = schema.request as {
+			query?: unknown;
+			body?: { content?: { "application/json"?: { schema?: unknown } }; required?: boolean };
+		} | undefined;
 		expect(request?.query).toBeUndefined();
+		expect(request?.body?.required).toBe(false);
+		expect(request?.body?.content?.["application/json"]?.schema).toBe(indexPodcastBacklogRequestSchema);
 		expect(schema.responses?.[409]).toBeDefined();
 		expect(schema.responses?.[504]).toBeDefined();
-		const busy = schema.responses?.[409] as { content?: { "application/json"?: { schema?: unknown } } };
-		expect(busy?.content?.["application/json"]?.schema).toBe(podcastIndexBusySchema);
+		const conflict = schema.responses?.[409] as { content?: { "application/json"?: { schema?: unknown } } };
+		expect(conflict?.content?.["application/json"]?.schema).toBe(podcastIndexConflictSchema);
 		const timedOut = schema.responses?.[504] as { content?: { "application/json"?: { schema?: unknown } } };
 		expect(timedOut?.content?.["application/json"]?.schema).toBe(catalogueIndexTimedOutSchema);
+		expect(
+			indexPodcastResponseSchema.parse({
+				...okBody,
+				usedPreview: true,
+				message: "Indexed the episodes found by the preview."
+			})
+		).toMatchObject({ usedPreview: true });
 	});
 
 	it("documents the backlog index as admin only", () => {
 		expect(IndexPodcastBacklogByNameRoute.openApiSchema.description).toMatch(/with `admin`.*Admin only/s);
 	});
 
-	it("documents the backlog preview as an admin-only query with counts, 404, 400 and 504 TimedOut", () => {
+	it("documents the backlog preview as an admin-only query with counts, optional previewExpiresUtc, 404, 400 and 504 TimedOut", () => {
 		const schema = PreviewPodcastBacklogByNameRoute.openApiSchema;
 		expect(schema.description).toMatch(/with `admin`.*Admin only/s);
 		expect(schema.description).toMatch(/\/api\/podcast\/index\/\{name\}\/backlog\/preview/);
+		expect(schema.description).toMatch(/previewExpiresUtc/);
 		expect(indexPodcastBacklogPreviewResponseSchema.parse(previewContractBody)).toEqual(previewContractBody);
+		expect(
+			indexPodcastBacklogPreviewResponseSchema.parse({ newEpisodeCount: 1, ignoredEpisodeCount: 0 })
+		).toEqual({ newEpisodeCount: 1, ignoredEpisodeCount: 0 });
 		const ok = schema.responses?.[200] as { content?: { "application/json"?: { schema?: unknown } } };
 		expect(ok?.content?.["application/json"]?.schema).toBe(indexPodcastBacklogPreviewResponseSchema);
 		expect(schema.responses?.[400]).toBeDefined();

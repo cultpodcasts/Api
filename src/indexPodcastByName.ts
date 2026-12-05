@@ -1,32 +1,37 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 import { proxyToAzure } from "./proxyToAzure";
 
 /**
- * Shared curator podcast Index proxy. 409 (indexing in progress) and 504 (TimedOut) are
+ * Shared curator podcast Index proxy. 409 (indexing in progress / previewExpired) and 504 (TimedOut) are
  * forwarded like catalogue parent index — long backlog walks are more likely to 504.
  * Query strings are not forwarded: backlog cold-start is a dedicated path, not `?backlog=`.
+ * Empty / absent body is sent as `{}` (same as other JSON command proxies); optional `{ requirePreview }`
+ * on the backlog path is forwarded verbatim (RPP #1660 / Api #341).
  */
 async function indexPodcastProxy(
 	c: Auth0ActionContext,
 	pathSuffix: string,
 	logName: string,
+	bodyHint: string,
 	permission: string = "curate"
 ): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
-		permission,
-		endpoint: Endpoint.podcastIndex,
-		method: "POST",
-		pathSuffix,
-		body,
-		successStatuses: [200],
-		forwardStatuses: [400, 404, 409, 504],
-		logName
-	});
+	return proxyJsonCommandToAzure(
+		c,
+		{
+			permission,
+			endpoint: Endpoint.podcastIndex,
+			method: "POST",
+			pathSuffix,
+			successStatuses: [200],
+			forwardStatuses: [400, 404, 409, 504],
+			logName
+		},
+		bodyHint
+	);
 }
 
 /**
@@ -34,13 +39,14 @@ async function indexPodcastProxy(
  */
 export async function indexPodcastByName(c: Auth0ActionContext): Promise<Response> {
 	const name = c.req.param("name");
-	return indexPodcastProxy(c, `/${encodeURIComponent(name)}`, "secure-podcast-index-endpoint");
+	return indexPodcastProxy(c, `/${encodeURIComponent(name)}`, "secure-podcast-index-endpoint", "");
 }
 
 /**
  * Admin cold-start backlog Index: `POST /podcast/index/:name/backlog` → Azure
  * `/api/podcast/index/{name}/backlog` (RPP #1328 / #1310; Api #245). Admin only (RPP #1433): a full walk spends
- * provider quota and writes the whole back catalogue.
+ * provider quota and writes the whole back catalogue. Optional body `{ requirePreview: true }` confirms a
+ * kept preview (RPP #1660); expired preview → 409 `previewExpired`.
  */
 export async function indexPodcastBacklogByName(c: Auth0ActionContext): Promise<Response> {
 	const name = c.req.param("name");
@@ -48,6 +54,7 @@ export async function indexPodcastBacklogByName(c: Auth0ActionContext): Promise<
 		c,
 		`/${encodeURIComponent(name)}/backlog`,
 		"secure-podcast-index-backlog-endpoint",
+		"\"requirePreview\"?: boolean",
 		"admin"
 	);
 }

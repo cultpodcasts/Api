@@ -126,8 +126,11 @@ import {
 	preProcessedHomepageResponseSchema,
 	searchSuggestionsResponseSchema,
 	indexPodcastBacklogPreviewResponseSchema,
+	indexPodcastBacklogRequestSchema,
 	indexPodcastResponseSchema,
+	optionalJsonBody,
 	podcastIndexBusySchema,
+	podcastIndexConflictSchema,
 	indexerStateDtoSchema,
 	jsonBody,
 	languagesResponseSchema,
@@ -1432,17 +1435,21 @@ export const IndexPodcastBacklogByNameRoute = createOpenApiRoute(indexPodcastBac
         description:
             "Admin only (a full walk spends provider quota; RPP #1433). Proxies to Azure `POST /api/podcast/index/{name}/backlog` so Azure clears the two-day hub Index lookback " +
             "and walks the full catalogue (RPP #1328 / #1310; Api #245). " +
+            "Optional body `{ requirePreview: true }` confirms a kept preview hand-off (RPP #1660 / Api #341); empty/`{}` walks without requiring a preview. " +
             "Default short lookback remains `POST /podcast/index/{name}`. " +
-            "409 means indexing is already running; 504 means the on-demand time budget cut the walk off (TimedOut).",
+            "409 is either `indexingInProgress` (lease held) or `previewExpired` (requirePreview confirm with no live hand-off — count again); " +
+            "504 means the on-demand time budget cut the walk off (TimedOut).",
         request: {
-            params: nameParam
+            params: nameParam,
+            body: optionalJsonBody(indexPodcastBacklogRequestSchema)
         },
         responses: {
             200: { description: "Indexed", ...contentJson(indexPodcastResponseSchema) },
             400: { description: "Bad request", ...contentJson(indexPodcastResponseSchema) },
             409: {
-                description: "A curator index is already running for this podcast (`indexingInProgress`)",
-                ...contentJson(podcastIndexBusySchema)
+                description:
+                    "`indexingInProgress` (another index holds the lease) or `previewExpired` (requirePreview confirm found no live hand-off; count the backlog again)",
+                ...contentJson(podcastIndexConflictSchema)
             },
             504: {
                 description: "The on-demand time budget cut the index off (`TimedOut`). Not a fault: try again later",
@@ -1463,7 +1470,8 @@ export const PreviewPodcastBacklogByNameRoute = createOpenApiRoute(previewPodcas
         description:
             "Admin only. A query: proxies to Azure `GET /api/podcast/index/{name}/backlog/preview`, which counts the episodes " +
             "`POST /podcast/index/{name}/backlog` would ingest (short-episode, catalogue-owned URL and elimination rules applied) " +
-            "without saving anything or taking an index lease. Enrichment is not run, so the count is an estimate. " +
+            "without saving anything or taking an index lease. When a hand-off is kept, the body includes `previewExpiresUtc` and a freshness `message` " +
+            "(confirm with `{ requirePreview: true }` within that window; RPP #1660). Enrichment is not run, so the count is an estimate. " +
             "504 means the on-demand time budget cut the dry run off (TimedOut). Never cached (RPP #1433).",
         request: {
             params: nameParam
