@@ -212,9 +212,8 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 		const org = await search(env, { filter: "seriesName eq 'BBC World Service'" });
 		expect(org.value.map((d: any) => d.id).sort()).toEqual(["nrep-desk", "nrep-pano"]);
 		const facet = await search(env, { filter: "seriesName eq 'BBC World Service'", facets: ["newsShowId"] });
-		// The null bucket is the desk report (no show), as for a null seriesName: the facets share one GROUP BY.
+		// Azure never returns a null facet bucket: the desk report (null news_show_id) is omitted (Api #338).
 		expect(facet["@search.facets"].newsShowId).toEqual([
-			{ value: null, count: 1 },
 			{ value: "newsshow-bbc-panorama", count: 1 }
 		]);
 		ftsIntact(db);
