@@ -19,7 +19,14 @@ import {
 	type OgPlatformSource
 } from "./ogCardPlatforms";
 import { formatOgDuration, formatOgReleaseDate } from "./ogShareImageMeta";
-import { catalogueHubPageDetailsTarget, getHubPageDetails } from "./hubPageDetails";
+import {
+	catalogueHubPageDetailsTarget,
+	decodePageDetailsSegment,
+	getHubPageDetails,
+	getNewsShowHubPageDetails,
+	isCatalogueIdSegment,
+	newsShowMatchesSegment
+} from "./hubPageDetails";
 import { playableCardTitle, playableLookupFilters, playableLookupPrefersSeries } from "./playableSearchFields";
 
 /**
@@ -142,12 +149,116 @@ export async function getPageDetails(c: ActionContext): Promise<Response> {
 		return getHubPageDetails(c, logCollector, hub);
 	}
 	const podcastName = decodeURIComponent(c.req.param("podcastName") ?? "");
+	return getEpisodePageDetails(c, logCollector, podcastName, episodeId);
+}
+
+function newsOutletSegment(c: ActionContext): string | undefined {
+	return decodePageDetailsSegment(c.req.param("outlet")) || undefined;
+}
+
+/**
+ * `GET /pagedetails/news/{outlet}/{second}` (cultpodcasts/RedditPodcastPoster#1652). One shape, two meanings:
+ * - `{second}` is a UUID or catalogue short id: a **desk item** of the outlet (`/news/{outlet}/{id}`), served exactly
+ *   as the episode path serves `/pagedetails/{outlet}/{id}`.
+ * - anything else: the NewsShow hub `/news/{outlet}/{show}` ({@link getNewsShowHubPageDetails}); never the org hub
+ *   (that is `/pagedetails/news/{outlet}`) and never a fall-through when the show is unknown.
+ */
+export async function getNewsNestedPageDetails(c: ActionContext): Promise<Response> {
+	const logCollector = new LogCollector();
+	logCollector.collectRequest(c);
+	logCollector.add({ route: "getNewsNestedPageDetails" });
+	AddResponseHeaders(c, { methods: ["GET", "OPTIONS"] });
+
+	const outlet = newsOutletSegment(c);
+	const second = decodePageDetailsSegment(c.req.param("second"));
+	if (!outlet || !second) {
+		logCollector.addMessage(`Missing outlet or show/id from request to api. Outlet: '${outlet}', second: '${second}'`);
+		logCollector.emitError({ event: "page_details.missing_params", outcome: "error" });
+		return c.text(logCollector.message ?? "Missing outlet or show", 400);
+	}
+	if (isCatalogueIdSegment(second)) {
+		return getEpisodePageDetails(c, logCollector, outlet, second);
+	}
+	return getNewsShowHubPageDetails(c, logCollector, outlet, second);
+}
+
+/**
+ * `GET /pagedetails/news/{outlet}/{show}/{id}`: a report that sits under a NewsShow. The item is looked up under
+ * the outlet (the episode path) and must belong to the show in the path: its `newsShowId`/`newsShowName` has to match
+ * `{show}` (name or RPP slug, {@link newsShowMatchesSegment}). **A mismatch is 400 "No item found"**, so a report
+ * is only ever served under its own outlet and show (a desk report under a show path, a report of another show, or
+ * another outlet's report); the website's moved-kind canonicalisation sends the reader to the right path instead
+ * of this endpoint guessing. `{id}` that is not a UUID / short id is "No item found" too.
+ */
+export async function getNewsShowItemPageDetails(c: ActionContext): Promise<Response> {
+	const logCollector = new LogCollector();
+	logCollector.collectRequest(c);
+	logCollector.add({ route: "getNewsShowItemPageDetails" });
+	AddResponseHeaders(c, { methods: ["GET", "OPTIONS"] });
+
+	const outlet = newsOutletSegment(c);
+	const show = decodePageDetailsSegment(c.req.param("show"));
+	const id = decodePageDetailsSegment(c.req.param("id"));
+	if (!outlet || !show || !id) {
+		logCollector.addMessage(
+			`Missing outlet, show or id from request to api. Outlet: '${outlet}', show: '${show}', id: '${id}'`
+		);
+		logCollector.emitError({ event: "page_details.missing_params", outcome: "error" });
+		return c.text(logCollector.message ?? "Missing outlet, show or id", 400);
+	}
+	if (!isCatalogueIdSegment(id)) {
+		logCollector.addMessage(`'${id}' is not an episode id or short id`);
+		logCollector.emitError({ event: "page_details.search_empty", outcome: "error" });
+		return c.text("No item found", 400);
+	}
+	return getEpisodePageDetails(c, logCollector, outlet, id, (episode) => {
+		const showId = episode["newsShowId"];
+		const showName = episode["newsShowName"];
+		return (
+			typeof showId === "string" &&
+			typeof showName === "string" &&
+			newsShowMatchesSegment({ id: showId, name: showName }, show)
+		);
+	});
+}
+
+/**
+ * The episode / playable lookup shared by `/pagedetails/{podcastName}/{episodeId}` and the nested news item routes.
+ * `accept` (nested show items) is checked against the live search hit before anything is served, including a KV hit;
+ * a missing hit or a refusal is "No item found".
+ */
+async function getEpisodePageDetails(
+	c: ActionContext,
+	logCollector: LogCollector,
+	podcastName: string,
+	episodeId: string | undefined,
+	accept?: (episode: Record<string, unknown>) => boolean
+): Promise<Response> {
 	if (!episodeId || !podcastName) {
 		logCollector.addMessage(
 			`Missing episode-id or podcast-name from request to api. Podcast-name: '${podcastName}', episode-id '${episodeId}'`
 		);
 		logCollector.emitError({ event: "page_details.missing_params", outcome: "error" });
 		return c.text(logCollector.message ?? "Missing episode-id or podcast-name", 400);
+	}
+
+	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
+	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, podcastName, episodeId));
+	if (accept) {
+		const checked = await lookupOnce();
+		if (checked.status !== 200) {
+			logCollector.add({ status: checked.status });
+			logCollector.addMessage(`Search-api responded with status '${checked.status}'`);
+			logCollector.emitError({ event: "page_details.search_upstream_error", outcome: "error" });
+			return c.text(logCollector.message ?? "Search-api error", 400);
+		}
+		if (!checked.episode || !accept(checked.episode)) {
+			logCollector.addMessage(
+				`No item for episode-id '${episodeId}' under outlet '${podcastName}' that belongs to the requested show`
+			);
+			logCollector.emitError({ event: "page_details.search_empty", outcome: "error" });
+			return c.text("No item found", 400);
+		}
 	}
 
 	const key = new GuidService().toBase64(episodeId);
@@ -161,7 +272,7 @@ export async function getPageDetails(c: ActionContext): Promise<Response> {
 		logCollector.addMessage(
 			`Found kv-meta-data with key '${key}'. podcast-name: '${podcastName}', episode-title: '${kvTitle}', episode-id: '${episodeId}', hasShareImage=${!!shareImageFromStorage(kvMeta)}.`
 		);
-		const lookup = await lookupSearchEpisode(c, podcastName, episodeId);
+		const lookup = await lookupOnce();
 		if (lookup.episode) {
 			logCollector.addMessage("Resolved OG platforms from live search (KV metadata left unchanged).");
 		}
@@ -172,7 +283,7 @@ export async function getPageDetails(c: ActionContext): Promise<Response> {
 	if (kvExists) {
 		logCollector.addMessage(`KV key '${key}' exists but metadata incomplete; leaving unchanged and not recreating.`);
 		if (kvMeta) {
-			const lookup = await lookupSearchEpisode(c, podcastName, episodeId);
+			const lookup = await lookupOnce();
 			logCollector.emit({ event: "page_details.kv_incomplete", outcome: "success" });
 			return c.json(pageDetailsFromKv(podcastName, kvMeta, requestUrl, lookup.episode));
 		}
@@ -180,7 +291,7 @@ export async function getPageDetails(c: ActionContext): Promise<Response> {
 		return c.text(logCollector.message ?? "Missing kv-meta-data", 400);
 	}
 
-	const lookup = await lookupSearchEpisode(c, podcastName, episodeId);
+	const lookup = await lookupOnce();
 	if (lookup.status == 200) {
 		if (lookup.episode) {
 			const episode = lookup.episode;

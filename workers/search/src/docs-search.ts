@@ -7,6 +7,7 @@ import {
 	SearchWorkerRoute,
 	servedBy
 } from "./d1-session";
+import { D1ReadRetryError, DEFAULT_D1_READ_RETRY, withD1ReadRetry, type D1ReadRetryPolicy } from "./d1-read-retry";
 import type { SearchEnv } from "./env";
 import { badRequest, d1Unavailable, SearchRequestError } from "./errors";
 import { json } from "./health";
@@ -25,7 +26,8 @@ import { DEFAULT_RANKING, rankingSql, relevanceScore, unwrapAzurePhraseBoost, ty
  * ignored: the Worker is reachable only over a service binding.
  *
  * Errors: a bad body, filter or facet is 400 `{ error: { code, message } }` like Azure; a D1
- * failure or overload is 503 (retryable).
+ * failure or overload is 503 (retryable). A D1 overload is first retried here, bounded and with
+ * jitter, on a fresh read session ({@link withD1ReadRetry}, Api #346); reads only.
  *
  * Reads go through one D1 session per request (SP-1.2, {@link readSession}), so they can be
  * served by the nearest read replica, and each successful request logs where it was served.
@@ -59,7 +61,12 @@ export const MAX_SEARCH_LENGTH = 8 * 1024;
 export const MAX_FILTER_LENGTH = 32 * 1024;
 export const MAX_BODY_LENGTH = 256 * 1024;
 
-export async function docsSearch(request: Request, env: SearchEnv, ranking: RankingConfig = DEFAULT_RANKING): Promise<Response> {
+export async function docsSearch(
+	request: Request,
+	env: SearchEnv,
+	ranking: RankingConfig = DEFAULT_RANKING,
+	retry: D1ReadRetryPolicy = DEFAULT_D1_READ_RETRY
+): Promise<Response> {
 	const started = Date.now();
 	const requestId = requestIdFromRequest(request);
 	const logCtx = {
@@ -74,11 +81,20 @@ export async function docsSearch(request: Request, env: SearchEnv, ranking: Rank
 		return badRequest(e, { ...logCtx, durationMs: Date.now() - started });
 	}
 	try {
-		return await runSearch(req, env, readSession(env), ranking, started, requestId);
+		// One read session per attempt: a retry may reach a less busy replica, and each attempt
+		// still reads one consistent database (page, count, facets and subjects).
+		const { value } = await withD1ReadRetry(
+			(attempt) => runSearch(req, env, readSession(env), ranking, started, requestId, attempt),
+			started,
+			retry
+		);
+		return value;
 	} catch (e) {
 		const durationMs = Date.now() - started;
-		if (e instanceof SearchRequestError) return badRequest(e, { ...logCtx, durationMs });
-		return d1Unavailable(e, { ...logCtx, durationMs, attempts: 1, retryCount: 0 });
+		const attempts = e instanceof D1ReadRetryError ? e.attempts : 1;
+		const cause = e instanceof D1ReadRetryError ? e.lastError : e;
+		if (cause instanceof SearchRequestError) return badRequest(cause, { ...logCtx, durationMs });
+		return d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1 });
 	}
 }
 
@@ -248,12 +264,29 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	const facets = facetSpecs.map((f) => {
 		// f.count is a parsed integer (parseFacet), safe to inline. Ties on count end in `value`, so
 		// a LIMIT that cuts a tie returns the same buckets every time (SP-1.7).
+		// series_name / news_show_id can be NULL (Films, desk reports). Azure never returns a null
+		// facet bucket; exclude those rows so D1 matches (Api #338). lang uses COALESCE; contentKind
+		// and subjects cannot be null.
 		const facetSql =
 			f.field === "subjects" // pragma: allowlist secret
 				? `SELECT s.subject AS value, COUNT(*) AS count FROM ${from} JOIN doc_subjects s ON s.rowid_ref = d.rowid ${whereSql} GROUP BY s.subject ORDER BY count DESC, value ASC LIMIT ${f.count}` // pragma: allowlist secret
 				: f.field === "lang"
 					? `SELECT COALESCE(d.lang, 'en') AS value, COUNT(*) AS count FROM ${from} ${whereSql} GROUP BY COALESCE(d.lang, 'en') ORDER BY count DESC, value ASC LIMIT ${f.count}`
-					: `SELECT ${f.field === "contentKind" ? "d.kind" : "d.series_name"} AS value, COUNT(*) AS count FROM ${from} ${whereSql} GROUP BY 1 ORDER BY count DESC, value ASC LIMIT ${f.count}`;
+					: (() => {
+							const col =
+								f.field === "contentKind"
+									? "d.kind"
+									: f.field === "newsShowId"
+										? "d.news_show_id"
+										: "d.series_name";
+							const facetWhere =
+								f.field === "contentKind"
+									? whereSql
+									: whereSql
+										? `${whereSql} AND ${col} IS NOT NULL`
+										: `WHERE ${col} IS NOT NULL`;
+							return `SELECT ${col} AS value, COUNT(*) AS count FROM ${from} ${facetWhere} GROUP BY 1 ORDER BY count DESC, value ASC LIMIT ${f.count}`;
+						})();
 		return { field: f.field, statement: { sql: `${withSql}${facetSql}`, binds: [...withBinds, ...whereBinds] } };
 	});
 	// Same page plan as LIMIT/OFFSET rowids, then subjects for those docs — one batch with page.
@@ -278,7 +311,8 @@ async function runSearch(
 	db: D1DatabaseSession,
 	ranking: RankingConfig,
 	started: number,
-	requestId?: string
+	requestId: string | undefined,
+	attempt: number
 ): Promise<Response> {
 	const prepared = prepareSearch(req, ranking);
 	const want = req.select
@@ -339,8 +373,8 @@ async function runSearch(
 		requestId,
 		status: 200,
 		durationMs: Date.now() - started,
-		attempts: 1,
-		retryCount: 0
+		attempts: attempt,
+		retryCount: attempt - 1
 	});
 	const headers: Record<string, string> = {
 		"x-search-session-constraint": READ_SESSION_CONSTRAINT

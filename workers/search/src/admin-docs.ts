@@ -50,6 +50,13 @@ export type SearchDocUpsert = {
 	contentKind?: ContentKind | null;
 	title?: string | null;
 	seriesName?: string | null;
+	/** Branded news show under the organisation (RPP #1616): filterable show-hub key, null for desk/non-news. */
+	newsShowId?: string | null;
+	/**
+	 * Denormalised show name: retrievable and filterable (`newsShowName eq ...`, unindexed, so a scan;
+	 * the show hub filters on `newsShowId`), not full-text searchable. Null for desk/non-news.
+	 */
+	newsShowName?: string | null;
 	/** Full description, never truncated (SP-0.3). */
 	description?: string | null;
 	/** Any ISO-8601 date-time; stored as UTC `yyyy-MM-ddTHH:mm:ssZ` (the Azure shape). */
@@ -106,6 +113,8 @@ type DocRow = {
 	kind: ContentKind;
 	title: string | null;
 	series_name: string | null;
+	news_show_id: string | null;
+	news_show_name: string | null;
 	description: string | null;
 	guests: string | null;
 	alternative_titles: string | null;
@@ -140,6 +149,8 @@ const ROW_COLUMNS = [
 	"kind",
 	"title",
 	"series_name",
+	"news_show_id",
+	"news_show_name",
 	"description",
 	"guests",
 	"alternative_titles",
@@ -320,6 +331,8 @@ function subjectsOf(doc: SearchDocUpsert): string[] {
 const STRING_FIELDS = [
 	"title",
 	"seriesName",
+	"newsShowId",
+	"newsShowName",
 	"description",
 	"spotifyId",
 	"appleId",
@@ -434,6 +447,8 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		kind: doc.contentKind ?? "Episode",
 		title: doc.title ?? null,
 		series_name: doc.seriesName ?? null,
+		news_show_id: doc.newsShowId ?? null,
+		news_show_name: doc.newsShowName ?? null,
 		description: doc.description ?? null,
 		guests: lines(doc.guests),
 		alternative_titles: lines(doc.alternativeTitles),

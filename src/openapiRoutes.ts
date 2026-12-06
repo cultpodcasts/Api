@@ -23,6 +23,8 @@ import {
 	nameParam,
 	notFoundResponse,
 	podcastAndEpisodeParam,
+	newsNestedPageDetailsParam,
+	newsShowItemPageDetailsParam,
 	pageDetailsParam,
 	podcastIdAndEpisodeParam,
 	serverErrorResponse
@@ -71,7 +73,7 @@ import { getFlairs } from "./getFlairs";
 import { getLanguages } from "./getLanguages";
 import { getAwaitingApproval } from "./getAwaitingApproval";
 import { getOutgoing } from "./getOutgoing";
-import { getPageDetails } from "./getPageDetails";
+import { getNewsNestedPageDetails, getNewsShowItemPageDetails, getPageDetails } from "./getPageDetails";
 import { getOgShareImage } from "./ogShareImage";
 import { getOgShareImageOpenApiSchema } from "./ogShareImageOpenApi";
 import { getPersonByName } from "./getPersonByName";
@@ -124,8 +126,11 @@ import {
 	preProcessedHomepageResponseSchema,
 	searchSuggestionsResponseSchema,
 	indexPodcastBacklogPreviewResponseSchema,
+	indexPodcastBacklogRequestSchema,
 	indexPodcastResponseSchema,
+	optionalJsonBody,
 	podcastIndexBusySchema,
+	podcastIndexConflictSchema,
 	indexerStateDtoSchema,
 	jsonBody,
 	languagesResponseSchema,
@@ -154,6 +159,8 @@ import {
 	episodeYouTubeAlternateAttachResponseSchema,
 	episodeTvShowMoveRequestSchema,
 	episodeTvShowMoveResponseSchema,
+	episodePodcastMoveRequestSchema,
+	episodePodcastMoveResponseSchema,
 	episodeNewsMoveRequestSchema,
 	podcastNewsMoveRequestSchema,
 	episodeNewsMoveResponseSchema,
@@ -246,6 +253,7 @@ import { getPodcastKindTransferStatus } from "./getPodcastKindTransferStatus";
 import { transferPodcastKind } from "./transferPodcastKind";
 import { createFilm } from "./createFilm";
 import { moveEpisodeToFilm } from "./moveEpisodeToFilm";
+import { moveEpisodeToPodcast } from "./moveEpisodeToPodcast";
 import { mergeEpisode } from "./mergeEpisode";
 import { attachEpisodeAsTrailer } from "./attachEpisodeAsTrailer";
 import { attachEpisodeAsTvShowTrailer } from "./attachEpisodeAsTvShowTrailer";
@@ -1141,6 +1149,42 @@ export const MoveEpisodeToFilmRoute = createOpenApiRoute(moveEpisodeToFilm, {
     }
 });
 
+export const MoveEpisodeToPodcastRoute = createOpenApiRoute(moveEpisodeToPodcast, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Episodes],
+        summary: "Move one podcast episode into another podcast (keeps the guid / shortId)",
+        description:
+            "Admin only (RPP #1670). Re-parents the episode under the target podcast (same episode id), uploads search with the new series name, " +
+            "deletes the source partition row, and rewrites the short-link KV value to `/podcast/{newName}/{shortId}`. " +
+            "Neither podcast's YouTube / Spotify / Apple show ids or FileKey are changed. " +
+            "Body is exactly one of `targetPodcastId` or `targetPodcastName` (name is podcasts only; ambiguous name is 409). " +
+            "A failed search step keeps the source row when still present (`failureIndexing`); re-sending resumes. " +
+            "CQRS: the 202 body is a command outcome — GET the episode under the target podcast for the read model.",
+        request: { params: podcastIdAndEpisodeParam, body: jsonBody(episodePodcastMoveRequestSchema) },
+        responses: {
+            202: {
+                description: "Moved (command outcome; GET the episode under the target podcast). `sitePath` is the canonical /podcast/… path.",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            400: {
+                description: "Not exactly one of targetPodcastId / targetPodcastName, '/' in the name, same podcast, removed target, or removed/held episode",
+                ...contentJson(errorSchema)
+            },
+            409: {
+                description: "Several podcasts share the target name (pick by id)",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            500: {
+                description: "Search upload failed (`failureIndexing: true`); re-send resumes",
+                ...contentJson(episodePodcastMoveResponseSchema)
+            },
+            ...notFoundResponse,
+            ...authResponses
+        }
+    }
+});
+
 export const MergeEpisodeRoute = createOpenApiRoute(mergeEpisode, {
     auth: curateAuth,
     schema: {
@@ -1430,17 +1474,21 @@ export const IndexPodcastBacklogByNameRoute = createOpenApiRoute(indexPodcastBac
         description:
             "Admin only (a full walk spends provider quota; RPP #1433). Proxies to Azure `POST /api/podcast/index/{name}/backlog` so Azure clears the two-day hub Index lookback " +
             "and walks the full catalogue (RPP #1328 / #1310; Api #245). " +
+            "Optional body `{ requirePreview: true }` confirms a kept preview hand-off (RPP #1660 / Api #341); empty/`{}` walks without requiring a preview. " +
             "Default short lookback remains `POST /podcast/index/{name}`. " +
-            "409 means indexing is already running; 504 means the on-demand time budget cut the walk off (TimedOut).",
+            "409 is either `indexingInProgress` (lease held) or `previewExpired` (requirePreview confirm with no live hand-off — count again); " +
+            "504 means the on-demand time budget cut the walk off (TimedOut).",
         request: {
-            params: nameParam
+            params: nameParam,
+            body: optionalJsonBody(indexPodcastBacklogRequestSchema)
         },
         responses: {
             200: { description: "Indexed", ...contentJson(indexPodcastResponseSchema) },
             400: { description: "Bad request", ...contentJson(indexPodcastResponseSchema) },
             409: {
-                description: "A curator index is already running for this podcast (`indexingInProgress`)",
-                ...contentJson(podcastIndexBusySchema)
+                description:
+                    "`indexingInProgress` (another index holds the lease) or `previewExpired` (requirePreview confirm found no live hand-off; count the backlog again)",
+                ...contentJson(podcastIndexConflictSchema)
             },
             504: {
                 description: "The on-demand time budget cut the index off (`TimedOut`). Not a fault: try again later",
@@ -1461,7 +1509,8 @@ export const PreviewPodcastBacklogByNameRoute = createOpenApiRoute(previewPodcas
         description:
             "Admin only. A query: proxies to Azure `GET /api/podcast/index/{name}/backlog/preview`, which counts the episodes " +
             "`POST /podcast/index/{name}/backlog` would ingest (short-episode, catalogue-owned URL and elimination rules applied) " +
-            "without saving anything or taking an index lease. Enrichment is not run, so the count is an estimate. " +
+            "without saving anything or taking an index lease. When a hand-off is kept, the body includes `previewExpiresUtc` and a freshness `message` " +
+            "(confirm with `{ requirePreview: true }` within that window; RPP #1660). Enrichment is not run, so the count is an estimate. " +
             "504 means the on-demand time budget cut the dry run off (TimedOut). Never cached (RPP #1433).",
         request: {
             params: nameParam
@@ -2248,13 +2297,49 @@ export const GetPageDetailsRoute = createOpenApiRoute(getPageDetails, {
         tags: [OpenApiTags.Public],
         summary: "Get page details by podcast and episode, or for a news outlet / TV show hub",
         description:
-            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
+            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. For `news`, `{name}` is always the news organisation (reports filtered on `seriesName`): a news show name on its own no longer resolves (the flat `/news/{show}` route is dropped); a show is reached through `/pagedetails/news/{outlet}/{show}`. `tv` is always a TV show. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
         request: { params: pageDetailsParam },
         responses: {
             200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
             400: {
                 description:
                     "Plain text. `No item found` (no matching episode or hub item), `Search-api error` (search upstream failed; kept as 400 to match the episode lookup), or missing params.",
+                content: { "text/plain": { schema: z.string() } }
+            }
+        }
+    }
+});
+
+export const GetNewsNestedPageDetailsRoute = createOpenApiRoute(getNewsNestedPageDetails, {
+    schema: {
+        tags: [OpenApiTags.Public],
+        summary: "Get page details for a news show hub, or a news desk item",
+        description:
+            "`/pagedetails/news/{outlet}/{second}`. When `{second}` is a UUID or catalogue short id it is a desk item of the outlet, served exactly like `/pagedetails/{outlet}/{id}`. Otherwise it is the news show hub `/news/{outlet}/{show}`: `{show}` (name or slug, case-insensitive) is resolved within the organisation `{outlet}` and must be exactly one show (reports filtered on `newsShowId`, title = the show name). An unknown show, a show of another organisation, or a slug that fits two shows of the organisation is `No item found` (never the organisation hub, which is `/pagedetails/news/{outlet}`). Caller: website server render of `/news/{outlet}/{show}` (RPP #1652).",
+        request: { params: newsNestedPageDetailsParam },
+        responses: {
+            200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
+            400: {
+                description:
+                    "Plain text. `No item found` (no such show or item, or the show has no reports), `Search-api error` (search upstream failed), or missing params.",
+                content: { "text/plain": { schema: z.string() } }
+            }
+        }
+    }
+});
+
+export const GetNewsShowItemPageDetailsRoute = createOpenApiRoute(getNewsShowItemPageDetails, {
+    schema: {
+        tags: [OpenApiTags.Public],
+        summary: "Get page details for a report under a news show",
+        description:
+            "`/pagedetails/news/{outlet}/{show}/{id}`. The report is looked up under the outlet like an episode and must belong to the show in the path (its `newsShowId` / `newsShowName` matches `{show}` by name or slug). A mismatch (a desk report, a report of another show, another outlet's report) is `No item found`: the Worker never serves a report under a path it does not belong to, the website canonicalises the URL instead. Caller: website server render of `/news/{outlet}/{show}/{id}` (RPP #1652).",
+        request: { params: newsShowItemPageDetailsParam },
+        responses: {
+            200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
+            400: {
+                description:
+                    "Plain text. `No item found` (no such report, or it does not belong to the show), `Search-api error` (search upstream failed), or missing params.",
                 content: { "text/plain": { schema: z.string() } }
             }
         }

@@ -234,7 +234,7 @@ describe("wrangler SP-4.1 switches", () => {
 		expect(config.vars.searchPrimaryTimeoutMs).toBeUndefined();
 		expect(config.env.local.vars.searchPrimaryEngine).toBe(SearchEngine.Azure);
 		expect(config.env.local.vars.searchPrimaryTimeoutMs).toBeUndefined();
-		expect(config.vars.searchShadowTimeoutMs).toBe("3000");
+		expect(config.vars.searchShadowTimeoutMs).toBe("1500");
 	});
 
 	it("enables D1 as the served engine on api-preview, defaulting to the production index", () => {

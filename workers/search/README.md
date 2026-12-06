@@ -32,7 +32,11 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
 - `search_docs`: one row per playable (Episode, TvShowEpisode, Film, NewsReport), mirroring
   RPP `EpisodeSearchRecord`, plus **full descriptions**, **guests**, film
   **`alternative_titles`**, identity ids (`imdb_id`, `tmdb_id`, `tvdb_id`, series variants)
-  and `modified_at` for the SP-1.4 stale-replay guard.
+  and `modified_at` for the SP-1.4 stale-replay guard. Since migration `0004` it also carries
+  `news_show_id` / `news_show_name` (RPP #1647, NewsShow under a NewsOrganisation: the show-hub
+  filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
+  filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
+  should filter on the indexed `newsShowId`.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
@@ -263,7 +267,7 @@ sequenceDiagram
 - **Verified** on local workerd D1 (`wrangler dev --env local`): two full cycles (finish, then
   swap-back + abort), with updates and deletes reaching the FTS index after each swap. A preview run
   is the remaining check before production.
-- **Preview-proof step: index build time.** The swap batch recreates five secondary indexes over the
+- **Preview-proof step: index build time.** The swap batch recreates six secondary indexes over the
   whole new generation (`idx_search_docs_*` and `idx_doc_subjects_subject`, ~92k documents in
   production). Each `CREATE INDEX` is its own statement and must stay inside D1's 30 s
   per-statement limit. Building them during the load instead would leave them with `_new` names
@@ -338,7 +342,8 @@ Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.j
 | `searchShadowEnabled` | `"true"` / `"false"` kill switch | production `"true"` (SP-3.2 soak); preview and local `"false"` |
 | `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.1"`; preview and local `"0.01"` |
 | `searchShadowTopN` | Leading hit ids compared | `"10"` |
-| `searchShadowTimeoutMs` | Abort the shadow D1 call after this many ms (100–30000); logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"3000"` |
+| `searchShadowTimeoutMs` | Abort the first shadow D1 attempt after this many ms (100–30000) | `"1500"` |
+| `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"3000"` |
 
 Query in Workers Observability with `message = "search shadow"`. Set `searchShadowEnabled` to
 `"false"` or the rate to `"0"` to stop sampling without a code change.
@@ -357,7 +362,7 @@ read-only, against the SP-1.1 schema:
 |------|------|
 | `src/query.ts` | Azure "simple" syntax → FTS5 `MATCH`, mirroring `en.lucene` (stopwords, hyphen split, possessives). Every atom is quoted, so user text cannot inject FTS5 syntax. |
 | `src/odata.ts` | The OData subset the website sends: `eq` / `ne` / `null`, `search.in`, `subjects/any`, `and` / `or` / parentheses; facet specs. `lang` NULL means English. A top-level `subjects/any` AND conjunct is a materialized `subject_hits` CTE and, on a browse, the left side of a `CROSS JOIN`, so the subject index drives the page, count and facets (including the subject page's English lang clause). `any()` under `or` stays a WHERE predicate. |
-| `src/azure-response.ts` | The live Azure document (25 retrievable keys, Azure order) and envelope (`@odata.context: null`). |
+| `src/azure-response.ts` | The live Azure document (28 retrievable keys, Azure order; the two after `seriesName` are `newsShowId`/`newsShowName`) and envelope (`@odata.context: null`). |
 | `src/docs-search.ts` | The route: body parsing, SQL, facets, `select`, errors. |
 
 Contract (same as `search-demo`): `search`, `searchMode` (`any` default, `all`), `filter`,
@@ -369,10 +374,21 @@ over a service binding.
 
 - **Indexed, not returned:** full descriptions are indexed uncapped and returned in full. `guests`
   and the hidden curator terms are searchable but, as in Azure, never returned.
+- **Stored, not FTS:** `news_show_id` / `news_show_name`, `youtube_alternates` (migration 0003) and
+  the identity ids are retrievable / filter / facet columns, not part of the FTS column list
+  (a change there needs a shadow rebuild, SP-2.3). The show hub filters on `news_show_id`, so it
+  never needs to search the show name's text.
 - **Errors:** a bad body, filter or facet is **400** `{ error: { code: "", message } }` like Azure;
   a D1 failure, overload or missing schema is **503** with the fixed body
   `{ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }`,
-  which is retryable and never a 400. The D1 detail goes only to Workers logs
+  which is retryable and never a 400. Before answering 503 for a D1 **overload**
+  (`errorClass = "d1_overloaded"`), the route retries the read itself (Api #346,
+  `src/d1-read-retry.ts`): at most 3 attempts, jittered exponential pauses from 100 ms, a fresh
+  read session per attempt, and no new attempt starts once 1 s of the request has gone (with D1's
+  fast overload answers, ~50 ms, a retried request normally finishes inside the api Worker's 1.5 s
+  first shadow attempt; a slow final read can still run past it). Other D1 errors
+  and 400s are not retried, and the write routes never are. `attempts` / `retryCount` are logged.
+  The D1 detail goes only to Workers logs
   (`console.error("search: D1 failure", …)`, 500 characters), because the api Worker forwards
   upstream error bodies to the browser.
 - **Limits (400 past them):** `top` / `skip` are non-negative integers (`top` clamps to 1000;

@@ -77,6 +77,8 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	"post /search": { kind: "public" },
 	"get /hero-curation": { kind: "public" },
 	"get /pagedetails/{podcastName}/{episodeId}": { kind: "public" },
+	"get /pagedetails/news/{outlet}/{second}": { kind: "public" },
+	"get /pagedetails/news/{outlet}/{show}/{id}": { kind: "public" },
 	"get /og-image": { kind: "public" },
 
 	"post /submit": { kind: "optional-submit" },
@@ -302,7 +304,8 @@ const adminPaths = [
 	"post /film/name/{identifier}{.+}",
 	"post /pushsubscription",
 	"get /podcast/index/{name}/backlog/preview",
-	"post /podcast/index/{name}/backlog"
+	"post /podcast/index/{name}/backlog",
+	"post /episode/{podcastId}/{episodeId}/podcast"
 ] as const;
 
 for (const key of curatePaths) {

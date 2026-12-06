@@ -479,9 +479,9 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 	});
 
 	it("answers 409 for swap-back when the parked generation predates a later live migration", async () => {
-		// Arrange: swap a schema-2 shadow into live (empty: docs would write youtube_alternates
-		// which schema 2 does not have), then migrate, so the parked copy is stale.
-		const db = migratedSearchDbThrough(2);
+		// Arrange: swap a schema-3 shadow into live (empty: docs would write the news show columns
+		// which schema 3 does not have), then apply migration 4, so the parked copy is stale.
+		const db = migratedSearchDbThrough(3);
 		const env: SearchEnv = { SEARCH_DB: d1(db), searchEnvironment: "preview" };
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -491,7 +491,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		const rebuildId = started.body.rebuildId as string;
 		const swapped = await rebuild(env, "swap", { rebuildId, expectedTotal: 0, maxShrink: 1 });
 		expect(swapped.status).toBe(200);
-		applySearchMigration(db, "0003_youtube_alternates.sql");
+		applySearchMigration(db, "0004_news_show_fields.sql");
 
 		// Act
 		const back = await rebuild(env, "swap-back", { rebuildId });
@@ -499,7 +499,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		// Assert
 		expect(back.status).toBe(409);
 		expect(back.body.error.code).toBe("RebuildConflict");
-		expect(back.body.error.message).toBe("parked generation predates migration 3: finish, don't swap back");
+		expect(back.body.error.message).toBe("parked generation predates migration 4: finish, don't swap back");
 	});
 });
 

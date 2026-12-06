@@ -74,6 +74,18 @@ export function jsonBody(schema: z.ZodType) {
 	} as const;
 }
 
+/** Same as {@link jsonBody} but the body may be omitted (empty POST → Azure treats as `{}`). */
+export function optionalJsonBody(schema: z.ZodType) {
+	return {
+		content: {
+			"application/json": {
+				schema
+			}
+		},
+		required: false
+	} as const;
+}
+
 export const searchRequestSchema = z.object({
 	search: z.string().optional(),
 	filter: z.string().optional(),
@@ -506,6 +518,33 @@ export const episodeTvShowMoveResponseSchema = z.object({
 		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
 });
 
+/**
+ * EpisodePodcastMoveRequest — RedditPodcastPoster Api.Dtos.EpisodePodcastMoveRequest (RPP #1670).
+ * Exactly one of targetPodcastId / targetPodcastName.
+ */
+export const episodePodcastMoveRequestSchema = z.object({
+	targetPodcastId: z.string().uuid().optional().nullable().describe("An existing podcast, by id."),
+	targetPodcastName: z
+		.string()
+		.optional()
+		.nullable()
+		.describe("A podcast by name (case-insensitive, trimmed). Must not contain '/'. Only podcasts are matched.")
+});
+
+/** EpisodePodcastMoveResponse — command outcome (not the episode read model). GET the episode under the target podcast. */
+export const episodePodcastMoveResponseSchema = z.object({
+	targetPodcastId: z.string().uuid().optional().nullable().describe("The podcast that now holds the episode."),
+	targetPodcastName: z.string().optional().nullable().describe("Target podcast name; the /podcast/{name}/{shortId} slug."),
+	episodeId: z.string().uuid().optional().nullable().describe("The episode id (unchanged; same public shortId)."),
+	sitePath: z
+		.string()
+		.optional()
+		.nullable()
+		.describe("Canonical site path, e.g. `/podcast/New%20Name/{shortId}`."),
+	error: z.string().optional(),
+	failureIndexing: z.boolean().optional()
+});
+
 /** EpisodeNewsMoveRequest - RedditPodcastPoster Api.Dtos.EpisodeNewsMoveRequest. Exactly one of newsOrganisationId / newsOrganisationName. */
 export const episodeNewsMoveRequestSchema = z.object({
 	newsOrganisationId: z.string().uuid().optional().nullable().describe("An existing news organisation, by id."),
@@ -889,6 +928,8 @@ export const episodePublishResponseSchema = z.object({
 	tweeted: z.boolean().optional().nullable(),
 	blueskyPosted: z.boolean().optional().nullable(),
 	failedTweetContent: z.string().optional().nullable(),
+	tweetFailureReason: z.literal("usage-capped").optional().nullable()
+		.describe("When failedTweetContent is set: `usage-capped` means X credits are exhausted (402); show the X console link (website#744)."),
 	podcastId: z.string().uuid().optional().nullable(),
 	message: z.string().optional()
 		.describe("Why nothing was published, on a refused 400. For example, an episode awaiting approval or rejected (RPP #1484) must be approved before it can be posted.")
@@ -1294,6 +1335,12 @@ export const podcastRenameResponseSchema = z.object({
 	indexState: searchIndexerStateSchema
 });
 
+/** Api.Dtos.IndexPodcastBacklogRequest: optional body on POST backlog index (RPP #1660 / Api #341). */
+export const indexPodcastBacklogRequestSchema = z.object({
+	requirePreview: z.boolean().optional().describe(
+		"When true, confirm a kept preview hand-off instead of walking the catalogue. Expired/missing preview → 409 previewExpired.")
+});
+
 /** Api.Dtos.IndexPodcastResponse */
 export const indexPodcastResponseSchema = z.object({
 	indexedEpisodes: z.array(z.object({
@@ -1305,15 +1352,23 @@ export const indexPodcastResponseSchema = z.object({
 		subjects: z.array(z.string())
 	})).optional().nullable(),
 	indexStatus: z.string(),
-	searchIndexerState: searchIndexerStateSchema.optional()
+	searchIndexerState: searchIndexerStateSchema.optional(),
+	usedPreview: z.boolean().optional().describe(
+		"True when a backlog index saved the episodes its preview found instead of walking again (RPP #1660)."),
+	message: z.string().optional().nullable().describe(
+		"With usedPreview: what the run did and did not include. Omitted otherwise.")
 });
 
-/** Api.Dtos.IndexPodcastBacklogPreviewResponse: the read model of the admin dry run of a backlog index (RPP #1433). */
+/** Api.Dtos.IndexPodcastBacklogPreviewResponse: the read model of the admin dry run of a backlog index (RPP #1433 / #1660). */
 export const indexPodcastBacklogPreviewResponseSchema = z.object({
 	newEpisodeCount: z.number().int().nonnegative().describe(
 		"Episodes not yet in the catalogue that a backlog index would ingest (short-episode, catalogue-owned URL and elimination rules applied)."),
 	ignoredEpisodeCount: z.number().int().nonnegative().describe(
-		"How many of newEpisodeCount would be ingested as ignored (the podcast ignores all episodes).")
+		"How many of newEpisodeCount would be ingested as ignored (the podcast ignores all episodes)."),
+	previewExpiresUtc: isoDateTime.optional().nullable().describe(
+		"When the kept preview hand-off expires (ISO-8601 UTC). Null/omitted when the confirm must discover for itself."),
+	message: z.string().optional().nullable().describe(
+		"Freshness note when previewExpiresUtc is set: confirm saves exactly these episodes.")
 });
 
 /** Api.Dtos.CatalogueIndexRejection with `reason: "indexingInProgress"`: 409 when a curator index is already running. */
@@ -1321,6 +1376,18 @@ export const podcastIndexBusySchema = z.object({
 	reason: z.literal("indexingInProgress"),
 	message: z.string()
 });
+
+/** Api.Dtos.CatalogueIndexRejection with `reason: "previewExpired"`: 409 when requirePreview confirm finds no live hand-off (RPP #1660). */
+export const podcastIndexPreviewExpiredSchema = z.object({
+	reason: z.literal("previewExpired"),
+	message: z.string()
+});
+
+/** 409 on POST backlog index: busy lease or expired preview confirm. */
+export const podcastIndexConflictSchema = z.union([
+	podcastIndexBusySchema,
+	podcastIndexPreviewExpiredSchema
+]);
 
 /** Api.Dtos.CatalogueIndexResponse: the command outcome of a TV show / news organisation index (RPP). */
 export const catalogueIndexResponseSchema = z.object({
@@ -1754,6 +1821,10 @@ export const searchIndexDocSchema = z.object({
 		.describe("Absent or null means a podcast Episode"),
 	title: z.string().nullable().optional(),
 	seriesName: z.string().nullable().optional(),
+	newsShowId: z.string().nullable().optional()
+		.describe("Branded news show under the organisation (RPP #1616): the show-hub filter key. Null/absent for desk reports and non-news kinds."),
+	newsShowName: z.string().nullable().optional()
+		.describe("Denormalised show name: retrievable and filterable (newsShowName eq ...), not full-text searchable; the show hub filters on newsShowId. Null/absent for desk reports and non-news kinds."),
 	description: z.string().nullable().optional().describe("Full description, never truncated"),
 	release: z.string().describe("ISO-8601 date-time with a zone (Z or ±hh:mm); stored as UTC yyyy-MM-ddTHH:mm:ssZ"),
 	duration: z.string().describe(".NET TimeSpan string"),

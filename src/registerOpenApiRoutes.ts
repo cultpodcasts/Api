@@ -40,6 +40,8 @@ import {
 	GetNewsReportRoute,
 	GetOgShareImageRoute,
 	GetOutgoingRoute,
+	GetNewsNestedPageDetailsRoute,
+	GetNewsShowItemPageDetailsRoute,
 	GetPageDetailsRoute,
 	GetPeopleRoute,
 	GetPersonByNameRoute,
@@ -61,6 +63,7 @@ import {
 	PreviewPodcastBacklogByNameRoute,
 	IndexTvShowRoute,
 	MoveEpisodeToFilmRoute,
+	MoveEpisodeToPodcastRoute,
 	MergeEpisodeRoute,
 	MoveEpisodeToNewsRoute,
 	MoveEpisodeToTvShowRoute,
@@ -200,6 +203,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("patch", "/episode/:podcastId/:episodeId", UpdatePodcastEpisodeRoute);
 	add("delete", "/episode/:podcastId/:episodeId", DeletePodcastEpisodeRoute);
 	add("post", "/episode/:podcastId/:episodeId/film", MoveEpisodeToFilmRoute);
+	add("post", "/episode/:podcastId/:episodeId/podcast", MoveEpisodeToPodcastRoute);
 	add("post", "/episode/:podcastId/:episodeId/merge", MergeEpisodeRoute);
 	add("post", "/episode/:podcastId/:episodeId/trailer", AttachEpisodeAsTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow-trailer", AttachEpisodeAsTvShowTrailerRoute);
@@ -286,6 +290,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/podcast/:id/news", MovePodcastEpisodesToNewsRoute);
 	add("post", "/pushsubscription", PushSubscriptionRoute);
 	add("get", "/pagedetails/:podcastName/:episodeId", GetPageDetailsRoute);
+	add("get", "/pagedetails/news/:outlet/:second", GetNewsNestedPageDetailsRoute);
+	add("get", "/pagedetails/news/:outlet/:show/:id", GetNewsShowItemPageDetailsRoute);
 	add("get", "/og-image", GetOgShareImageRoute);
 	add("put", "/bookmark/:episodeId", AddBookmarkRoute);
 	add("delete", "/bookmark/:episodeId", DeleteBookmarkRoute);

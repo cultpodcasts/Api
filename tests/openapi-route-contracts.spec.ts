@@ -63,6 +63,7 @@ const PUBLISH_MOVE_DESTINATION_TAGS: Record<string, string> = {
 	PublishTvShowEpisodeRoute: OpenApiTags.TvShows,
 	PublishHomepageRoute: OpenApiTags.Public,
 	MoveEpisodeToFilmRoute: OpenApiTags.Films,
+	MoveEpisodeToPodcastRoute: OpenApiTags.Episodes,
 	MoveEpisodeToTvShowRoute: OpenApiTags.TvShows,
 	MoveEpisodeToNewsRoute: OpenApiTags.NewsReports,
 	MovePodcastEpisodesToNewsRoute: OpenApiTags.NewsReports,

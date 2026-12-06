@@ -225,6 +225,8 @@ const row = (over: Partial<AzureSearchDocRow> = {}): AzureSearchDocRow => ({
 	kind: "Film",
 	title: "The Source Family",
 	series_name: null,
+	news_show_id: null,
+	news_show_name: null,
 	description: "Full description",
 	release: "2026-10-01T10:00:00Z",
 	duration: "01:38:00",
@@ -252,7 +254,10 @@ const row = (over: Partial<AzureSearchDocRow> = {}): AzureSearchDocRow => ({
 describe("Azure document shape (SP-0.2) over the SP-1.1 columns", () => {
 	it("returns exactly the live Azure retrievable keys, in Azure order, after @search.score", () => {
 		const doc = toAzureSearchDocument(row(), 2.5, ["Cults"]);
-		expect(LIVE_AZURE_RETRIEVABLE_KEYS).toHaveLength(26);
+		// 28 since RPP #1647 (slice 4): newsShowId/newsShowName after seriesName. The RPP deploy
+		// note has `CreateSearchIndex --update-existing` adding those fields to the Azure index
+		// before the RPP merge, so this is the live Azure retrievable shape at cutover.
+		expect(LIVE_AZURE_RETRIEVABLE_KEYS).toHaveLength(28);
 		expect(Object.keys(doc)).toEqual(["@search.score", ...LIVE_AZURE_RETRIEVABLE_KEYS]);
 		for (const hidden of ["podcastName", "guests", "publisherSearchTerms", "episodeSearchTerms"]) {
 			expect(doc).not.toHaveProperty(hidden);
@@ -531,6 +536,15 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 			{ value: "fr", count: 1 }
 		]);
 		expect(body["@search.facets"].seriesName[0]).toEqual({ value: "Cult Stories", count: 2 });
+		// Film seed has null series_name; Azure omits null facet buckets (Api #338).
+		expect(body["@search.facets"].seriesName.every((b: { value: unknown }) => b.value != null)).toBe(true);
+		expect(body["@search.facets"].seriesName).toEqual(
+			expect.arrayContaining([
+				{ value: "Cult Stories", count: 2 },
+				{ value: "News 12", count: 1 }
+			])
+		);
+		expect(body["@search.facets"].seriesName).toHaveLength(2);
 	});
 
 	it("treats legacy podcastName in filter and facets as seriesName (SP-4.3 stale clients)", async () => {
@@ -667,7 +681,7 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 		expect(resp.body).toEqual({ error: { code: "", message: expect.any(String) } });
 	});
 
-	it("returns a generic 503 (retryable, never 400) when D1 fails, logging the detail", async () => {
+	it("returns a generic 503 (retryable, never 400) when D1 stays overloaded, logging the detail", async () => {
 		const failing = {
 			prepare() {
 				return {
@@ -702,8 +716,9 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 					sessionConstraint: "first-unconstrained",
 					servedByRegion: null,
 					errorClass: "d1_overloaded",
-					attempts: 1,
-					retryCount: 0,
+					// Api #346: an overload is retried (bounded); this one never clears.
+					attempts: 3,
+					retryCount: 2,
 					durationMs: expect.any(Number)
 				})
 			);

@@ -9,12 +9,17 @@ import { search } from "../src/search";
 import {
 	compareSearchSnapshots,
 	compactSearchError,
+	DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS,
 	DEFAULT_SEARCH_SHADOW_SAMPLE_RATE,
 	DEFAULT_SEARCH_SHADOW_TIMEOUT_MS,
 	DEFAULT_SEARCH_SHADOW_TOP_N,
 	parseSearchShadowConfig,
 	runSearchShadow,
 	SEARCH_SHADOW_ERROR_LIMIT,
+	SEARCH_SHADOW_RETRY_BACKOFF_MAX_MS,
+	SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS,
+	shadowRetryBackoffMs,
+	shadowRetryReason,
 	searchQueryKind,
 	shadowSlo,
 	searchShadowUrl,
@@ -90,13 +95,34 @@ describe("parseSearchShadowConfig", () => {
 			enabled: false,
 			sampleRate: DEFAULT_SEARCH_SHADOW_SAMPLE_RATE,
 			topN: DEFAULT_SEARCH_SHADOW_TOP_N,
-			timeoutMs: DEFAULT_SEARCH_SHADOW_TIMEOUT_MS
+			timeoutMs: DEFAULT_SEARCH_SHADOW_TIMEOUT_MS,
+			retryTimeoutMs: DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS
+		});
+	});
+
+	it("defaults to a 1.5 s first attempt and a 3 s retry (Api #346)", () => {
+		expect(DEFAULT_SEARCH_SHADOW_TIMEOUT_MS).toBe(1500);
+		expect(DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS).toBe(3000);
+	});
+
+	it("parses the retry budget and never lets it be shorter than the first attempt", () => {
+		expect(parseSearchShadowConfig({ searchShadowRetryTimeoutMs: "4000" }).retryTimeoutMs).toBe(4000);
+		expect(parseSearchShadowConfig({ searchShadowRetryTimeoutMs: "nope" }).retryTimeoutMs).toBe(DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS);
+		expect(parseSearchShadowConfig({ searchShadowTimeoutMs: "5000", searchShadowRetryTimeoutMs: "2000" })).toMatchObject({
+			timeoutMs: 5000,
+			retryTimeoutMs: 5000
 		});
 	});
 
 	it("parses booleans, clamps invalid rates and top-N to the defaults", () => {
 		expect(parseSearchShadowConfig({ searchShadowEnabled: "YES", searchShadowSampleRate: "0.25", searchShadowTopN: "5" }))
-			.toEqual({ enabled: true, sampleRate: 0.25, topN: 5, timeoutMs: DEFAULT_SEARCH_SHADOW_TIMEOUT_MS });
+			.toEqual({
+				enabled: true,
+				sampleRate: 0.25,
+				topN: 5,
+				timeoutMs: DEFAULT_SEARCH_SHADOW_TIMEOUT_MS,
+				retryTimeoutMs: DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS
+			});
 		expect(parseSearchShadowConfig({ searchShadowTimeoutMs: "5000" }).timeoutMs).toBe(5000);
 		expect(parseSearchShadowConfig({ searchShadowTimeoutMs: "50" }).timeoutMs).toBe(DEFAULT_SEARCH_SHADOW_TIMEOUT_MS);
 		expect(parseSearchShadowConfig({ searchShadowTimeoutMs: "nope" }).timeoutMs).toBe(DEFAULT_SEARCH_SHADOW_TIMEOUT_MS);
@@ -258,12 +284,14 @@ describe("runSearchShadow timeout", () => {
 			azure: snapshotSearchResponse(200, 20, azureDoc(["a"]), 10),
 			topN: 10,
 			timeoutMs: 20,
+			retryTimeoutMs: 40,
 			log: (row) => logs.push(row)
 		});
 
 		expect(lastSignal?.aborted).toBe(true);
 		expect(fetcher.fetch).toHaveBeenCalledTimes(2);
 		expect(payload.attempts).toBe(2);
+		expect(payload.retryReason).toBe("timeout");
 		expect(payload.d1).toMatchObject({ count: null, topIds: [], error: "timeout" });
 		expect(payload.d1.status).toBeUndefined();
 		expect(payload.slo).toEqual({ d1Ok: false, d1Unavailable: true, bothOk: false });
@@ -311,6 +339,220 @@ describe("runSearchShadow timeout", () => {
 			expect(payload.slo.d1Unavailable).toBe(false);
 			expect(payload.slo.d1Ok).toBe(true);
 			expect(payload.slo.bothOk).toBe(true);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("shadowRetryReason (Api #346)", () => {
+	const snap = (status: number | undefined, error?: string) => ({ status, latencyMs: 5, count: null, topIds: [], error });
+
+	it("retries a timeout", () => {
+		expect(shadowRetryReason(snap(undefined, "timeout"))).toBe("timeout");
+	});
+
+	it.each([
+		[503, "ServiceUnavailable: Search is temporarily unavailable."],
+		[429, "status_429"],
+		[500, "D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."],
+		[undefined, "D1 overloaded: too many requests queued"]
+	])("calls %s / %s transient", (status, error) => {
+		expect(shadowRetryReason(snap(status, error))).toBe("transient");
+	});
+
+	it.each([
+		[200, undefined],
+		[400, "InvalidFilter: bad filter"],
+		[404, "status_404"],
+		[500, "Internal"],
+		[502, "UpstreamSearchError: Upstream search unavailable"],
+		[undefined, "binding failed"]
+	])("does not retry %s / %s", (status, error) => {
+		expect(shadowRetryReason(snap(status, error))).toBeNull();
+	});
+});
+
+describe("shadowRetryBackoffMs (Api #346)", () => {
+	it("is jittered between the minimum and maximum pause", () => {
+		expect(shadowRetryBackoffMs(() => 0)).toBe(SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS);
+		expect(shadowRetryBackoffMs(() => 0.5)).toBe(400);
+		expect(shadowRetryBackoffMs(() => 0.9999999)).toBe(SEARCH_SHADOW_RETRY_BACKOFF_MAX_MS);
+		expect(shadowRetryBackoffMs(() => -1)).toBe(SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS);
+		expect(shadowRetryBackoffMs(() => 5)).toBe(SEARCH_SHADOW_RETRY_BACKOFF_MAX_MS);
+	});
+});
+
+describe("runSearchShadow transient retry (Api #346)", () => {
+	const okBody = () =>
+		new Response(JSON.stringify(azureDoc(["a"], 1)), { status: 200, headers: { "content-type": "application/json" } });
+	const unavailable = (status = 503) =>
+		new Response(JSON.stringify({ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }), {
+			status,
+			headers: { "content-type": "application/json" }
+		});
+
+	function sequence(...answers: (() => Response)[]) {
+		let i = 0;
+		return {
+			fetch: vi.fn(async () => {
+				const next = answers[Math.min(i, answers.length - 1)];
+				i += 1;
+				return next();
+			})
+		} as unknown as Fetcher & { fetch: ReturnType<typeof vi.fn> };
+	}
+
+	const run = (fetcher: Fetcher, sleeps: number[]) =>
+		runSearchShadow({
+			fetcher,
+			url: "https://search/indexes/test/docs/search",
+			requestBody: "{}",
+			azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+			topN: 10,
+			query: "",
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+			random: () => 0.5,
+			log: () => {}
+		});
+
+	it("retries a 503 once after a jittered pause and counts the sample as available", async () => {
+		const sleeps: number[] = [];
+		const fetcher = sequence(() => unavailable(503), okBody);
+		const payload = await run(fetcher, sleeps);
+		expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+		expect(sleeps).toEqual([400]);
+		expect(payload.attempts).toBe(2);
+		expect(payload.retryReason).toBe("transient");
+		expect(payload.d1.status).toBe(200);
+		expect(payload.slo).toMatchObject({ d1Ok: true, d1Unavailable: false, bothOk: true });
+	});
+
+	it("retries a 429 the same way", async () => {
+		const sleeps: number[] = [];
+		const payload = await run(sequence(() => unavailable(429), okBody), sleeps);
+		expect(payload.attempts).toBe(2);
+		expect(payload.retryReason).toBe("transient");
+		expect(payload.slo.d1Unavailable).toBe(false);
+	});
+
+	it("retries only once: a second 503 is logged as unavailable", async () => {
+		const sleeps: number[] = [];
+		const fetcher = sequence(() => unavailable(503));
+		const payload = await run(fetcher, sleeps);
+		expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+		expect(sleeps).toHaveLength(1);
+		expect(payload.attempts).toBe(2);
+		expect(payload.d1.status).toBe(503);
+		expect(payload.slo).toEqual({ d1Ok: false, d1Unavailable: true, bothOk: false });
+	});
+
+	it("does not retry a 400 or a 200, and logs no retryReason", async () => {
+		for (const answer of [() => unavailable(400), okBody]) {
+			const sleeps: number[] = [];
+			const fetcher = sequence(answer, okBody);
+			const payload = await run(fetcher, sleeps);
+			expect(fetcher.fetch).toHaveBeenCalledTimes(1);
+			expect(sleeps).toEqual([]);
+			expect(payload.attempts).toBe(1);
+			expect(payload.retryReason).toBeUndefined();
+		}
+	});
+
+	it("does not pause before a timeout retry", async () => {
+		const sleeps: number[] = [];
+		let calls = 0;
+		const fetcher = {
+			fetch: vi.fn(() => {
+				calls += 1;
+				return calls === 1 ? new Promise<Response>(() => {}) : Promise.resolve(okBody());
+			})
+		} as unknown as Fetcher;
+		const payload = await runSearchShadow({
+			fetcher,
+			url: "https://search/indexes/test/docs/search",
+			requestBody: "{}",
+			azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+			topN: 10,
+			timeoutMs: 20,
+			retryTimeoutMs: 40,
+			sleep: async (ms) => {
+				sleeps.push(ms);
+			},
+			log: () => {}
+		});
+		expect(payload.attempts).toBe(2);
+		expect(payload.retryReason).toBe("timeout");
+		expect(sleeps).toEqual([]);
+	});
+});
+
+describe("runSearchShadow timeouts: 1.5 s first attempt, 3 s retry (Api #346)", () => {
+	const okAfter = (ms: number) =>
+		new Promise<Response>((resolve) =>
+			setTimeout(
+				() => resolve(new Response(JSON.stringify(azureDoc(["a"], 1)), { status: 200, headers: { "content-type": "application/json" } })),
+				ms
+			)
+		);
+
+	it("cuts the first attempt at 1.5 s and lets a 2 s retry finish inside its 3 s budget", async () => {
+		vi.useFakeTimers();
+		try {
+			const fetcher = { fetch: vi.fn(() => okAfter(2000)) } as unknown as Fetcher & { fetch: ReturnType<typeof vi.fn> };
+			const pending = runSearchShadow({
+				fetcher,
+				url: "https://search/indexes/test/docs/search",
+				requestBody: "{}",
+				azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+				topN: 10,
+				log: () => {}
+			});
+			await vi.advanceTimersByTimeAsync(1499);
+			expect(fetcher.fetch).toHaveBeenCalledTimes(1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+			await vi.advanceTimersByTimeAsync(2000);
+			const payload = await pending;
+			expect(payload.attempts).toBe(2);
+			expect(payload.retryReason).toBe("timeout");
+			expect(payload.d1.status).toBe(200);
+			expect(payload.d1.latencyMs).toBe(2000);
+			expect(payload.slo.d1Unavailable).toBe(false);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("gives up after 1.5 s + 3 s when both attempts hang, with no third attempt", async () => {
+		vi.useFakeTimers();
+		try {
+			const fetcher = { fetch: vi.fn(() => new Promise<Response>(() => {})) } as unknown as Fetcher & {
+				fetch: ReturnType<typeof vi.fn>;
+			};
+			let done = false;
+			const pending = runSearchShadow({
+				fetcher,
+				url: "https://search/indexes/test/docs/search",
+				requestBody: "{}",
+				azure: snapshotSearchResponse(200, 20, azureDoc(["a"], 1), 10),
+				topN: 10,
+				log: () => {}
+			}).then((p) => {
+				done = true;
+				return p;
+			});
+			await vi.advanceTimersByTimeAsync(1500 + 2999);
+			expect(done).toBe(false);
+			await vi.advanceTimersByTimeAsync(1);
+			const payload = await pending;
+			expect(fetcher.fetch).toHaveBeenCalledTimes(2);
+			expect(payload.attempts).toBe(2);
+			expect(payload.d1.error).toBe("timeout");
+			expect(payload.d1.latencyMs).toBe(3000);
+			expect(payload.slo.d1Unavailable).toBe(true);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -396,6 +638,7 @@ describe("POST /search shadow sampler", () => {
 		stubAzure(azureDoc(["azure-1"], 1));
 		const env = shadowEnv({
 			searchShadowTimeoutMs: "100",
+			searchShadowRetryTimeoutMs: "100",
 			SEARCH: { fetch: vi.fn(() => new Promise<Response>(() => {})) } as unknown as Fetcher
 		});
 		const { ctx, flush } = executionCtx();
