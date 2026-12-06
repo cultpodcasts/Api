@@ -16,8 +16,26 @@ export const DEFAULT_SEARCH_SHADOW_SAMPLE_RATE = 0.01;
 /** How many leading hit ids to compare. */
 export const DEFAULT_SEARCH_SHADOW_TOP_N = 10;
 
-/** The shadow D1 call is aborted after this long and logged as unavailable (`error: "timeout"`). */
-export const DEFAULT_SEARCH_SHADOW_TIMEOUT_MS = 3000;
+/**
+ * The first shadow D1 attempt is aborted after this long (Api #346). A healthy D1 answers well
+ * inside it, so a slow first attempt is cut early and the one retry gets the longer budget below.
+ * This replaces #335's 3 s on every attempt: still one retry, worst case 1.5 s + 3 s instead of 6 s.
+ */
+export const DEFAULT_SEARCH_SHADOW_TIMEOUT_MS = 1500;
+
+/** The single retry is aborted after this long and then logged as unavailable (`error: "timeout"`). */
+export const DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS = 3000;
+
+/** At most one retry per sample, whatever the reason (timeout or transient failure). */
+export const SEARCH_SHADOW_MAX_ATTEMPTS = 2;
+
+/**
+ * Jittered pause before retrying a transient 503 / 429 / overload (Api #346). D1 overload is a
+ * 10-second resource window, so an immediate retry tends to hit the same wall; a timeout retry
+ * does not wait (the first attempt already spent its budget).
+ */
+export const SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS = 200;
+export const SEARCH_SHADOW_RETRY_BACKOFF_MAX_MS = 600;
 
 /** Most of an engine error code/message kept in the shadow log (never the raw body). */
 export const SEARCH_SHADOW_ERROR_LIMIT = 200;
@@ -26,7 +44,10 @@ export type SearchShadowConfig = {
 	enabled: boolean;
 	sampleRate: number;
 	topN: number;
+	/** First-attempt abort ({@link DEFAULT_SEARCH_SHADOW_TIMEOUT_MS}). */
 	timeoutMs: number;
+	/** Retry abort ({@link DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS}); never shorter than `timeoutMs`. */
+	retryTimeoutMs: number;
 };
 
 export type SearchEngineSnapshot = {
@@ -87,11 +108,38 @@ export type SearchShadowLog = {
 	overlap: SearchShadowOverlap;
 	slo: SearchShadowSlo;
 	/**
-	 * How many D1 fetch attempts ran (1 = first try; 2 = one timeout retry).
+	 * How many D1 fetch attempts ran (1 = first try; 2 = one retry, see `retryReason`).
 	 * Final `d1` / `slo.d1Unavailable` always reflect the last attempt (Api#334).
 	 */
 	attempts?: number;
+	/** Why the one retry ran; absent when `attempts` is 1 (Api #346). */
+	retryReason?: ShadowRetryReason;
 };
+
+/**
+ * Why a shadow D1 attempt is worth one more try (Api #346):
+ * - `timeout`: the attempt hit its abort (a hung or slow D1 read).
+ * - `transient`: D1 said it is busy: 503 (the search Worker's D1 failure / overload answer),
+ *   429, or any 5xx or binding error whose message names an overload.
+ * Anything else (200, 4xx, a non-overload binding error) is not retried.
+ */
+export type ShadowRetryReason = "timeout" | "transient";
+
+const OVERLOAD_PATTERN = /overloaded|too many resources consumed|too many requests queued/i;
+
+export function shadowRetryReason(snap: SearchEngineSnapshot): ShadowRetryReason | null {
+	if (snap.error === "timeout" && snap.status === undefined) return "timeout";
+	if (snap.status === 429 || snap.status === 503) return "transient";
+	const serverSide = snap.status === undefined || snap.status >= 500;
+	if (serverSide && snap.error && OVERLOAD_PATTERN.test(snap.error)) return "transient";
+	return null;
+}
+
+/** Jittered delay before a transient retry, in [MIN, MAX] ms. `random` is in [0, 1). */
+export function shadowRetryBackoffMs(random: () => number = Math.random): number {
+	const r = Math.min(Math.max(random(), 0), 1);
+	return Math.round(SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS + r * (SEARCH_SHADOW_RETRY_BACKOFF_MAX_MS - SEARCH_SHADOW_RETRY_BACKOFF_MIN_MS));
+}
 
 export function searchQueryKind(query: string | undefined): SearchQueryKind {
 	const q = (query ?? "").trim();
@@ -150,15 +198,23 @@ function parseTimeoutEnv(value: string | undefined, defaultValue: number): numbe
 	return n;
 }
 
-/** Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10, 3 s timeout. */
+/**
+ * Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10,
+ * 1.5 s first attempt and 3 s retry. A retry budget below the first-attempt budget is raised to it.
+ */
 export function parseSearchShadowConfig(
-	env: Pick<Env, "searchShadowEnabled" | "searchShadowSampleRate" | "searchShadowTopN" | "searchShadowTimeoutMs">
+	env: Pick<
+		Env,
+		"searchShadowEnabled" | "searchShadowSampleRate" | "searchShadowTopN" | "searchShadowTimeoutMs" | "searchShadowRetryTimeoutMs"
+	>
 ): SearchShadowConfig {
+	const timeoutMs = parseTimeoutEnv(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS);
 	return {
 		enabled: parseBooleanEnv(env.searchShadowEnabled, DEFAULT_SEARCH_SHADOW_ENABLED),
 		sampleRate: parseRateEnv(env.searchShadowSampleRate, DEFAULT_SEARCH_SHADOW_SAMPLE_RATE),
 		topN: parseTopNEnv(env.searchShadowTopN, DEFAULT_SEARCH_SHADOW_TOP_N),
-		timeoutMs: parseTimeoutEnv(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS)
+		timeoutMs,
+		retryTimeoutMs: Math.max(timeoutMs, parseTimeoutEnv(env.searchShadowRetryTimeoutMs, DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS))
 	};
 }
 
@@ -271,8 +327,17 @@ export type SearchShadowRun = {
 	requestId?: string;
 	query?: string;
 	filter?: string;
-	/** Abort the D1 call after this long (default {@link DEFAULT_SEARCH_SHADOW_TIMEOUT_MS}). */
+	/** Abort the first D1 attempt after this long (default {@link DEFAULT_SEARCH_SHADOW_TIMEOUT_MS}). */
 	timeoutMs?: number;
+	/**
+	 * Abort the retry after this long (default {@link DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS});
+	 * never shorter than `timeoutMs`.
+	 */
+	retryTimeoutMs?: number;
+	/** Waits before a transient retry; injectable for tests. Default `setTimeout`. */
+	sleep?: (ms: number) => Promise<void>;
+	/** Jitter source for the transient-retry backoff; injectable for tests. Default `Math.random`. */
+	random?: () => number;
 	log?: (payload: SearchShadowLog) => void;
 	/** Soak dashboard store: one Analytics Engine data point per sample (cultpodcasts/Api#304). */
 	analytics?: AnalyticsEngineDataset;
@@ -361,16 +426,23 @@ async function fetchShadowD1Once(
 export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShadowLog> {
 	const write = args.log ?? ((payload: SearchShadowLog) => console.info(payload));
 	const timeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
+	const retryTimeoutMs = Math.max(timeoutMs, args.retryTimeoutMs ?? DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS);
+	const sleep = args.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
 	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
-	// One retry on timeout only (Api#334): soak week of 23–29 Nov was 100% browse timeouts.
+	// One retry at most (SEARCH_SHADOW_MAX_ATTEMPTS): on a timeout (Api#334; soak week of 23–29 Nov
+	// was 100% browse timeouts) or on a transient 503 / 429 / overload (Api #346; every unavailable
+	// sample of 29 Nov – 6 Dec was a fast 503 overload). The first attempt gets the short budget and
+	// the retry the long one, so the two retries of #335 and #346 never stack.
 	// Final d1.latencyMs is the last attempt only (not cumulative), so a successful retry does not
 	// poison soak SLO 1 (D1 p95 among bothOk samples).
 	let attempts = 1;
 	let d1 = await fetchShadowD1Once(args, timeoutMs);
-	if (d1.error === "timeout") {
-		attempts = 2;
-		d1 = await fetchShadowD1Once(args, timeoutMs);
+	const retryReason = shadowRetryReason(d1);
+	if (retryReason && attempts < SEARCH_SHADOW_MAX_ATTEMPTS) {
+		if (retryReason === "transient") await sleep(shadowRetryBackoffMs(args.random));
+		attempts += 1;
+		d1 = await fetchShadowD1Once(args, retryTimeoutMs);
 	}
 	const overlap = compareSearchSnapshots(args.azure.topIds, d1.topIds, args.topN);
 	const payload: SearchShadowLog = {
@@ -382,6 +454,7 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 		slo: shadowSlo(args.azure, d1, overlap),
 		attempts
 	};
+	if (attempts > 1 && retryReason) payload.retryReason = retryReason;
 	if (args.requestId) payload.requestId = args.requestId;
 	if (args.query) payload.query = args.query;
 	if (args.filter) payload.filter = args.filter;

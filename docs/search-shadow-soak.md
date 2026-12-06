@@ -17,15 +17,19 @@ flowchart TD
   API --> S{"searchShadowEnabled = true and random draw under searchShadowSampleRate 0.1?"}
   S -- "no, 90%" --> X["Nothing else happens"]
   S -- "yes, 10%" --> W["ctx.waitUntil: send the same query to the D1 search Worker via SEARCH binding"]
-  W --> T1{"D1 answers within searchShadowTimeoutMs 3000 ms?"}
+  W --> T1{"D1 answers 200 within searchShadowTimeoutMs 1500 ms?"}
   T1 -- yes --> C["Compare first searchShadowTopN 10 result ids, Azure vs D1; attempts = 1"]
-  T1 -- no --> R1["Abort attempt 1; retry once"]
-  R1 --> T2{"Second attempt answers within timeout?"}
-  T2 -- yes --> C2["Compare top ids; attempts = 2; d1.latencyMs = second attempt only"]
-  T2 -- no --> TO["Abort; log d1.error = timeout, attempts = 2, count as D1 unavailable"]
+  T1 -- "no: timeout" --> R1["Abort attempt 1; retry at once"]
+  T1 -- "no: 503 / 429 / overload" --> B1["Wait 200–600 ms (jitter); retry"]
+  T1 -- "no: anything else (4xx, binding error)" --> F1["No retry; attempts = 1"]
+  R1 --> T2{"Retry answers 200 within searchShadowRetryTimeoutMs 3000 ms?"}
+  B1 --> T2
+  T2 -- yes --> C2["Compare top ids; attempts = 2; retryReason; d1.latencyMs = retry only"]
+  T2 -- no --> TO["Log the retry's failure, attempts = 2; 429 / 5xx / timeout count as D1 unavailable"]
   C --> L["One 'search shadow' log line in Workers Observability"]
   C2 --> L
   TO --> L
+  F1 --> L
   L --> SLO["Soak: 7 consecutive days meeting every SLO, RPP #1316"]
 ```
 
@@ -34,18 +38,28 @@ flowchart TD
 | `searchShadowEnabled` | `"true"` | On/off kill switch. `"false"` (or a rate of `"0"`) stops the sampler. |
 | `searchShadowSampleRate` | `"0.1"` | 1 in 10 production searches is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
-| `searchShadowTimeoutMs` | `"3000"` | Per-attempt abort after 3 seconds. On timeout the api Worker retries **once** (Api #334); waitUntil may therefore spend up to 2× this budget. A sample that still times out after the retry is logged as `d1.error = "timeout"` and counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
+| `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Allowed range: 100–30000. |
+| `searchShadowRetryTimeoutMs` | `"3000"` | Abort for the **one** retry, after 3 seconds; never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 3 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
 These settings, including the kill switch, only take effect after Jon's manual production `api` deploy (`npm run deploy`). Merging to `main` alone does not deploy `api` (`docs/workers-builds-deploy.md`).
 
 - The api Worker samples production `POST /search` requests when the switch is on (see the table). Preview and local stay off.
 - Each sampled request sends the same rewritten body to the D1 search Worker over the `SEARCH`
   binding, on `ctx.waitUntil`. Azure is still the result users get, and their latency is unchanged.
-- Each sample logs one line, `message = "search shadow"`, on the **`api`** Worker, including `attempts` (1 or 2).
-- A timed-out D1 call is retried once. If both attempts time out, the sample is still logged with
-  `d1.error = "timeout"`, no `d1.status`, `attempts = 2`, and `slo.d1Unavailable = true`. A hung D1
-  therefore counts against availability instead of disappearing from the log. A successful retry is
-  available (`slo.d1Unavailable = false`); its `d1.latencyMs` is only the second attempt.
+- Each sample logs one line, `message = "search shadow"`, on the **`api`** Worker, including `attempts` (1 or 2)
+  and, when it retried, `retryReason` (`timeout` or `transient`).
+- A D1 call is retried **once** (Api #334, Api #346) when the first attempt timed out (at once) or
+  D1 answered 503 / 429 / an overload (after a 200–600 ms jittered pause, because D1's overload window
+  is 10 seconds). A 4xx, a 200, or a binding error that is not an overload is not retried. If the retry
+  also fails, the sample is logged with the retry's result, for example `d1.error = "timeout"`, no
+  `d1.status`, `attempts = 2`, and `slo.d1Unavailable = true`. A hung D1 therefore counts against
+  availability instead of disappearing from the log. A successful retry is available
+  (`slo.d1Unavailable = false`); its `d1.latencyMs` is only the second attempt.
+- The search Worker also retries a D1 overload itself before it answers 503 (Api #346): up to 3
+  attempts, 50–100 ms then 100–200 ms jittered pauses, a fresh read session each time, and no new
+  attempt once 1 s of the request has gone, so it answers before the shadow's 1.5 s first abort.
+  Reads only; `/admin/*` writes are never retried. Its `search: d1 read` and `search: D1 failure`
+  lines carry `attempts` and `retryCount`.
 - **Kill switch:** set `searchShadowEnabled` to `"false"`, or the rate to `"0"`, then deploy production `api` as above.
 
 ## The soak
@@ -160,9 +174,12 @@ would sit behind the same cache.
 
 **Error-class breakdown (Analytics Engine `search_shadow`):** group unavailable samples by
 `blob1` (queryKind), `blob3` (d1.status), `blob4` (d1.error). Week of 23–29 Nov 2026 was
-**100% browse + `timeout`** (Api #334). The api Worker retries the shadow D1 call **once** on
-timeout; `attempts` on the `search shadow` log is 1 or 2. **Final** `slo.d1Unavailable` still
-drives this SLO (a successful retry counts as available).
+**100% browse + `timeout`** (Api #334). 29 Nov – 6 Dec 2026 (Sat 5 Dec failed at 0.102%, 1 / 980)
+was 10 samples, all browse + fast `503 ServiceUnavailable` (D1 overload), none retried (Api #346).
+The api Worker now retries the shadow D1 call **once** on a timeout or a transient 503 / 429 /
+overload; `attempts` on the `search shadow` log is 1 or 2 and `retryReason` says why. **Final**
+`slo.d1Unavailable` still drives this SLO (a successful retry counts as available). The SLO itself
+is unchanged.
 
 ### 3. `soak 3 counts`
 

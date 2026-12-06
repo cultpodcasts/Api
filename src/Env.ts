@@ -45,8 +45,13 @@ export type Env = {
 	searchShadowSampleRate?: string;
 	/** Leading hit ids compared between Azure and D1. Default `10`. */
 	searchShadowTopN?: string;
-	/** Abort the shadow D1 call after this many ms (100–30000); a timeout logs as `d1Unavailable`. Default `3000`. */
+	/** Abort the first shadow D1 attempt after this many ms (100–30000). Default `1500` (Api #346). */
 	searchShadowTimeoutMs?: string;
+	/**
+	 * Abort the one shadow D1 retry after this many ms (100–30000, never below `searchShadowTimeoutMs`);
+	 * a retry that still times out logs as `d1Unavailable`. Default `3000` (Api #346).
+	 */
+	searchShadowRetryTimeoutMs?: string;
 	PROFILE_DURABLE_OBJECT: DurableObjectNamespace<import("./ProfileDurableObject").ProfileDurableObject>;
 	HERO_CURATION_DURABLE_OBJECT: DurableObjectNamespace<import("./HeroCurationDurableObject").HeroCurationDurableObject>;
 	DISCOVERY_CURATION_DURABLE_OBJECT: DurableObjectNamespace<

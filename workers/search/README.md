@@ -342,7 +342,8 @@ Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.j
 | `searchShadowEnabled` | `"true"` / `"false"` kill switch | production `"true"` (SP-3.2 soak); preview and local `"false"` |
 | `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.1"`; preview and local `"0.01"` |
 | `searchShadowTopN` | Leading hit ids compared | `"10"` |
-| `searchShadowTimeoutMs` | Abort the shadow D1 call after this many ms (100–30000); logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"3000"` |
+| `searchShadowTimeoutMs` | Abort the first shadow D1 attempt after this many ms (100–30000) | `"1500"` |
+| `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"3000"` |
 
 Query in Workers Observability with `message = "search shadow"`. Set `searchShadowEnabled` to
 `"false"` or the rate to `"0"` to stop sampling without a code change.
@@ -380,7 +381,12 @@ over a service binding.
 - **Errors:** a bad body, filter or facet is **400** `{ error: { code: "", message } }` like Azure;
   a D1 failure, overload or missing schema is **503** with the fixed body
   `{ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }`,
-  which is retryable and never a 400. The D1 detail goes only to Workers logs
+  which is retryable and never a 400. Before answering 503 for a D1 **overload**
+  (`errorClass = "d1_overloaded"`), the route retries the read itself (Api #346,
+  `src/d1-read-retry.ts`): at most 3 attempts, jittered exponential pauses from 100 ms, a fresh
+  read session per attempt, and no new attempt once 1 s of the request has gone. Other D1 errors
+  and 400s are not retried, and the write routes never are. `attempts` / `retryCount` are logged.
+  The D1 detail goes only to Workers logs
   (`console.error("search: D1 failure", …)`, 500 characters), because the api Worker forwards
   upstream error bodies to the browser.
 - **Limits (400 past them):** `top` / `skip` are non-negative integers (`top` clamps to 1000;

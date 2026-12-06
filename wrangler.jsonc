@@ -84,7 +84,8 @@
     "searchShadowEnabled": "true",
     "searchShadowSampleRate": "0.1",
     "searchShadowTopN": "10",
-    "searchShadowTimeoutMs": "3000",
+    "searchShadowTimeoutMs": "1500",
+    "searchShadowRetryTimeoutMs": "3000",
     // Soak page (Api #304): dataset + account for the Analytics Engine SQL API. Token is the
     // cfAnalyticsReadToken secret (Account Analytics: Read).
     "searchShadowAnalyticsDataset": "search_shadow",
@@ -176,7 +177,8 @@
         "searchShadowEnabled": "false",
         "searchShadowSampleRate": "0.01",
         "searchShadowTopN": "10",
-        "searchShadowTimeoutMs": "3000",
+        "searchShadowTimeoutMs": "1500",
+        "searchShadowRetryTimeoutMs": "3000",
         "searchShadowAnalyticsDataset": "search_shadow_preview",
         "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf"
       },
@@ -421,7 +423,8 @@
         "searchShadowEnabled": "false",
         "searchShadowSampleRate": "0.01",
         "searchShadowTopN": "10",
-        "searchShadowTimeoutMs": "3000",
+        "searchShadowTimeoutMs": "1500",
+        "searchShadowRetryTimeoutMs": "3000",
         "searchShadowAnalyticsDataset": "search_shadow_local",
         "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf"
       },
