@@ -676,7 +676,7 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 		expect(resp.body).toEqual({ error: { code: "", message: expect.any(String) } });
 	});
 
-	it("returns a generic 503 (retryable, never 400) when D1 fails, logging the detail", async () => {
+	it("returns a generic 503 (retryable, never 400) when D1 stays overloaded, logging the detail", async () => {
 		const failing = {
 			prepare() {
 				return {
@@ -711,8 +711,9 @@ describe("POST /indexes/{index}/docs/search against the SP-1.1 schema", () => {
 					sessionConstraint: "first-unconstrained",
 					servedByRegion: null,
 					errorClass: "d1_overloaded",
-					attempts: 1,
-					retryCount: 0,
+					// Api #346: an overload is retried (bounded); this one never clears.
+					attempts: 3,
+					retryCount: 2,
 					durationMs: expect.any(Number)
 				})
 			);

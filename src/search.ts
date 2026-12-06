@@ -164,6 +164,7 @@ function maybeScheduleSearchShadow(
 			azure,
 			topN: config.topN,
 			timeoutMs: config.timeoutMs,
+			retryTimeoutMs: config.retryTimeoutMs,
 			requestId: request.requestId,
 			query: request.query,
 			filter: request.filter,

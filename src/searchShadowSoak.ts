@@ -65,7 +65,9 @@ export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint 
 			log.queryKind,
 			log.azure.cacheStatus ?? "",
 			log.d1.status === undefined ? "" : String(log.d1.status),
-			(log.d1.error ?? "").slice(0, 200)
+			(log.d1.error ?? "").slice(0, 200),
+			// Appended (Api #346): existing queries read blob1..4 / double1..10 by position.
+			log.retryReason ?? ""
 		],
 		doubles: [
 			log.azure.latencyMs,
@@ -77,7 +79,8 @@ export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint 
 			flag(log.slo.overlapOk !== undefined),
 			flag(log.slo.overlapOk),
 			flag(log.queryKind === "browse"),
-			log.overlap.matched
+			log.overlap.matched,
+			log.attempts ?? 1
 		]
 	};
 }
@@ -123,6 +126,7 @@ export function soakQueries(dataset: string, nowMs: number): SoakQueries {
  sum(_sample_interval) AS samples,
  sumIf(_sample_interval, double3 = 1) AS unavailable,
  sumIf(_sample_interval, blob4 = 'timeout') AS timeouts,
+ sumIf(_sample_interval, double11 > 1) AS retried,
  sumIf(_sample_interval, double4 = 1) AS bothOk,
  sumIf(_sample_interval, double5 = 1) AS countSamples,
  sumIf(_sample_interval, double5 = 1 AND double6 = 1) AS countWithin,
@@ -160,6 +164,12 @@ export type SoakCounts = {
 	unavailable: number;
 	/** D1 calls abandoned at `searchShadowTimeoutMs` (a subset of `unavailable`). */
 	timeouts: number;
+	/**
+	 * Samples that needed the one shadow retry (`attempts = 2`, Api #346), whatever the outcome.
+	 * A retried sample that then answered counts as available, so this is the signal that D1 only
+	 * passed thanks to a retry. Points written before #346 have no double11 and count as 0.
+	 */
+	retried: number;
 	bothOk: number;
 	countSamples: number;
 	countWithin: number;
@@ -201,6 +211,7 @@ const emptyCounts = (): SoakCounts => ({
 	samples: 0,
 	unavailable: 0,
 	timeouts: 0,
+	retried: 0,
 	bothOk: 0,
 	countSamples: 0,
 	countWithin: 0,
@@ -229,6 +240,7 @@ export function parseCountsRow(row: Record<string, unknown>): SoakCounts {
 		samples: num(row.samples),
 		unavailable: num(row.unavailable),
 		timeouts: num(row.timeouts),
+		retried: num(row.retried),
 		bothOk: num(row.bothOk),
 		countSamples: num(row.countSamples),
 		countWithin: num(row.countWithin),
@@ -405,6 +417,7 @@ function addCounts(a: SoakCounts, b: SoakCounts): SoakCounts {
 		samples: a.samples + b.samples,
 		unavailable: a.unavailable + b.unavailable,
 		timeouts: a.timeouts + b.timeouts,
+		retried: a.retried + b.retried,
 		bothOk: a.bothOk + b.bothOk,
 		countSamples: a.countSamples + b.countSamples,
 		countWithin: a.countWithin + b.countWithin,

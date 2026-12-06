@@ -15,6 +15,7 @@ import {
 	greenStreak,
 	latencyRag,
 	loadSoakReport,
+	parseCountsRow,
 	SLO_RATIO_RULES,
 	soakSummary,
 	worstRag,
@@ -45,7 +46,7 @@ import { testEnv as auth0TestEnv } from "./support/honoRoute";
 const NOW = Date.UTC(2026, 10, 23, 21, 0, 0); // 23 Nov 2026 21:00 UTC
 
 function counts(partial: Partial<SoakCounts> = {}): SoakCounts {
-	return { samples: 1000, unavailable: 0, bothOk: 1000, countSamples: 1000, countWithin: 1000, browseSamples: 100, browseOk: 100, ...partial };
+	return { samples: 1000, unavailable: 0, timeouts: 0, retried: 0, bothOk: 1000, countSamples: 1000, countWithin: 1000, browseSamples: 100, browseOk: 100, ...partial };
 }
 
 function liveRefreshDecide(r: LiveResponse): LiveAction {
@@ -77,8 +78,8 @@ describe("shadowDataPoint", () => {
 	it("records the per-sample SLO verdicts as doubles and never the query text", () => {
 		const point = shadowDataPoint(shadowLog());
 		expect(point.indexes).toEqual(["search-shadow"]);
-		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1]);
-		expect(point.blobs).toEqual(["browse", "HIT", "200", ""]);
+		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", ""]);
 		expect(JSON.stringify(point)).not.toContain("secret user text");
 	});
 
@@ -90,8 +91,14 @@ describe("shadowDataPoint", () => {
 				slo: { d1Ok: false, d1Unavailable: true, bothOk: false }
 			})
 		);
-		expect(point.doubles).toEqual([80, 3000, 1, 0, 0, 0, 0, 0, 0, 1]);
-		expect(point.blobs).toEqual(["text", "HIT", "", "timeout"]);
+		expect(point.doubles).toEqual([80, 3000, 1, 0, 0, 0, 0, 0, 0, 1, 1]);
+		expect(point.blobs).toEqual(["text", "HIT", "", "timeout", ""]);
+	});
+
+	it("appends the retry reason as blob5 and attempts as double11 without moving earlier columns (Api #346)", () => {
+		const point = shadowDataPoint(shadowLog({ attempts: 2, retryReason: "transient" }));
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "transient"]);
+		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 2]);
 	});
 
 	it("never throws when the dataset write fails or there is no binding", () => {
@@ -158,10 +165,16 @@ describe("soakQueries", () => {
 		expect(q.dailyLatency).toContain("double4 = 1");
 		expect(q.dailyLatency).toContain("quantileExactWeighted(0.5)(double2, _sample_interval) AS d1P50");
 		expect(q.daily).toContain("blob4 = 'timeout'");
+		expect(q.daily).toContain("sumIf(_sample_interval, double11 > 1) AS retried");
 		expect(q.hourlyLatency).toContain("INTERVAL '1' HOUR");
 		expect(q.hourlyLatency).toContain("toDateTime('2026-11-23 00:00:00')");
 		expect(q.cacheLatency).toContain("GROUP BY bucket_day, cache_status");
 		for (const sql of Object.values(q)) expect(sql).not.toMatch(/ AS (day|hour|cache)\b/);
+	});
+
+	it("reads the retried count back from a daily row, and 0 when an old row has none (Api #346)", () => {
+		expect(parseCountsRow({ samples: 10, retried: 3 }).retried).toBe(3);
+		expect(parseCountsRow({ samples: 10 }).retried).toBe(0);
 	});
 
 	it("refuses a dataset name that is not a plain identifier", () => {
