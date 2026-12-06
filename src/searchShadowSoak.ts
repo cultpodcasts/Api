@@ -131,7 +131,9 @@ export function soakQueries(dataset: string, nowMs: number): SoakQueries {
  sumIf(_sample_interval, double5 = 1) AS countSamples,
  sumIf(_sample_interval, double5 = 1 AND double6 = 1) AS countWithin,
  sumIf(_sample_interval, double9 = 1 AND double7 = 1) AS browseSamples,
- sumIf(_sample_interval, double9 = 1 AND double7 = 1 AND double8 = 1) AS browseOk
+ sumIf(_sample_interval, double9 = 1 AND double7 = 1 AND double8 = 1) AS browseOk,
+ sumIf(_sample_interval, blob1 = 'text') AS textSamples,
+ sumIf(_sample_interval, blob1 = 'text' AND double3 = 1) AS textUnavailable
 FROM ${dataset}
 WHERE timestamp >= toDateTime('${historyFrom}') AND timestamp < toDateTime('${to}')
 GROUP BY bucket_day
@@ -175,6 +177,13 @@ export type SoakCounts = {
 	countWithin: number;
 	browseSamples: number;
 	browseOk: number;
+	/**
+	 * Typed-search samples (`queryKind = "text"`, Api #348), whatever their outcome. Not an SLO: it
+	 * exists so a soak that only ever sampled browse lookups shows up on the page.
+	 */
+	textSamples: number;
+	/** Typed-search samples D1 could not answer (a subset of `unavailable`). */
+	textUnavailable: number;
 };
 
 export type SoakLatency = {
@@ -216,7 +225,9 @@ const emptyCounts = (): SoakCounts => ({
 	countSamples: 0,
 	countWithin: 0,
 	browseSamples: 0,
-	browseOk: 0
+	browseOk: 0,
+	textSamples: 0,
+	textUnavailable: 0
 });
 
 function num(value: unknown): number {
@@ -245,7 +256,9 @@ export function parseCountsRow(row: Record<string, unknown>): SoakCounts {
 		countSamples: num(row.countSamples),
 		countWithin: num(row.countWithin),
 		browseSamples: num(row.browseSamples),
-		browseOk: num(row.browseOk)
+		browseOk: num(row.browseOk),
+		textSamples: num(row.textSamples),
+		textUnavailable: num(row.textUnavailable)
 	};
 }
 
@@ -422,7 +435,9 @@ function addCounts(a: SoakCounts, b: SoakCounts): SoakCounts {
 		countSamples: a.countSamples + b.countSamples,
 		countWithin: a.countWithin + b.countWithin,
 		browseSamples: a.browseSamples + b.browseSamples,
-		browseOk: a.browseOk + b.browseOk
+		browseOk: a.browseOk + b.browseOk,
+		textSamples: a.textSamples + b.textSamples,
+		textUnavailable: a.textUnavailable + b.textUnavailable
 	};
 }
 

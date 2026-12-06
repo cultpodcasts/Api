@@ -254,7 +254,8 @@ describe("runSearchShadow", () => {
 		});
 		expect(payload.message).toBe("search shadow");
 		expect(payload.requestId).toBe("ray-1");
-		expect(payload.query).toBe("Father's House");
+		expect(payload.queryText).toBe("Father's House");
+		expect(payload).not.toHaveProperty("query");
 		expect(payload.d1.error).toBe("binding failed");
 		expect(payload.overlap.matched).toBe(0);
 		expect(payload.queryKind).toBe("text");
@@ -610,7 +611,9 @@ describe("POST /search shadow sampler", () => {
 		await flush();
 		expect(logs).toHaveLength(1);
 		expect(logs[0].requestId).toBe("shadow-ray");
-		expect(logs[0].query).toBe("Father's House");
+		expect(logs[0].queryText).toBe("Father's House");
+		// Api #348: `query` is an object on every searchLog line; a string `query` here is the one clashing key.
+		expect(logs[0]).not.toHaveProperty("query");
 		expect(logs[0].azure.count).toBe(2);
 		expect(logs[0].d1.count).toBe(5);
 		expect(logs[0].overlap).toEqual({ topN: 10, matched: 1, sameOrder: false });

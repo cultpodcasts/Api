@@ -24,6 +24,7 @@ import {
 	type Rag,
 	type SoakLatency,
 	type SloResult,
+	type SoakCounts,
 	type SoakDay,
 	type SoakReport,
 	type SoakSource,
@@ -310,7 +311,7 @@ function todayCards(report: SoakReport): string {
 			enough ? "pass" : "wait",
 			enough ? "enough to judge today" : `${int(c.samples)} of ${SOAK_MIN_SAMPLES}`,
 			`${int(c.samples)} <small class="muted">/ ${SOAK_MIN_SAMPLES}</small>`,
-			`browse ${int(c.browseSamples)} / ${SOAK_MIN_BROWSE_SAMPLES}`,
+			`browse ${int(c.browseSamples)} / ${SOAK_MIN_BROWSE_SAMPLES} · text ${int(c.textSamples)}`,
 			`<div class="bar" aria-hidden="true"><span style="width:${Math.round(share * 100)}%"></span></div>`
 		),
 		card(
@@ -343,7 +344,16 @@ function todayCards(report: SoakReport): string {
 		)
 	];
 	return `<h2>Today so far <small class="muted">(UTC)</small></h2>
-<div class="cards">${cards.join("")}</div>`;
+<div class="cards">${cards.join("")}</div>${textGapNote(c)}`;
+}
+
+/**
+ * Not an SLO: a visible warning when the soak has samples but none is a typed search, so a
+ * browse-only soak (Api #348) shows on the page instead of in a log query.
+ */
+export function textGapNote(c: Pick<SoakCounts, "samples" | "textSamples">): string {
+	if (c.samples <= 0 || c.textSamples > 0) return "";
+	return `<p class="muted" role="note"><strong>No typed-search samples.</strong> Every sample so far is a browse lookup, so these verdicts say nothing about D1 full-text search.</p>`;
 }
 
 function waitTip(d: SoakDay): string {
@@ -365,7 +375,7 @@ function dayRow(d: SoakDay, label: string, week = false): string {
 	const result = showFor(d.verdict, d.rag);
 	return `<tr${week ? ' class="week"' : ""}>
 <th scope="row">${escapeHtml(label)}</th>
-<td>${int(d.counts.samples)}</td>
+<td>${int(d.counts.samples)} <small>text ${int(d.counts.textSamples)}</small></td>
 <td>${icon(latShow, latTip)}${ms(lat.d1P95)} <small>vs ${ms(lat.azureP95)}</small></td>
 ${sloTd(d, d.availability, fmtPct(d.availability.value), `timeouts ${int(d.counts.timeouts)} · retried ${int(d.counts.retried)}`)}
 ${sloTd(d, d.countAgreement, fmtPct(d.countAgreement.value), "result counts within tolerance")}
@@ -443,7 +453,8 @@ export function renderSoakCharts(report: SoakReport): string {
 			labels,
 			series: [
 				{ name: "All samples", color: "#6b7280", kind: "bar", values: days.map((d) => (d.counts.samples > 0 ? d.counts.samples : null)) },
-				{ name: "Browse", color: "#0d9488", kind: "bar", values: days.map((d) => (d.counts.samples > 0 ? d.counts.browseSamples : null)) }
+				{ name: "Browse", color: "#0d9488", kind: "bar", values: days.map((d) => (d.counts.samples > 0 ? d.counts.browseSamples : null)) },
+				{ name: "Text", color: "#7c3aed", kind: "bar", values: days.map((d) => (d.counts.samples > 0 ? d.counts.textSamples : null)) }
 			],
 			thresholds: [
 				{ value: SOAK_MIN_SAMPLES, label: `${SOAK_MIN_SAMPLES} needed`, color: "#6b7280" },

@@ -105,7 +105,13 @@ export type SearchShadowOverlap = {
 export type SearchShadowLog = {
 	message: "search shadow";
 	requestId?: string;
-	query?: string;
+	/**
+	 * The typed search text. Deliberately not named `query`: every `/search` request also logs a
+	 * `searchLog` line whose `query` is an object (`query.mode`, `query.filter`, ...), and Workers
+	 * Observability keeps one type per key, so a string `query` on a shadow line is the only field
+	 * that clashes. Zero shadow lines with a `query` string were found in 7 days (Api #348).
+	 */
+	queryText?: string;
 	filter?: string;
 	queryKind: SearchQueryKind;
 	azure: SearchEngineSnapshot;
@@ -465,7 +471,7 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 	};
 	if (attempts > 1 && retryReason) payload.retryReason = retryReason;
 	if (args.requestId) payload.requestId = args.requestId;
-	if (args.query) payload.query = args.query;
+	if (args.query) payload.queryText = args.query;
 	if (args.filter) payload.filter = args.filter;
 	write(payload);
 	writeShadowDataPoint(args.analytics, payload);
