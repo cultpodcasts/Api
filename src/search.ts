@@ -2,10 +2,20 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { ActionContext } from "./ActionContext";
 import {
-	extractSearchErrorMessage,
+	D1PrimaryGiveUpStatus,
+	D1SearchFetchError,
+	SEARCH_PRIMARY_MAX_ATTEMPTS,
+	SEARCH_PRIMARY_TIMEOUT_MS,
 	SearchEngine,
 	SearchErrorClass,
-	SearchRoute
+	SearchRoute,
+	d1PrimaryIsRetriable,
+	d1SearchFetchErrorMessage,
+	d1SearchFetcher,
+	extractSearchErrorMessage,
+	fetchD1Search,
+	parseSearchPrimaryConfig,
+	type D1SearchFetchFailure
 } from "./searchEngine";
 import { searchLogCollector } from "./searchLogCollector";
 import { oDataSearchModel } from "./oDataSearchModel";
@@ -132,8 +142,9 @@ type ShadowRequest = {
 
 /**
  * If the soak sampler is on and this request is in the sample, query the D1 search Worker
- * via the SEARCH binding after the Azure response is already on its way. `waitUntil` keeps
- * that work off the user-visible path; Azure stays the served result (SP-3.1, #228).
+ * via the selected D1 binding after the Azure response is already on its way. `waitUntil` keeps
+ * that work off the user-visible path (SP-3.1, #228). Skipped when primary is D1 so
+ * we do not shadow D1 against itself (SP-4.1).
  */
 function maybeScheduleSearchShadow(
 	c: ActionContext,
@@ -144,7 +155,8 @@ function maybeScheduleSearchShadow(
 	azureError?: string,
 	azureCacheStatus?: string | null
 ): void {
-	if (!c.env.SEARCH) return;
+	if (parseSearchPrimaryConfig(c.env).engine === SearchEngine.D1) return;
+	const fetcher = d1SearchFetcher(c.env);
 	const config = parseSearchShadowConfig(c.env);
 	if (!shouldSampleShadow(config)) return;
 	const azure: SearchEngineSnapshot = snapshotSearchResponse(
@@ -158,7 +170,7 @@ function maybeScheduleSearchShadow(
 	scheduleSearchShadow(
 		executionCtxOf(c),
 		runSearchShadow({
-			fetcher: c.env.SEARCH,
+			fetcher,
 			url: searchShadowUrl(c.env.apihost),
 			requestBody: request.requestBody,
 			azure,
@@ -221,6 +233,9 @@ export async function search(c: ActionContext): Promise<Response> {
 			filter: shadowFilter,
 			requestId: searchLog.requestId
 		};
+		if (parseSearchPrimaryConfig(c.env).engine === SearchEngine.D1) {
+			return tryServeD1Primary(c, searchLog, requestBody, started);
+		}
 		const azureStarted = Date.now();
 		let response: Response;
 		try {
@@ -290,28 +305,9 @@ export async function search(c: ActionContext): Promise<Response> {
 			maybeScheduleSearchShadow(c, shadowRequest, azureStarted, 200, body, "non-object 200 body");
 			return badGateway(c, searchLog, started, SearchErrorClass.UpstreamInvalidBody, "non-object 200 body", 200);
 		}
-		AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
-		body["@odata.context"] = null;
-		// Azure is the served engine today. When cutover forwards the D1 worker body, that
-		// envelope already carries @search.engine "d1" — keep it.
-		if (body["@search.engine"] !== SearchEngine.D1) {
-			body["@search.engine"] = SearchEngine.Azure;
-		}
+		// Snapshot for shadow before serveSearchSuccess mutates @odata.context / @search.engine.
 		maybeScheduleSearchShadow(c, shadowRequest, azureStarted, 200, body, undefined, response.headers.get("cf-cache-status"));
-		searchLog.add({ durationMs: Date.now() - started });
-		if (searchLog.error) {
-			searchLog.emitError();
-		} else {
-			if ((searchLog.mode == searchMode.shortnerFallback ||
-				searchLog.mode == searchMode.episode) &&
-				body.value?.length == 1) {
-				searchLog.add({ searchResult: body.value[0] });
-			} else {
-				searchLog.add({ results: body.value?.length });
-			}
-			searchLog.emit();
-		}
-		return c.json(body, 200);
+		return serveSearchSuccess(c, searchLog, body as Record<string, unknown>, SearchEngine.Azure, started);
 	} catch (e) {
 		if (!searchLog.hasFlushed()) {
 			const errorMessage = (e instanceof Error ? e.message : String(e)).slice(0, UPSTREAM_ERROR_LOG_LIMIT);
@@ -326,6 +322,147 @@ export async function search(c: ActionContext): Promise<Response> {
 		}
 		throw e;
 	}
+}
+
+function stampSearchEngine(body: object, engine: SearchEngine): object {
+	return { ...body, "@search.engine": engine };
+}
+
+function serveSearchSuccess(
+	c: ActionContext,
+	searchLog: searchLogCollector,
+	body: Record<string, unknown>,
+	engine: SearchEngine,
+	started: number
+): Response {
+	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
+	body["@odata.context"] = null;
+	body["@search.engine"] = engine;
+	searchLog.add({ searchStatus: 200, engine, durationMs: Date.now() - started });
+	if (searchLog.error) {
+		searchLog.emitError();
+	} else if (
+		(searchLog.mode == searchMode.shortnerFallback || searchLog.mode == searchMode.episode) &&
+		Array.isArray(body.value) &&
+		body.value.length == 1
+	) {
+		searchLog.add({ searchResult: body.value[0] as { podcastName?: string; episodeTitle?: string } });
+		searchLog.emit();
+	} else {
+		searchLog.add({ results: Array.isArray(body.value) ? body.value.length : undefined });
+		searchLog.emit();
+	}
+	return c.json(body, 200);
+}
+
+/** Map a D1 primary fetch failure onto the same {@link SearchErrorClass} values the Azure path uses. */
+function d1PrimarySearchErrorClass(result: D1SearchFetchFailure): SearchErrorClass {
+	switch (result.error) {
+		case D1SearchFetchError.Timeout:
+		case D1SearchFetchError.RequestFailed:
+			return SearchErrorClass.UpstreamFetchError;
+		case D1SearchFetchError.Status:
+			return SearchErrorClass.UpstreamHttpError;
+		case D1SearchFetchError.UnreadableBody:
+			return SearchErrorClass.UpstreamUnreadableBody;
+		case D1SearchFetchError.NonJsonBody:
+		case D1SearchFetchError.NonObjectBody:
+			return SearchErrorClass.UpstreamInvalidBody;
+		default:
+			return SearchErrorClass.UnexpectedError;
+	}
+}
+
+function d1PrimaryErrorMessage(result: D1SearchFetchFailure): string {
+	return extractSearchErrorMessage(result.body, UPSTREAM_ERROR_LOG_LIMIT) ?? d1SearchFetchErrorMessage(result);
+}
+
+function emitD1PrimaryError(
+	searchLog: searchLogCollector,
+	result: D1SearchFetchFailure,
+	searchStatus: number,
+	attempts: number,
+	started: number
+): void {
+	const errorMessage = d1PrimaryErrorMessage(result);
+	searchLog.addMessage("upstream_error");
+	searchLog.emitError({
+		message: "search d1 primary error: " + errorMessage,
+		route: SearchRoute.Search,
+		engine: SearchEngine.D1,
+		searchStatus,
+		upstreamStatus: result.status,
+		errorClass: d1PrimarySearchErrorClass(result),
+		errorMessage,
+		attempts,
+		retryCount: attempts - 1,
+		durationMs: Date.now() - started
+	});
+}
+
+function d1PrimaryGiveUp(
+	c: ActionContext,
+	searchLog: searchLogCollector,
+	result: D1SearchFetchFailure,
+	attempts: number,
+	started: number
+): Response {
+	const timedOut = result.error === D1SearchFetchError.Timeout;
+	const status = timedOut ? D1PrimaryGiveUpStatus.Timeout : D1PrimaryGiveUpStatus.Unavailable;
+	const message = timedOut ? "Upstream search timed out" : "Upstream search unavailable";
+	emitD1PrimaryError(searchLog, result, status, attempts, started);
+	return searchError(c, status, stampSearchEngine(
+		{ error: { code: "UpstreamSearchError", message } },
+		SearchEngine.D1
+	));
+}
+
+/**
+ * When searchPrimaryEngine is d1, the selected D1 Worker is the only served engine
+ * (never Azure). Each attempt uses {@link SEARCH_PRIMARY_TIMEOUT_MS} via
+ * {@link fetchD1Search}. Transient failures (timeout, thrown fetch, HTTP 5xx) are
+ * retried once ({@link SEARCH_PRIMARY_MAX_ATTEMPTS}); 400 and other 4xx are not.
+ * After that: 504 on timeout, 502 otherwise, both as `UpstreamSearchError` stamped
+ * `@search.engine` d1. D1 4xx responses are forwarded (429 includes `Retry-After`).
+ */
+async function tryServeD1Primary(
+	c: ActionContext,
+	searchLog: searchLogCollector,
+	requestBody: string,
+	started: number
+): Promise<Response> {
+	const fetcher = d1SearchFetcher(c.env);
+	const url = searchShadowUrl(c.env.apihost);
+	let lastFailure: D1SearchFetchFailure | undefined;
+	for (let attempt = 1; attempt <= SEARCH_PRIMARY_MAX_ATTEMPTS; attempt++) {
+		const result = await fetchD1Search({
+			fetcher,
+			url,
+			requestBody,
+			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS
+		});
+		if (result.ok) {
+			return serveSearchSuccess(c, searchLog, result.body, SearchEngine.D1, started);
+		}
+		lastFailure = result;
+		if (d1PrimaryIsRetriable(result) && attempt < SEARCH_PRIMARY_MAX_ATTEMPTS) {
+			continue;
+		}
+		if (result.error === D1SearchFetchError.Status && !d1PrimaryIsRetriable(result)) {
+			const status = upstreamSearchErrorStatus(result.status ?? 502);
+			let errorBody: object = GENERIC_UPSTREAM_ERROR;
+			if (result.body !== null && typeof result.body === "object" && !Array.isArray(result.body)) {
+				errorBody = result.body as object;
+			}
+			if (result.retryAfter) {
+				c.header("retry-after", result.retryAfter);
+			}
+			emitD1PrimaryError(searchLog, result, status, attempt, started);
+			return searchError(c, status, stampSearchEngine(errorBody, SearchEngine.D1));
+		}
+		return d1PrimaryGiveUp(c, searchLog, result, attempt, started);
+	}
+	return d1PrimaryGiveUp(c, searchLog, lastFailure!, SEARCH_PRIMARY_MAX_ATTEMPTS, started);
 }
 
 async function evalIsLeech(leechHandlingActive: boolean, data: R2Bucket, ipAddress: string | undefined): Promise<boolean> {
