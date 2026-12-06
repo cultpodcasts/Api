@@ -132,13 +132,20 @@ type per key. No shadow line with a string `query` exists in the 7-day window, w
 lines being the ones that were lost. The shadow line now names the text `queryText`.
 
 After this deploys, expect about `sampleRate × typed searches` text lines a day (about 7 a day at
-the production 10%). If `queryKind = "text"` is still empty after a day, the cause is something
-else and Api #348 stays open.
+the production 10%) in Workers Observability (`queryKind = "text"`, with the text on `queryText`).
+This change refs Api #348 and does not close it. #348 stays open until that check shows text
+lines at roughly that rate. If `queryKind = "text"` is still empty after a day, the cause is
+something else.
 
-The Analytics Engine data point already carried `queryKind` (`blob1`), so the dashboard page does
-not depend on the log field. It now shows text samples next to browse, charts them, and prints
-**No typed-search samples** when a day has samples but no typed search. That note is not an SLO and
-does not change any verdict.
+The soak page already reads Analytics Engine `blob1` (`queryKind`), written since SP-3.2,
+in-process after the `console.info` log line, so it does not depend on the renamed log field.
+Historical `textSamples` for 29 Nov–6 Dec will be visible as soon as this deploys:
+`textSamples > 0` historically would support the Observability clash (Analytics Engine wrote,
+logs were lost); `textSamples = 0` historically would mean typed shadows never reached
+`runSearchShadow`, and renaming `queryText` would not be enough. The page shows text samples
+next to browse, charts them, shows `textUnavailable` next to the text sample count, and prints
+**No typed-search samples** when a day has samples but no typed search. Those counts and the
+note are not an SLO and do not change any verdict.
 
 ## Dashboard: saved queries
 

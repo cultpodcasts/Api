@@ -61,7 +61,7 @@ function shadowLog(partial: Partial<SearchShadowLog> = {}): SearchShadowLog {
 	return {
 		message: "search shadow",
 		queryKind: "browse",
-		query: "secret user text",
+		queryText: "secret user text",
 		azure: { status: 200, latencyMs: 80, count: 12, topIds: ["a"], cacheStatus: "HIT" },
 		d1: { status: 200, latencyMs: 40, count: 12, topIds: ["a"] },
 		overlap: { topN: 10, matched: 1, sameOrder: true },
@@ -607,10 +607,10 @@ describe("soak page display helpers", () => {
 		});
 		const browseOnly = renderSoakReport(buildSoakReport(NOW, daily({ textSamples: 0 })), "production");
 		expect(browseOnly).toContain("No typed-search samples.");
-		expect(browseOnly).toContain("text 0");
-		const mixed = renderSoakReport(buildSoakReport(NOW, daily({ textSamples: 3 })), "production");
+		expect(browseOnly).toContain("text 0 (0 unavailable)");
+		const mixed = renderSoakReport(buildSoakReport(NOW, daily({ textSamples: 3, textUnavailable: 1 })), "production");
 		expect(mixed).not.toContain("No typed-search samples.");
-		expect(mixed).toContain("text 3");
+		expect(mixed).toContain("text 3 (1 unavailable)");
 		expect(textGapNote({ samples: 0, textSamples: 0 })).toBe("");
 		expect(textGapNote({ samples: 10, textSamples: 1 })).toBe("");
 		expect(textGapNote({ samples: 10, textSamples: 0 })).toContain("browse lookup");

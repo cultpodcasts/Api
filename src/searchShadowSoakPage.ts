@@ -311,7 +311,7 @@ function todayCards(report: SoakReport): string {
 			enough ? "pass" : "wait",
 			enough ? "enough to judge today" : `${int(c.samples)} of ${SOAK_MIN_SAMPLES}`,
 			`${int(c.samples)} <small class="muted">/ ${SOAK_MIN_SAMPLES}</small>`,
-			`browse ${int(c.browseSamples)} / ${SOAK_MIN_BROWSE_SAMPLES} · text ${int(c.textSamples)}`,
+			`browse ${int(c.browseSamples)} / ${SOAK_MIN_BROWSE_SAMPLES} · text ${int(c.textSamples)} (${int(c.textUnavailable)} unavailable)`,
 			`<div class="bar" aria-hidden="true"><span style="width:${Math.round(share * 100)}%"></span></div>`
 		),
 		card(
@@ -375,7 +375,7 @@ function dayRow(d: SoakDay, label: string, week = false): string {
 	const result = showFor(d.verdict, d.rag);
 	return `<tr${week ? ' class="week"' : ""}>
 <th scope="row">${escapeHtml(label)}</th>
-<td>${int(d.counts.samples)} <small>text ${int(d.counts.textSamples)}</small></td>
+<td>${int(d.counts.samples)} <small>text ${int(d.counts.textSamples)} (${int(d.counts.textUnavailable)} unavailable)</small></td>
 <td>${icon(latShow, latTip)}${ms(lat.d1P95)} <small>vs ${ms(lat.azureP95)}</small></td>
 ${sloTd(d, d.availability, fmtPct(d.availability.value), `timeouts ${int(d.counts.timeouts)} · retried ${int(d.counts.retried)}`)}
 ${sloTd(d, d.countAgreement, fmtPct(d.countAgreement.value), "result counts within tolerance")}
