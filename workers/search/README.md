@@ -431,6 +431,13 @@ over a service binding.
   then reports top-10 overlap with Azure and whether each exact title/AKA case ranks first, for
   the baseline, `DEFAULT_RANKING` and a weight grid. Output: `harness/out/ranking-report.md`
   (gitignored with the `harness/.cache/` corpus). Cases: `harness/cases.ts`.
+- **Load test (SP-3.3):** `npm run search:load-test` (`harness/load-test.mjs`) posts browse
+  (subject/series filter families) and free-text bodies concurrently at the public `POST /search`
+  surface. It refuses to run against any non-local host unless `SEARCH_LOAD_CONFIRM=<host>` is set,
+  because api-preview and production can both hit the production D1 search database. Records
+  status codes, latency, `@search.engine`, and 502/503/504 rates; fails if the gateway-error rate
+  exceeds `SEARCH_LOAD_STORM_PCT` (default 5%). Docs:
+  [`docs/search-d1-load-test.md`](../../docs/search-d1-load-test.md).
 
 Tests: `tests/search-query-engine.spec.ts` (translator, OData, response shape, and the route over
 the migrated schema in `node:sqlite`); `tests/search-d1-session.spec.ts` (Sessions API read path,
