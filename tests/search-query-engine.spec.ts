@@ -10,7 +10,12 @@ import {
 	type AzureSearchDocRow
 } from "../workers/search/src/azure-response";
 import { parseRequest, prepareSearch } from "../workers/search/src/docs-search";
-import { badRequest, d1Unavailable, SERVICE_UNAVAILABLE } from "../workers/search/src/errors";
+import {
+	badRequest,
+	d1Unavailable,
+	D1_OVERLOAD_RETRY_AFTER_SECONDS,
+	SERVICE_UNAVAILABLE
+} from "../workers/search/src/errors";
 import { SearchRequestError } from "../workers/search/src/errors";
 import { SearchWorkerRoute } from "../workers/search/src/d1-session";
 import { parseFacet, parseODataFilter } from "../workers/search/src/odata";
@@ -805,6 +810,7 @@ describe("subjects/any query plan avoids full-table scans (#319)", () => {
 				filter,
 				count: true,
 				orderby: "release desc",
+				top: 20,
 				facets: ["subjects,count:10"]
 			});
 			expect(prepared.page.sql).toContain("ORDER BY d.release DESC, d.id ASC");
@@ -814,7 +820,26 @@ describe("subjects/any query plan avoids full-table scans (#319)", () => {
 			const facet = prepared.facets.find((f) => f.field === "subjects");
 			expect(facet).toBeDefined();
 			expectSubjectDriven(explain(db, facet!.statement.sql, facet!.statement.binds));
+			expect(prepared.pageSubjects).not.toBeNull();
+			expect(prepared.pageSubjects!.sql).toContain("doc_subjects");
+			expect(prepared.pageSubjects!.binds).toEqual(prepared.page.binds);
 		}
+	});
+
+	it("batches page-subjects with the page plan when top > 0, and skips them for facet-only top:0", () => {
+		const withPage = prepareSearch({
+			filter: "subjects/any(s: s eq 'Synanon')",
+			top: 20,
+			orderby: "release desc"
+		});
+		expect(withPage.pageSubjects).not.toBeNull();
+		expect(withPage.pageSubjects!.sql).toMatch(/LIMIT \? OFFSET \?\)/);
+		const facetOnly = prepareSearch({
+			filter: "subjects/any(s: s eq 'Synanon')",
+			top: 0,
+			facets: ["subjects,count:10"]
+		});
+		expect(facetOnly.pageSubjects).toBeNull();
 	});
 });
 
@@ -913,7 +938,10 @@ describe("search worker structured logging for non-2xx and headers (#319)", () =
 			expect(routes).not.toContain(SearchWorkerRoute.DocsSearch);
 
 			badRequest(new Error("no route"));
-			d1Unavailable(new Error("D1 is overloaded"));
+			const overload = d1Unavailable(new Error("D1 is overloaded"));
+			expect(overload.headers.get("retry-after")).toBe(D1_OVERLOAD_RETRY_AFTER_SECONDS);
+			const other = d1Unavailable(new Error("D1_ERROR: SQLITE_ERROR"));
+			expect(other.headers.get("retry-after")).toBeNull();
 			expect(warn).toHaveBeenCalledWith(
 				"search: bad request",
 				expect.objectContaining({ route: SearchWorkerRoute.Unknown, errorClass: "bad_request" })
