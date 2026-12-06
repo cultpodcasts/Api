@@ -323,7 +323,7 @@ function todayCards(report: SoakReport): string {
 		card(
 			"D1 errors",
 			provisionalRatio(t.availability.value, SLO_RATIO_RULES.availability),
-			`share of searches D1 could not answer (timeouts ${int(c.timeouts)}); ${note}`,
+			`share of searches D1 could not answer (timeouts ${int(c.timeouts)}, retried ${int(c.retried)}); ${note}`,
 			fmtPct(t.availability.value),
 			`target ≤ ${fmtPct(SOAK_UNAVAILABLE_MAX)}`
 		),
@@ -367,7 +367,7 @@ function dayRow(d: SoakDay, label: string, week = false): string {
 <th scope="row">${escapeHtml(label)}</th>
 <td>${int(d.counts.samples)}</td>
 <td>${icon(latShow, latTip)}${ms(lat.d1P95)} <small>vs ${ms(lat.azureP95)}</small></td>
-${sloTd(d, d.availability, fmtPct(d.availability.value), `timeouts ${int(d.counts.timeouts)}`)}
+${sloTd(d, d.availability, fmtPct(d.availability.value), `timeouts ${int(d.counts.timeouts)} · retried ${int(d.counts.retried)}`)}
 ${sloTd(d, d.countAgreement, fmtPct(d.countAgreement.value), "result counts within tolerance")}
 ${sloTd(d, d.browseOverlap, fmtPct(d.browseOverlap.value), `${int(d.counts.browseSamples)} browse samples`)}
 <td>${icon(result, result === "wait" ? waitTip(d) : undefined)}${RESULT_WORD[result]}</td>

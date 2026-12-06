@@ -12,8 +12,11 @@ import { classifyD1Error, SearchRequestError, SearchWorkerErrorClass } from "./e
  * Bounds, so a real overload storm is not amplified:
  * - at most {@link D1ReadRetryPolicy.maxAttempts} attempts in total;
  * - exponential backoff with jitter (`baseDelayMs × 2^(retry−1)`, scaled by 0.5–1.0);
- * - no new attempt once {@link D1ReadRetryPolicy.budgetMs} of the request has gone, so a retried
- *   request still answers before the api Worker's 1.5 s first shadow attempt gives up on it;
+ * - no new attempt starts once {@link D1ReadRetryPolicy.budgetMs} of the request has gone. That
+ *   bounds when attempts start, not when the last one finishes: with D1's fast overload answers
+ *   (~50 ms) a retried request normally finishes inside the api Worker's 1.5 s first shadow attempt
+ *   (`DEFAULT_SEARCH_SHADOW_TIMEOUT_MS` in src/searchShadow.ts; pinned by
+ *   tests/search-overload-pattern-parity.spec.ts), but a slow final read can still run past it;
  * - only errors that {@link classifyD1Error} calls `d1_overloaded`. A bad request (400), a missing
  *   schema or any other D1 error fails at once.
  */
@@ -29,6 +32,10 @@ export type D1ReadRetryPolicy = {
 
 export const D1_READ_MAX_ATTEMPTS = 3;
 export const D1_READ_RETRY_BASE_DELAY_MS = 100;
+/**
+ * Keep `D1_READ_RETRY_BUDGET_MS` + the largest single pause below the api Worker's
+ * `DEFAULT_SEARCH_SHADOW_TIMEOUT_MS` (src/searchShadow.ts); a test pins it.
+ */
 export const D1_READ_RETRY_BUDGET_MS = 1000;
 
 export const DEFAULT_D1_READ_RETRY: D1ReadRetryPolicy = {

@@ -20,6 +20,11 @@ export const DEFAULT_SEARCH_SHADOW_TOP_N = 10;
  * The first shadow D1 attempt is aborted after this long (Api #346). A healthy D1 answers well
  * inside it, so a slow first attempt is cut early and the one retry gets the longer budget below.
  * This replaces #335's 3 s on every attempt: still one retry, worst case 1.5 s + 3 s instead of 6 s.
+ *
+ * Evidence (Workers Observability, 29 Nov 13:20 – 6 Dec 13:10 UTC, `search shadow`, `attempts = 1`,
+ * `slo.d1Ok = true`; all 6,490 were browse): p95 550 ms, p99 804 ms, max 1,133 ms; 40 (0.62%) over
+ * 1 s and **0** over 1.5 s. The 3 s timeouts of 23–29 Nov were before the #320 query fix. Posted
+ * on #346; revisit if the share over 1.5 s ever reaches the 0.1% availability SLO.
  */
 export const DEFAULT_SEARCH_SHADOW_TIMEOUT_MS = 1500;
 
@@ -125,6 +130,10 @@ export type SearchShadowLog = {
  */
 export type ShadowRetryReason = "timeout" | "transient";
 
+/**
+ * Same wording as `classifyD1Error` in workers/search/src/errors.ts (not imported: the api bundle
+ * must not pull in the search Worker). tests/search-overload-pattern-parity.spec.ts pins the two.
+ */
 const OVERLOAD_PATTERN = /overloaded|too many resources consumed|too many requests queued/i;
 
 export function shadowRetryReason(snap: SearchEngineSnapshot): ShadowRetryReason | null {

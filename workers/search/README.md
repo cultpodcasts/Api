@@ -384,7 +384,9 @@ over a service binding.
   which is retryable and never a 400. Before answering 503 for a D1 **overload**
   (`errorClass = "d1_overloaded"`), the route retries the read itself (Api #346,
   `src/d1-read-retry.ts`): at most 3 attempts, jittered exponential pauses from 100 ms, a fresh
-  read session per attempt, and no new attempt once 1 s of the request has gone. Other D1 errors
+  read session per attempt, and no new attempt starts once 1 s of the request has gone (with D1's
+  fast overload answers, ~50 ms, a retried request normally finishes inside the api Worker's 1.5 s
+  first shadow attempt; a slow final read can still run past it). Other D1 errors
   and 400s are not retried, and the write routes never are. `attempts` / `retryCount` are logged.
   The D1 detail goes only to Workers logs
   (`console.error("search: D1 failure", …)`, 500 characters), because the api Worker forwards

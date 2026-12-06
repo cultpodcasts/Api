@@ -38,7 +38,7 @@ flowchart TD
 | `searchShadowEnabled` | `"true"` | On/off kill switch. `"false"` (or a rate of `"0"`) stops the sampler. |
 | `searchShadowSampleRate` | `"0.1"` | 1 in 10 production searches is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
-| `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Allowed range: 100–30000. |
+| `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Evidence, 29 Nov – 6 Dec 2026 first attempts that answered (6,490, all browse): p95 550 ms, p99 804 ms, max 1,133 ms, **0** over 1.5 s (40, 0.62%, over 1 s); see #346. Revisit if the share over 1.5 s nears 0.1%. Allowed range: 100–30000. |
 | `searchShadowRetryTimeoutMs` | `"3000"` | Abort for the **one** retry, after 3 seconds; never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 3 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
 These settings, including the kill switch, only take effect after Jon's manual production `api` deploy (`npm run deploy`). Merging to `main` alone does not deploy `api` (`docs/workers-builds-deploy.md`).
@@ -57,7 +57,9 @@ These settings, including the kill switch, only take effect after Jon's manual p
   (`slo.d1Unavailable = false`); its `d1.latencyMs` is only the second attempt.
 - The search Worker also retries a D1 overload itself before it answers 503 (Api #346): up to 3
   attempts, 50–100 ms then 100–200 ms jittered pauses, a fresh read session each time, and no new
-  attempt once 1 s of the request has gone, so it answers before the shadow's 1.5 s first abort.
+  attempt starts once 1 s of the request has gone. That bounds starts, not finishes: with D1's fast
+  overload answers (~50 ms) a retried request normally finishes inside the shadow's 1.5 s first
+  attempt, but a slow final read can still run past it (then the shadow's own retry applies).
   Reads only; `/admin/*` writes are never retried. Its `search: d1 read` and `search: D1 failure`
   lines carry `attempts` and `retryCount`.
 - **Kill switch:** set `searchShadowEnabled` to `"false"`, or the rate to `"0"`, then deploy production `api` as above.
@@ -173,7 +175,8 @@ would sit behind the same cache.
 `$metadata.message = "search: D1 failure"`.
 
 **Error-class breakdown (Analytics Engine `search_shadow`):** group unavailable samples by
-`blob1` (queryKind), `blob3` (d1.status), `blob4` (d1.error). Week of 23–29 Nov 2026 was
+`blob1` (queryKind), `blob3` (d1.status), `blob4` (d1.error); `blob5` (retryReason) and
+`double11` (attempts) show how many samples only passed thanks to the retry. Week of 23–29 Nov 2026 was
 **100% browse + `timeout`** (Api #334). 29 Nov – 6 Dec 2026 (Sat 5 Dec failed at 0.102%, 1 / 980)
 was 10 samples, all browse + fast `503 ServiceUnavailable` (D1 overload), none retried (Api #346).
 The api Worker now retries the shadow D1 call **once** on a timeout or a transient 503 / 429 /
@@ -334,11 +337,13 @@ so failures before the clock restarted do not keep it red. With nothing judged y
 |------------------|---------|
 | `index1` | `search-shadow` |
 | `blob1` … `blob4` | `queryKind`, `azure.cacheStatus`, `d1.status`, `d1.error` (no query text) |
+| `blob5` | `retryReason` (`timeout` / `transient`), empty when not retried (Api #346) |
 | `double1`, `double2` | `azure.latencyMs`, `d1.latencyMs` |
 | `double3`, `double4` | `slo.d1Unavailable`, `slo.bothOk` (1/0) |
 | `double5`, `double6` | `slo.countWithin` present, `slo.countWithin` |
 | `double7`, `double8` | `slo.overlapOk` present, `slo.overlapOk` |
 | `double9`, `double10` | browse sample (1/0), `overlap.matched` |
+| `double11` | `attempts` (1 or 2; Api #346). The `daily` query's `retried` = `sumIf(_sample_interval, double11 > 1)`, shown next to timeouts on the page. Points before #346 have no `double11` (read as 0, so not retried). |
 
 ### Setup (Jon)
 
