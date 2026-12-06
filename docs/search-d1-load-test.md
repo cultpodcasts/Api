@@ -1,8 +1,11 @@
 # SP-3.3 — D1 browse + free-text load test
 
 [Api#229](https://github.com/cultpodcasts/Api/issues/229). Gate G3: replay production filter
-families and free text at realistic concurrency against replicated D1 (Sessions API). Must not
-reproduce the overload storm seen at concurrency ~5 without client retries (context: Api#319
+families and free text at realistic concurrency at the public `POST /search` surface. The
+script reaches replicated D1 (Sessions API) only when the target serves D1 or samples
+searches into it. Against current production or api-preview (Azure is primary) almost every
+response is Azure, and that run does not tick SP-3.3. A D1-exercising run must not reproduce
+the overload storm seen at concurrency ~5 without client retries (context: Api#319
 subject-query 502/504s).
 
 ## What it exercises
@@ -80,9 +83,10 @@ search Worker exercise the SQL but not replicas.
 
 - Overload 503 (`D1_OVERLOAD_RETRY_AFTER_SECONDS`) sets `Retry-After: 3`. The shadow sampler
   (`src/searchShadow.ts`) does not read it; it keeps its own jittered backoff (Api #346/#347).
-- Page document subjects are batched with page/count/facets (no follow-up `json_each` round-trip),
-  so subject-results browse is one D1 batch. The subjects statement repeats the page's
-  filter/order/limit inside the same batch.
+- Page document subjects stay on the existing follow-up `json_each` lookup of already-known
+  page rowids (the page plan runs once). A same-batch redesign that repeated the page plan was
+  dropped: there was no evidence it was cheaper on production-sized D1, and soak already failed
+  on D1 overload.
 - On top of the overload read retry already on `main` (`d1-read-retry.ts`, Api #347).
 
 Not in this PR: any change to the D1-primary path in the api Worker (retry attempts, primary

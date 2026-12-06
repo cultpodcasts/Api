@@ -172,13 +172,6 @@ export type PreparedSearch = {
 	page: SearchStatement;
 	count: SearchStatement | null;
 	facets: { field: string; statement: SearchStatement }[];
-	/**
-	 * Subjects for the page rowids, using the same filter/order/limit as {@link page}.
-	 * Batched with page/count/facets so subject-results browse needs one D1 round-trip
-	 * (SP-3.3): a follow-up `json_each` query was a second overload surface under concurrency.
-	 * Null when `top` is 0 (facet-only chip loads).
-	 */
-	pageSubjects: SearchStatement | null;
 	/** True when the page is ordered by relevance (`rankingSql`), false for a browse. */
 	scored: boolean;
 };
@@ -253,10 +246,9 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	const select = `${rank ? rank.select : "3 AS tier, 0 AS bm"}, ${DOC_COLUMNS.map((c) => `d.${c}`).join(", ")}`;
 	const whereBinds = [...matchBinds, ...filterBinds];
 
-	const pageBinds = [...withBinds, ...(rank?.binds ?? []), ...whereBinds, top, skip];
 	const page: SearchStatement = {
 		sql: `${withSql}SELECT ${select} FROM ${from} ${whereSql} ${orderSql} LIMIT ? OFFSET ?`,
-		binds: pageBinds
+		binds: [...withBinds, ...(rank?.binds ?? []), ...whereBinds, top, skip]
 	};
 	const count: SearchStatement | null = req.count
 		? { sql: `${withSql}SELECT COUNT(*) AS n FROM ${from} ${whereSql}`, binds: [...withBinds, ...whereBinds] }
@@ -289,19 +281,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 						})();
 		return { field: f.field, statement: { sql: `${withSql}${facetSql}`, binds: [...withBinds, ...whereBinds] } };
 	});
-	// Same page plan as LIMIT/OFFSET rowids, then subjects for those docs — one batch with page.
-	// Inner SELECT must project tier/bm so relevance ORDER BY aliases resolve (scored searches).
-	const pageSubjects: SearchStatement | null =
-		top > 0
-			? {
-					sql:
-						`${withSql}SELECT s.rowid_ref, s.subject FROM doc_subjects s WHERE s.rowid_ref IN (` + // pragma: allowlist secret
-						`SELECT q.rowid FROM (SELECT d.rowid AS rowid, ${rank ? rank.select : "3 AS tier, 0 AS bm"} ` +
-						`FROM ${from} ${whereSql} ${orderSql} LIMIT ? OFFSET ?) q)`,
-					binds: pageBinds
-				}
-			: null;
-	return { page, count, facets, pageSubjects, scored: match !== null };
+	return { page, count, facets, scored: match !== null };
 }
 
 /** `db` is the request's read session: every statement below must use it, never `env.SEARCH_DB`. */
@@ -315,6 +295,16 @@ async function runSearch(
 	attempt: number
 ): Promise<Response> {
 	const prepared = prepareSearch(req, ranking);
+	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
+	if (prepared.count) statements.push(db.prepare(prepared.count.sql).bind(...prepared.count.binds));
+	for (const facet of prepared.facets) statements.push(db.prepare(facet.statement.sql).bind(...facet.statement.binds));
+
+	const results = await db.batch(statements);
+	const reads: { meta?: D1Meta }[] = [...results];
+	const docs = results[0].results as unknown as (AzureSearchDocRow & { tier: number; bm: number })[];
+	const total = prepared.count ? (results[1].results[0] as { n: number }).n : undefined;
+	const facetOffset = prepared.count ? 2 : 1;
+
 	const want = req.select
 		? new Set(
 				req.select
@@ -323,26 +313,16 @@ async function runSearch(
 					.filter(Boolean)
 			)
 		: null;
-	const needSubjects = !want || want.has("subjects"); // pragma: allowlist secret
-	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
-	if (prepared.count) statements.push(db.prepare(prepared.count.sql).bind(...prepared.count.binds));
-	for (const facet of prepared.facets) statements.push(db.prepare(facet.statement.sql).bind(...facet.statement.binds));
-	const pageSubjectsIndex =
-		needSubjects && prepared.pageSubjects ? statements.length : -1;
-	if (pageSubjectsIndex >= 0 && prepared.pageSubjects) {
-		statements.push(db.prepare(prepared.pageSubjects.sql).bind(...prepared.pageSubjects.binds));
-	}
-
-	const results = await db.batch(statements);
-	const reads: { meta?: D1Meta }[] = [...results];
-	const docs = results[0].results as unknown as (AzureSearchDocRow & { tier: number; bm: number })[];
-	const total = prepared.count ? (results[1].results[0] as { n: number }).n : undefined;
-	const facetOffset = prepared.count ? 2 : 1;
-
 	const subjectsByDoc = new Map<number, string[]>(); // pragma: allowlist secret
-	if (pageSubjectsIndex >= 0) {
-		const subjectRows = results[pageSubjectsIndex].results as { rowid_ref: number; subject: string }[];
-		for (const row of subjectRows) {
+	if (docs.length && (!want || want.has("subjects"))) { // pragma: allowlist secret
+		const subjectRows = await db.prepare(
+			// One JSON bind: a page can hold up to MAX_TOP hits, far past D1's 100-parameter limit.
+			"SELECT rowid_ref, subject FROM doc_subjects WHERE rowid_ref IN (SELECT value FROM json_each(?))" // pragma: allowlist secret
+		)
+			.bind(JSON.stringify(docs.map((d) => d.rowid)))
+			.all<{ rowid_ref: number; subject: string }>();
+		reads.push(subjectRows);
+		for (const row of subjectRows.results) {
 			const list = subjectsByDoc.get(row.rowid_ref) ?? []; // pragma: allowlist secret
 			list.push(row.subject);
 			subjectsByDoc.set(row.rowid_ref, list); // pragma: allowlist secret

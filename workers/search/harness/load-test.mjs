@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * SP-3.3 — Load-test browse + free-text against replicated D1 (Sessions API path).
+ * SP-3.3 — Load-test browse + free-text at the public `POST /search` surface.
  * cultpodcasts/Api#229
  *
- * Hits the public `POST /search` surface (api Worker → SEARCH service binding → search
- * Worker → `readSession` / Sessions API). No secrets required for api-preview or production
- * read-only search.
+ * Hits the api Worker (`POST /search` → SEARCH service binding → search Worker →
+ * `readSession` / Sessions API). Replicated D1 is only under load when the target serves D1
+ * or samples searches into it. Azure-primary hosts (production, and api-preview on main)
+ * answer almost every request from Azure; the report then says D1 was not exercised.
+ * No secrets required for api-preview or production read-only search.
  *
  * ## Safety: confirm env var required
  *
@@ -252,11 +254,19 @@ async function main() {
 	}
 
 	const d1Responses = levels.reduce((n, l) => n + (l.summary.byEngine.d1 ?? 0), 0);
-	const d1Note = d1Responses
+	const d1Exercised = d1Responses > 0;
+	const d1Note = d1Exercised
 		? `D1 served ${d1Responses} responses in this run.`
-		: "**D1 not exercised**: no response carried `@search.engine: d1` (Azure is the served engine unless the target serves D1 as primary, and production only samples a share of searches into D1). This verdict says nothing about D1 under load.";
+		: "**D1 not exercised**: no response carried `@search.engine: d1` (Azure is the served engine unless the target serves D1 as primary, and production only samples a share of searches into D1).";
+	const verdict = !d1Exercised
+		? stormed
+			? `**D1 not exercised** — this run does not tick SP-3.3. At least one concurrency level exceeded ${stormPct}% 502/503/504 on the target that was hit (almost certainly Azure). That is not a G3 D1 result.`
+			: `**D1 not exercised** — no response was served by D1, so this run does not tick SP-3.3 (gate: no overload storm at concurrency ~5 on replicated D1). The 502/503/504 rates above are for the target that was hit, not a D1 soak.`
+		: stormed
+			? `**Storm detected** — at least one concurrency level exceeded ${stormPct}% 502/503/504. Harden retries/backoff on the search path (SP-3.3) before cutover.`
+			: `**No 503 storm** — every concurrency level stayed at or under ${stormPct}% 502/503/504 (gate: no overload storm at concurrency ~5 without client retries).`;
 	const lines = [
-		"# SP-3.3 D1 load-test report",
+		"# SP-3.3 load-test report",
 		"",
 		`- started: ${startedAt}`,
 		`- finished: ${new Date().toISOString()}`,
@@ -272,9 +282,7 @@ async function main() {
 		...levels.map((l) => formatLevel(l.concurrency, l.samples, l.summary)),
 		"## Verdict",
 		"",
-		stormed
-			? `**Storm detected** — at least one concurrency level exceeded ${stormPct}% 502/503/504. Harden retries/backoff on the search path (SP-3.3) before cutover.`
-			: `**No 503 storm** — every concurrency level stayed at or under ${stormPct}% 502/503/504 (gate: no overload storm at concurrency ~5 without client retries).`,
+		verdict,
 		""
 	];
 

@@ -810,7 +810,6 @@ describe("subjects/any query plan avoids full-table scans (#319)", () => {
 				filter,
 				count: true,
 				orderby: "release desc",
-				top: 20,
 				facets: ["subjects,count:10"]
 			});
 			expect(prepared.page.sql).toContain("ORDER BY d.release DESC, d.id ASC");
@@ -820,26 +819,7 @@ describe("subjects/any query plan avoids full-table scans (#319)", () => {
 			const facet = prepared.facets.find((f) => f.field === "subjects");
 			expect(facet).toBeDefined();
 			expectSubjectDriven(explain(db, facet!.statement.sql, facet!.statement.binds));
-			expect(prepared.pageSubjects).not.toBeNull();
-			expect(prepared.pageSubjects!.sql).toContain("doc_subjects");
-			expect(prepared.pageSubjects!.binds).toEqual(prepared.page.binds);
 		}
-	});
-
-	it("batches page-subjects with the page plan when top > 0, and skips them for facet-only top:0", () => {
-		const withPage = prepareSearch({
-			filter: "subjects/any(s: s eq 'Synanon')",
-			top: 20,
-			orderby: "release desc"
-		});
-		expect(withPage.pageSubjects).not.toBeNull();
-		expect(withPage.pageSubjects!.sql).toMatch(/LIMIT \? OFFSET \?\)/);
-		const facetOnly = prepareSearch({
-			filter: "subjects/any(s: s eq 'Synanon')",
-			top: 0,
-			facets: ["subjects,count:10"]
-		});
-		expect(facetOnly.pageSubjects).toBeNull();
 	});
 });
 
