@@ -331,7 +331,7 @@ The api Worker can also sample a fraction of `POST /search` traffic and send the
 body to this Worker over the `SEARCH` binding, on `ctx.waitUntil` so user latency is unchanged.
 Azure remains the served result. Each sampled request logs one line, `search shadow`, with Azure
 vs D1 latency, `@odata.count`, top-N id overlap, and a compact error (code/message, not the raw
-body). The query text is the same inbound string searchLog already records; `requestId` is the
+body). The typed query text is logged as `queryText` (the same inbound string searchLog already records, named so it does not clash with searchLog's object `query`); `requestId` is the
 `cf-ray` so the two lines can be joined.
 
 Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.jsonc`, top-level

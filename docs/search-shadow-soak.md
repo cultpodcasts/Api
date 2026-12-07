@@ -99,6 +99,7 @@ two fields with each other. So the sampler computes every Azure-vs-D1 comparison
 | Field | Type | Meaning |
 |-------|------|---------|
 | `queryKind` | string | `browse`: no free text (empty or `*`), so a podcast or subject listing. `text`: a typed search |
+| `queryText` | string | The typed search text (absent for browse). Named `queryText`, not `query`: see [Text and browse](#text-and-browse-samples-api-348) |
 | `azure.latencyMs`, `d1.latencyMs` | number | Time from the api Worker to each engine's full answer, in ms. D1 is measured over the service binding |
 | `azure.status`, `d1.status` | number | HTTP status (absent if the engine never answered) |
 | `azure.count`, `d1.count` | number | `@odata.count` |
@@ -115,6 +116,36 @@ two fields with each other. So the sampler computes every Azure-vs-D1 comparison
 
 Nested fields are flattened with dots. That is how Workers Observability already indexes the
 api Worker's `searchLog` object lines (for example `query.filter` and `errors.searchStatus`).
+
+### Text and browse samples (Api #348)
+
+The soak is only a fair test of D1 full-text search if typed searches are sampled as well as browse
+lookups. From 29 Nov to 6 Dec 2026 Workers Observability held **no** `queryKind = "text"` shadow
+line (about 6,490 samples, all browse), though typed searches do reach the handler
+(`query.mode = "search"`, about 70 a day against about 1,000 browse and short-link lookups).
+
+The code path for typed searches is the same as for browse: they are scheduled at the same
+`searchShadowSampleRate` after the Azure answer. The one field that only a typed shadow line
+carried was a string named `query`. Every `/search` request also logs a `searchLog` line whose
+`query` is an **object** (`query.mode`, `query.filter`, ...), and Workers Observability keeps one
+type per key. No shadow line with a string `query` exists in the 7-day window, which fits the typed
+lines being the ones that were lost. The shadow line now names the text `queryText`.
+
+After this deploys, expect about `sampleRate × typed searches` text lines a day (about 7 a day at
+the production 10%) in Workers Observability (`queryKind = "text"`, with the text on `queryText`).
+This change refs Api #348 and does not close it. #348 stays open until that check shows text
+lines at roughly that rate. If `queryKind = "text"` is still empty after a day, the cause is
+something else.
+
+The soak page already reads Analytics Engine `blob1` (`queryKind`), written since SP-3.2,
+in-process after the `console.info` log line, so it does not depend on the renamed log field.
+Historical `textSamples` for 29 Nov–6 Dec will be visible as soon as this deploys:
+`textSamples > 0` historically would support the Observability clash (Analytics Engine wrote,
+logs were lost); `textSamples = 0` historically would mean typed shadows never reached
+`runSearchShadow`, and renaming `queryText` would not be enough. The page shows text samples
+next to browse, charts them, shows `textUnavailable` next to the text sample count, and prints
+**No typed-search samples** when a day has samples but no typed search. Those counts and the
+note are not an SLO and do not change any verdict.
 
 ## Dashboard: saved queries
 
@@ -199,7 +230,7 @@ is unchanged.
 
 **Pass:** `true / (true + false) ≥ 0.99`.
 
-**Diagnostic:** list events with `slo.countWithin = false`, showing `query`, `filter` and
+**Diagnostic:** list events with `slo.countWithin = false`, showing `queryText`, `filter` and
 `slo.countDelta`. A steady positive delta means D1 is matching more than Azure: a tokenizer
 or filter difference. A negative delta on new episodes means sync lag.
 
