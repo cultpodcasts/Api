@@ -76,7 +76,8 @@ const isOpenApiAuthBypassPath = (pathname: string): boolean => {
 	return pathname === '/docs/login' ||
 		pathname === '/docs/callback' ||
 		pathname === '/docs/auth/callback' ||
-		pathname === '/docs/logout';
+		pathname === '/docs/logout' ||
+		pathname === '/docs/forbidden';
 };
 
 const requireOpenApiAuth = async (c: any, next: () => Promise<void>) => {
@@ -102,6 +103,10 @@ const requireOpenApiAuth = async (c: any, next: () => Promise<void>) => {
 		return c.json({ error: 'Unauthorised' }, 401);
 	}
 	if (!isAdmin(payload)) {
+		// Browsers get the explanation page; API clients keep the JSON 403.
+		if (c.req.header('Accept')?.includes('text/html')) {
+			return c.redirect('/docs/forbidden');
+		}
 		return c.json({ error: 'Forbidden' }, 403);
 	}
 
@@ -243,6 +248,25 @@ app.get('/docs/logout', (c) => {
 		expires: new Date(0)
 	});
 	return c.json({ message: 'Logged out from docs session' });
+});
+
+// Shown to a signed-in browser user who lacks the admin permission. Does not echo the token or email.
+app.get('/docs/forbidden', (c) => {
+	return c.html(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Docs access: admin permission required</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}a.button{display:inline-block;margin:.25rem .5rem .25rem 0;padding:.5rem .9rem;border-radius:6px;background:#2d6cdf;color:#fff;text-decoration:none}</style>
+</head>
+<body>
+<h1>Admin permission required</h1>
+<p>You are signed in, but the account you used does not have the <code>admin</code> permission needed for the API docs.</p>
+<p>To use another account, sign out first, then sign in again and choose the account that has access.</p>
+<p>
+<a class="button" href="/docs/logout">Sign out of docs</a>
+<a class="button" href="/docs/login">Sign in again</a>
+</p>
+</body>
+</html>`);
 });
 
 // Admin-only via requireOpenApiAuth on /docs/* (cultpodcasts/Api#304).
