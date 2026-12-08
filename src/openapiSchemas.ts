@@ -2583,7 +2583,7 @@ export const notFoundIdSchema = z.object({
 	id: z.string().uuid()
 });
 
-/** POST /newsshow body (curator create). Azure validates the fields; name and newsOrganisationId are required. */
+/** POST /newsshow body (curator create). Documentation only: no route runs this schema; Azure validates the fields and refuses an empty name. */
 export const newsShowCreateRequestSchema = z.object({
 	name: z.string().trim().min(1),
 	newsOrganisationId: z.string().uuid(),

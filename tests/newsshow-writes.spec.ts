@@ -341,7 +341,7 @@ describe("news show write OpenAPI contract", () => {
 		expect(newsShowDtoSchema.parse({ newsOrganisationId: orgId, youTubeChannelId: "UCsyntheticchannel000000" }).newsOrganisationId).toBe(orgId);
 	});
 
-	it("refuses an empty create name and documents the full create outcome", () => {
+	it("newsShowCreateRequestSchema rejects an empty create name (schema check only; Azure is the runtime refusal)", () => {
 		expect(() => newsShowCreateRequestSchema.parse({ name: "", newsOrganisationId: orgId })).toThrow();
 		expect(() => newsShowCreateRequestSchema.parse({ name: "   ", newsOrganisationId: orgId })).toThrow();
 		const outcome = newsShowCreateResponseSchema.parse({
