@@ -206,6 +206,10 @@ import {
 	newsOrganisationDeleteQuerySchema,
 	newsReportOrganisationMoveRequestSchema,
 	newsReportOrganisationMoveResponseSchema,
+	newsShowCreateRequestSchema,
+	newsShowCreateResponseSchema,
+	newsShowPatchRequestSchema,
+	newsShowReportsMoveRequestSchema,
 	newsReportChangeRequestSchema,
 	newsReportDtoSchema,
 	notFoundIdSchema,
@@ -272,6 +276,7 @@ import { getNewsOrganisation } from "./getNewsOrganisation";
 import { updateNewsOrganisation } from "./updateNewsOrganisation";
 import { deleteNewsOrganisation } from "./deleteNewsOrganisation";
 import { moveNewsOrganisationReports } from "./moveNewsOrganisationReports";
+import { createNewsShow, moveNewsShowReports, updateNewsShow } from "./newsShowWrites";
 import { OpenApiTags, type OpenApiTag } from "./openapiTags";
 import { getNewsReport } from "./getNewsReport";
 import { updateNewsReport } from "./updateNewsReport";
@@ -596,6 +601,65 @@ export const MoveNewsOrganisationReportsRoute = createOpenApiRoute(moveNewsOrgan
 			404: { description: "Source or target organisation not found, or requested report ids not found (notFoundReportIds); nothing written", ...contentJson(newsReportOrganisationMoveResponseSchema) },
 			409: { description: "Requested ids belong to a third organisation, are a TV episode or film, or are a video the target already has (conflictReportIds); or an organisation is being indexed (retryable: true, retry shortly). Nothing written", ...contentJson(newsReportOrganisationMoveResponseSchema) },
 			500: { description: "Move did not finish (failureIndexing on a search swap failure). Reports not yet moved are kept in the source; movedReportIds lists any that did move; re-send resumes", ...contentJson(z.union([newsReportOrganisationMoveResponseSchema, errorSchema])) },
+			...authResponses
+		}
+	}
+});
+
+export const CreateNewsShowRoute = createOpenApiRoute(createNewsShow, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "Create a news show under a news organisation (curator command)",
+		description:
+			"Curator command (RPP #1642). `newsOrganisationId` is the owning organisation guid. Returns 202 with the command outcome; " +
+			"GET /newsshow/:id for the read model. A conflicting show is refused with 409. Forwarded unchanged to the backend.",
+		request: { body: jsonBody(newsShowCreateRequestSchema) },
+		responses: {
+			202: { description: "Accepted (command outcome)", ...contentJson(newsShowCreateResponseSchema) },
+			400: { description: "Missing name or newsOrganisationId, or removed organisation; nothing written", ...contentJson(errorSchema) },
+			404: { description: "Organisation not found; nothing written", ...contentJson(errorSchema) },
+			409: { description: "Conflicting news show; nothing written", ...contentJson(errorSchema) },
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const UpdateNewsShowRoute = createOpenApiRoute(updateNewsShow, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "Change a news show (curator command)",
+		description:
+			"Curator command (RPP #1642). `id` is the news show guid. Omitted fields keep their stored values. Returns 202 with an empty body.",
+		request: { params: idParam, body: jsonBody(newsShowPatchRequestSchema) },
+		responses: {
+			202: { description: "Accepted (empty body)" },
+			400: { description: "Invalid body; nothing written", ...contentJson(errorSchema) },
+			404: { description: "News show not found; nothing written", ...contentJson(errorSchema) },
+			409: { description: "Conflicting change; nothing written", ...contentJson(errorSchema) },
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const MoveNewsShowReportsRoute = createOpenApiRoute(moveNewsShowReports, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "Move news reports onto this news show (curator command)",
+		description:
+			"Curator command (RPP #1644). `id` is the target news show guid. reportIds (1-500) keep their guids. Reports from another " +
+			"organisation move organisations first. Returns 202 with the command outcome.",
+		request: { params: idParam, body: jsonBody(newsShowReportsMoveRequestSchema) },
+		responses: {
+			202: { description: "Moved (command outcome)" },
+			400: { description: "Empty or more than 500 reportIds; nothing written", ...contentJson(errorSchema) },
+			404: { description: "News show or reports not found; nothing written", ...contentJson(errorSchema) },
+			409: { description: "Conflicting reports; nothing written", ...contentJson(errorSchema) },
+			...serverErrorResponse,
 			...authResponses
 		}
 	}

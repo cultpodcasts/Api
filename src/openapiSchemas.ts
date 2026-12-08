@@ -2582,3 +2582,24 @@ export const newsReportChangeRequestSchema = z.object(playableFieldsChangeShape)
 export const notFoundIdSchema = z.object({
 	id: z.string().uuid()
 });
+
+/** POST /newsshow body (curator create). Azure validates the fields; name and newsOrganisationId are required. */
+export const newsShowCreateRequestSchema = z.object({
+	name: z.string(),
+	newsOrganisationId: z.string().uuid(),
+	description: z.string().nullable().optional(),
+	publisher: z.string().nullable().optional(),
+	language: z.string().nullable().optional(),
+	searchTerms: z.string().nullable().optional()
+});
+
+/** Command outcome for POST /newsshow (202 Accepted). The client GETs /newsshow/:id for the read model. */
+export const newsShowCreateResponseSchema = z.object({ id: z.string().uuid().optional(), name: z.string().optional() });
+
+/** PATCH /newsshow/:id body. Forwarded to Azure unchanged: omitted fields keep their stored values. */
+export const newsShowPatchRequestSchema = z.object({}).passthrough();
+
+/** POST /newsshow/:id/reports/move body: 1-500 report guids. */
+export const newsShowReportsMoveRequestSchema = z.object({
+	reportIds: z.array(z.string().uuid()).min(1).max(500)
+});
