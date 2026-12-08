@@ -206,12 +206,13 @@ import {
 	newsOrganisationDeleteQuerySchema,
 	newsReportOrganisationMoveRequestSchema,
 	newsReportOrganisationMoveResponseSchema,
-	newsShowCreateRequestSchema,
-	newsShowCreateResponseSchema,
-	newsShowPatchRequestSchema,
-	newsShowReportsMoveRequestSchema,
 	newsReportChangeRequestSchema,
 	newsReportDtoSchema,
+	newsShowCreateRequestSchema,
+	newsShowCreateResponseSchema,
+	newsShowDtoSchema,
+	newsShowPatchRequestSchema,
+	newsShowReportsMoveRequestSchema,
 	notFoundIdSchema,
 	discoverySubmitOutcomeResponseSchema,
 	discoverySessionSnapshotSchema,
@@ -276,7 +277,10 @@ import { getNewsOrganisation } from "./getNewsOrganisation";
 import { updateNewsOrganisation } from "./updateNewsOrganisation";
 import { deleteNewsOrganisation } from "./deleteNewsOrganisation";
 import { moveNewsOrganisationReports } from "./moveNewsOrganisationReports";
-import { createNewsShow, moveNewsShowReports, updateNewsShow } from "./newsShowWrites";
+import { createNewsShow } from "./createNewsShow";
+import { getNewsShow } from "./getNewsShow";
+import { moveNewsShowReports } from "./moveNewsShowReports";
+import { updateNewsShow } from "./updateNewsShow";
 import { OpenApiTags, type OpenApiTag } from "./openapiTags";
 import { getNewsReport } from "./getNewsReport";
 import { updateNewsReport } from "./updateNewsReport";
@@ -601,6 +605,23 @@ export const MoveNewsOrganisationReportsRoute = createOpenApiRoute(moveNewsOrgan
 			404: { description: "Source or target organisation not found, or requested report ids not found (notFoundReportIds); nothing written", ...contentJson(newsReportOrganisationMoveResponseSchema) },
 			409: { description: "Requested ids belong to a third organisation, are a TV episode or film, or are a video the target already has (conflictReportIds); or an organisation is being indexed (retryable: true, retry shortly). Nothing written", ...contentJson(newsReportOrganisationMoveResponseSchema) },
 			500: { description: "Move did not finish (failureIndexing on a search swap failure). Reports not yet moved are kept in the source; movedReportIds lists any that did move; re-send resumes", ...contentJson(z.union([newsReportOrganisationMoveResponseSchema, errorSchema])) },
+			...authResponses
+		}
+	}
+});
+
+export const GetNewsShowRoute = createOpenApiRoute(getNewsShow, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "Get a news show by id (curator read model)",
+		description:
+			"`id` is the news show guid. The read model a client fetches after a create or change acknowledgement (CQRS).",
+		request: { params: idParam },
+		responses: {
+			200: { description: "News show", ...contentJson(newsShowDtoSchema) },
+			...newsNotFoundIdResponse,
+			...serverErrorResponse,
 			...authResponses
 		}
 	}
