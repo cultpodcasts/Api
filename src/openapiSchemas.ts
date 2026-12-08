@@ -2582,3 +2582,48 @@ export const newsReportChangeRequestSchema = z.object(playableFieldsChangeShape)
 export const notFoundIdSchema = z.object({
 	id: z.string().uuid()
 });
+
+/** POST /newsshow body (curator create). Documentation only: no route runs this schema; Azure validates the fields and refuses an empty name. */
+export const newsShowCreateRequestSchema = z.object({
+	name: z.string().trim().min(1),
+	newsOrganisationId: z.string().uuid(),
+	description: z.string().nullable().optional(),
+	publisher: z.string().nullable().optional(),
+	language: z.string().nullable().optional(),
+	searchTerms: z.string().nullable().optional()
+});
+
+/**
+ * Command outcome for POST /newsshow (202 Accepted): the backend's NewsShowCreateResponse. Never the read model;
+ * the client GETs /newsshow/:id for it.
+ */
+export const newsShowCreateResponseSchema = z.object({
+	id: z.string().uuid().optional(),
+	name: z.string().optional(),
+	newsOrganisationId: z.string().uuid().optional(),
+	newsOrganisationName: z.string().optional(),
+	message: z.string().optional()
+});
+
+/** GET /newsshow/:id body: the news show read model (NewsShowDto). */
+export const newsShowDtoSchema = z.object({
+	newsOrganisationId: z.string().uuid(),
+	newsOrganisationName: z.string().nullable().optional(),
+	...serviceIdsDtoShape,
+	...additionalYouTubeChannelsDtoShape
+});
+
+/**
+ * PATCH /newsshow/:id body (NewsShowChangeRequest): the shared publisher fields, service ids and additional YouTube
+ * channels. Omitted fields keep their stored values.
+ */
+export const newsShowPatchRequestSchema = z.object({
+	...publisherFieldsChangeShape,
+	...serviceIdsChangeShape,
+	...additionalYouTubeChannelsChangeShape
+});
+
+/** POST /newsshow/:id/reports/move body: 1-500 report guids. */
+export const newsShowReportsMoveRequestSchema = z.object({
+	reportIds: z.array(z.string().uuid()).min(1).max(500)
+});
