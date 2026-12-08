@@ -68,6 +68,10 @@ import {
 	MoveEpisodeToNewsRoute,
 	MoveEpisodeToTvShowRoute,
 	MoveNewsOrganisationReportsRoute,
+	GetNewsShowRoute,
+	CreateNewsShowRoute,
+	UpdateNewsShowRoute,
+	MoveNewsShowReportsRoute,
 	MoveNewsReportToFilmRoute,
 	MoveNewsReportToTvShowRoute,
 	MovePodcastEpisodesToNewsRoute,
@@ -232,6 +236,10 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("patch", "/newsorganisation/:id", UpdateNewsOrganisationRoute);
 	add("delete", "/newsorganisation/:id", DeleteNewsOrganisationRoute);
 	add("post", "/newsorganisation/:id/reports/move", MoveNewsOrganisationReportsRoute);
+	add("get", "/newsshow/:id", GetNewsShowRoute);
+	add("post", "/newsshow", CreateNewsShowRoute);
+	add("patch", "/newsshow/:id", UpdateNewsShowRoute);
+	add("post", "/newsshow/:id/reports/move", MoveNewsShowReportsRoute);
 	add("post", "/newsorganisation/name/:identifier{.+}", RenameNewsOrganisationRoute);
 	add("post", "/tvshow/name/:identifier{.+}", RenameTvShowRoute);
 	add("post", "/film/name/:identifier{.+}", RenameFilmRoute);
