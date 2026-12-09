@@ -19,6 +19,7 @@ import { openApiTagDefinitions } from './openapiTags';
 import { registerBearerAuthScheme } from './openapiRouteFactory';
 import { registerOpenApiRoutes } from './registerOpenApiRoutes';
 import { Auth0Middleware } from './Auth0Middleware';
+import type { AppContext } from './AppContext';
 import { mcpReadRefusal } from './mcpReadAccess';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 
@@ -256,12 +257,10 @@ app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 // Read-only MCP tools (cultpodcasts/Api#359). Only the read:mcp M2M client may call it (mcpReadAccess.ts).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
-app.post(MCP_PATH, async (c) => {
-	const gate = await Auth0Middleware(c as any, async () => {});
-	if (gate instanceof Response) {
-		return gate;
-	}
-	const payload = (c as any).var.auth0("payload");
+const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
+mcpApp.use('/', Auth0Middleware);
+mcpApp.post('/', async (c) => {
+	const payload = c.var.auth0("payload");
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
@@ -285,6 +284,7 @@ app.post(MCP_PATH, async (c) => {
 	}
 	return c.json(reply.body, reply.status as 200);
 });
+app.route(MCP_PATH, mcpApp);
 
 app.get('/docs', (c) => {
 	return c.html(buildDocsPageHtml({

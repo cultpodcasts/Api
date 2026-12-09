@@ -27,7 +27,7 @@ export type McpToolResult = {
 
 export type McpReadToolDispatch = (path: string) => Promise<Response>;
 
-const CATALOGUE_KINDS = ["film", "tvshow", "newsreport"] as const;
+const CATALOGUE_KINDS = ["film", "newsreport"] as const;
 const LOOKUP_SERVICES = ["spotify", "apple", "youtube"] as const;
 
 export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
@@ -55,7 +55,7 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
 		inputSchema: {
 			type: "object",
 			properties: {
-				kind: { type: "string", enum: CATALOGUE_KINDS, description: "film or newsreport (tvshow is refused)." },
+				kind: { type: "string", enum: CATALOGUE_KINDS, description: "film or newsreport." },
 				id: { type: "string", description: "The guid of the film or news report." }
 			},
 			required: ["kind", "id"],

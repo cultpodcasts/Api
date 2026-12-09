@@ -20,7 +20,7 @@ const M2M_READ = { gty: "client_credentials", sub: "abc@clients", azp: "abc", sc
 const M2M_NO_SCOPE = { gty: "client_credentials", sub: "abc@clients", azp: "abc", scope: "write:search-index", permissions: [] };
 const PERSON_READ = { sub: "auth0|person", azp: "web", scope: "read:mcp", permissions: ["read:mcp"] };
 
-type Caller = "m2m-read" | "person-read" | "m2m-no-scope" | "invalid";
+type Caller = "m2m-read" | "person-read" | "m2m-no-scope" | "m2m-admin-curate" | "person-curate" | "invalid";
 
 function bearer(caller: Caller): string {
 	return `Bearer ${caller}`;
@@ -29,7 +29,9 @@ function bearer(caller: Caller): string {
 const payloadFor: Record<Exclude<Caller, "invalid">, Record<string, unknown>> = {
 	"m2m-read": M2M_READ,
 	"person-read": PERSON_READ,
-	"m2m-no-scope": M2M_NO_SCOPE
+	"m2m-no-scope": M2M_NO_SCOPE,
+	"m2m-admin-curate": { gty: "client_credentials", sub: "xyz@clients", azp: "xyz", scope: "admin curate", permissions: ["admin", "curate"] },
+	"person-curate": { sub: "auth0|curator", azp: "web", scope: "admin curate", permissions: ["admin", "curate"] }
 };
 
 function searchBinding(responder: (url: string) => Response) {
@@ -292,5 +294,24 @@ describe("buildReadToolRequest", () => {
 	it("rejects non-object arguments", () => {
 		expect(buildReadToolRequest("get_catalogue_item", "film").ok).toBe(false);
 		expect(buildReadToolRequest("get_catalogue_item", [] as unknown).ok).toBe(false);
+	});
+});
+
+describe("admin and curate tokens without read:mcp are refused everywhere", () => {
+	it.each(["m2m-admin-curate", "person-curate"] as const)("refuses %s on POST /mcp with 403 and calls nothing", async (caller) => {
+		const search = searchBinding(() => jsonResponse({}));
+		const resp = await worker.fetch(mcp(rpc("tools/call", { name: "get_catalogue_item", arguments: { kind: "film", id: EPISODE } }), bearer(caller)), env(search));
+		expect(resp.status).toBe(403);
+		expect(search.fetch).not.toHaveBeenCalled();
+	});
+
+	it.each(["m2m-admin-curate", "person-curate"] as const)("refuses %s on GET /search/lookup/episode and GET /search/docs with 403", async (caller) => {
+		const search = searchBinding(() => jsonResponse({}));
+		const e = env(search);
+		const lookup = await worker.fetch(new Request("https://api.test/search/lookup/episode/spotify/sp1", { headers: { Authorization: bearer(caller) } }), e);
+		const doc = await worker.fetch(new Request(`https://api.test/search/docs/${EPISODE}`, { headers: { Authorization: bearer(caller) } }), e);
+		expect(lookup.status).toBe(403);
+		expect(doc.status).toBe(403);
+		expect(search.fetch).not.toHaveBeenCalled();
 	});
 });

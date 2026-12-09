@@ -2652,3 +2652,9 @@ export const searchDocSchema = z.looseObject({
 	contentKind: z.string(),
 	title: z.string().nullable().optional()
 });
+
+/** 409 of `GET /search/lookup/episode/{service}/{id}`: more than one document has the id; `ids` names up to two. */
+export const searchLookupConflictSchema = z.object({
+	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
+	ids: z.array(z.string()).describe("The ids of the matching documents (at most two).")
+});
