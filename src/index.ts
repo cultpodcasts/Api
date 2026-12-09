@@ -18,6 +18,11 @@ import { openApiDocumentVersion, openApiInfoForEnvironment, resolveApiEnvironmen
 import { openApiTagDefinitions } from './openapiTags';
 import { registerBearerAuthScheme } from './openapiRouteFactory';
 import { registerOpenApiRoutes } from './registerOpenApiRoutes';
+import { Auth0Middleware } from './Auth0Middleware';
+import { mcpReadRefusal } from './mcpReadAccess';
+import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
+
+const MCP_PATH = '/mcp';
 const app = new Hono<{ Bindings: Env }>();
 const OPENAPI_AUTH_COOKIE = 'openapi_access_token';
 const OPENAPI_AUTH_STATE_COOKIE = 'openapi_auth_state';
@@ -247,6 +252,39 @@ app.get('/docs/logout', (c) => {
 
 // Admin-only via requireOpenApiAuth on /docs/* (cultpodcasts/Api#304).
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
+
+// Read-only MCP tools (cultpodcasts/Api#359). Only the read:mcp M2M client may call it (mcpReadAccess.ts).
+// Tool calls are dispatched through this same app with the caller's token, so the read routes run
+// the same gate as a direct call.
+app.post(MCP_PATH, async (c) => {
+	const gate = await Auth0Middleware(c as any, async () => {});
+	if (gate instanceof Response) {
+		return gate;
+	}
+	const payload = (c as any).var.auth0("payload");
+	const refusal = mcpReadRefusal(payload);
+	if (refusal) {
+		return c.json({ error: refusal.message }, refusal.status);
+	}
+	const authorization = c.req.header('Authorization') ?? '';
+	let body: unknown;
+	try {
+		body = await c.req.json();
+	} catch {
+		return c.json({ jsonrpc: '2.0', id: null, error: { code: JSON_RPC_ERRORS.parse, message: 'Parse error' } }, 400);
+	}
+	const reply = await handleMcpPayload(body, {
+		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
+		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
+			method: 'GET',
+			headers: { Authorization: authorization }
+		}), c.env)
+	});
+	if (reply === null) {
+		return c.newResponse(null, 202);
+	}
+	return c.json(reply.body, reply.status as 200);
+});
 
 app.get('/docs', (c) => {
 	return c.html(buildDocsPageHtml({

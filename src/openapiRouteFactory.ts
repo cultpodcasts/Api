@@ -44,6 +44,8 @@ export const discoverySuperviseAuth: OpenApiAuth = { anyOf: ["supervise", "admin
 export const discoveryReportReleaseAuth: OpenApiAuth = adminAuth;
 /** `POST /search/admin/docs`: the search-index writer's own permission, nothing else. */
 export const searchIndexWriteAuth: OpenApiAuth = { anyOf: [SEARCH_INDEX_WRITE_PERMISSION] };
+/** Read-only MCP tools' lookups (cultpodcasts/Api#359): the read:mcp M2M client only (mcpReadAccess.ts). */
+export const mcpReadAuth: OpenApiAuth = { anyOf: ["read:mcp"] };
 export const signedInAuth: OpenApiAuth = {};
 export const bookmarkAuth: OpenApiAuth = { unauthenticatedStatus: 403 };
 export const optionalSubmitAuth: OpenApiAuth = { optional: true };
