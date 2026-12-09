@@ -6,6 +6,7 @@ vi.mock("@cfworker/jwt", () => ({ parseJwt: vi.fn() }));
 import { parseJwt } from "@cfworker/jwt";
 import worker from "../src/index";
 import { buildReadToolRequest, MCP_READ_TOOLS } from "../src/mcpReadTools";
+import { searchLookupConflictSchema } from "../src/openapiSchemas";
 import { testEnv } from "./support/honoRoute";
 
 /**
@@ -20,7 +21,7 @@ const M2M_READ = { gty: "client_credentials", sub: "abc@clients", azp: "abc", sc
 const M2M_NO_SCOPE = { gty: "client_credentials", sub: "abc@clients", azp: "abc", scope: "write:search-index", permissions: [] };
 const PERSON_READ = { sub: "auth0|person", azp: "web", scope: "read:mcp", permissions: ["read:mcp"] };
 
-type Caller = "m2m-read" | "person-read" | "m2m-no-scope" | "m2m-admin-curate" | "person-curate" | "invalid";
+type Caller = "m2m-read" | "m2m-scope-only" | "person-read" | "m2m-no-scope" | "m2m-admin-curate" | "person-curate" | "invalid";
 
 function bearer(caller: Caller): string {
 	return `Bearer ${caller}`;
@@ -28,6 +29,7 @@ function bearer(caller: Caller): string {
 
 const payloadFor: Record<Exclude<Caller, "invalid">, Record<string, unknown>> = {
 	"m2m-read": M2M_READ,
+	"m2m-scope-only": { gty: "client_credentials", sub: "abc@clients", azp: "abc", scope: "read:mcp" },
 	"person-read": PERSON_READ,
 	"m2m-no-scope": M2M_NO_SCOPE,
 	"m2m-admin-curate": { gty: "client_credentials", sub: "xyz@clients", azp: "xyz", scope: "admin curate", permissions: ["admin", "curate"] },
@@ -312,6 +314,44 @@ describe("admin and curate tokens without read:mcp are refused everywhere", () =
 		const doc = await worker.fetch(new Request(`https://api.test/search/docs/${EPISODE}`, { headers: { Authorization: bearer(caller) } }), e);
 		expect(lookup.status).toBe(403);
 		expect(doc.status).toBe(403);
+		expect(search.fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("review cycle 2 coverage", () => {
+	it("advertises exactly film and newsreport as the catalogue kinds in tools/list", async () => {
+		const resp = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-read")), env(searchBinding(() => jsonResponse({}))));
+		const body = (await resp.json()) as any;
+		const catalogue = body.result.tools.find((t: { name: string }) => t.name === "get_catalogue_item");
+		expect(catalogue.inputSchema.properties.kind.enum).toEqual(["film", "newsreport"]);
+	});
+
+	it("returns a 409 body that matches searchLookupConflictSchema, with the ids array", async () => {
+		const conflict = { error: { code: "Ambiguous", message: "More than one document has youtube id dup." }, ids: ["ep-a", "ep-b"] };
+		const search = searchBinding(() => jsonResponse(conflict, 409));
+		const resp = await worker.fetch(new Request("https://api.test/search/lookup/episode/youtube/dup", { headers: { Authorization: bearer("m2m-read") } }), env(search));
+		expect(resp.status).toBe(409);
+		const body = await resp.json();
+		expect(searchLookupConflictSchema.parse(body)).toEqual(conflict);
+		expect((body as { ids: string[] }).ids).toEqual(["ep-a", "ep-b"]);
+	});
+
+	it("accepts an M2M token that carries read:mcp only in its scope string, on /mcp and on the read routes", async () => {
+		const search = searchBinding(() => jsonResponse({ id: EPISODE, kind: "Episode", podcastAppleId: null }));
+		const e = env(search);
+		const list = (await (await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-scope-only")), e)).json()) as any;
+		expect(list.result.tools).toHaveLength(3);
+		const route = await worker.fetch(new Request("https://api.test/search/lookup/episode/apple/ap1", { headers: { Authorization: bearer("m2m-scope-only") } }), e);
+		expect(route.status).toBe(200);
+	});
+
+	it("refuses an admin or curate token without read:mcp, even when those permissions are in the scope string", async () => {
+		const search = searchBinding(() => jsonResponse({}));
+		const e = env(search);
+		const admin = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-admin-curate")), e);
+		const curator = await worker.fetch(mcp(rpc("tools/list"), bearer("person-curate")), e);
+		expect(admin.status).toBe(403);
+		expect(curator.status).toBe(403);
 		expect(search.fetch).not.toHaveBeenCalled();
 	});
 });
