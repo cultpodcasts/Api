@@ -2627,3 +2627,34 @@ export const newsShowPatchRequestSchema = z.object({
 export const newsShowReportsMoveRequestSchema = z.object({
 	reportIds: z.array(z.string().uuid()).min(1).max(500)
 });
+
+/** `GET /search/lookup/episode/{service}/{id}` path (cultpodcasts/Api#359, read:mcp). */
+export const searchLookupServiceParam = z.object({
+	service: z.enum(["spotify", "apple", "youtube"]).describe("Which service id `id` is."),
+	id: z.string().min(1).max(512).describe("The Spotify, Apple or YouTube id of the episode.")
+});
+
+/** `GET /search/docs/{id}` path (cultpodcasts/Api#359, read:mcp). */
+export const searchDocIdParam = z.object({
+	id: z.string().min(1).max(512).describe("The document id (the Cosmos id of the playable).")
+});
+
+/** 200 of `GET /search/lookup/episode/{service}/{id}`: the one document with that id. */
+export const searchLookupEpisodeResponseSchema = z.object({
+	id: z.string().describe("The episode (document) id."),
+	kind: z.string().describe("Catalogue kind: Episode, TvShowEpisode, Film or NewsReport."),
+	podcastAppleId: z.string().nullable().describe("The Apple podcast id, when the document has one.")
+});
+
+/** 200 of `GET /search/docs/{id}`: the Azure-shaped document `docs/search` returns (`@search.score` is 1). */
+export const searchDocSchema = z.looseObject({
+	id: z.string(),
+	contentKind: z.string(),
+	title: z.string().nullable().optional()
+});
+
+/** 409 of `GET /search/lookup/episode/{service}/{id}`: more than one document has the id; `ids` names up to two. */
+export const searchLookupConflictSchema = z.object({
+	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
+	ids: z.array(z.string()).describe("The ids of the matching documents (at most two).")
+});

@@ -1,0 +1,75 @@
+import { callMcpReadTool, isMcpReadToolName, MCP_PROTOCOL_VERSION, MCP_READ_TOOLS, McpReadToolDispatch } from "./mcpReadTools";
+
+/**
+ * Minimal MCP server over JSON-RPC 2.0 (Streamable HTTP, single JSON responses, no SSE).
+ * Supports initialize, ping, tools/list and tools/call. Batches are rejected.
+ */
+
+export type McpServerInfo = { name: string; version: string };
+
+type JsonRpcId = string | number | null;
+
+export type McpReply = { status: number; body: unknown };
+
+export const JSON_RPC_ERRORS = {
+	parse: -32700,
+	invalidRequest: -32600,
+	methodNotFound: -32601,
+	invalidParams: -32602
+} as const;
+
+function rpcError(id: JsonRpcId, code: number, message: string): McpReply {
+	return { status: 200, body: { jsonrpc: "2.0", id, error: { code, message } } };
+}
+
+function rpcResult(id: JsonRpcId, result: unknown): McpReply {
+	return { status: 200, body: { jsonrpc: "2.0", id, result } };
+}
+
+export async function handleMcpPayload(
+	payload: unknown,
+	deps: { serverInfo: McpServerInfo; dispatch: McpReadToolDispatch }
+): Promise<McpReply | null> {
+	if (Array.isArray(payload)) {
+		return rpcError(null, JSON_RPC_ERRORS.invalidRequest, "JSON-RPC batching is not supported.");
+	}
+	if (payload == null || typeof payload !== "object") {
+		return rpcError(null, JSON_RPC_ERRORS.invalidRequest, "Request must be a JSON-RPC object.");
+	}
+	const message = payload as Record<string, unknown>;
+	const rawId = message.id;
+	const id: JsonRpcId = typeof rawId === "string" || typeof rawId === "number" ? rawId : null;
+	if (message.jsonrpc !== "2.0" || typeof message.method !== "string") {
+		return rpcError(id, JSON_RPC_ERRORS.invalidRequest, "Expected jsonrpc \"2.0\" and a method.");
+	}
+	const isNotification = !Object.prototype.hasOwnProperty.call(message, "id");
+	const params = (message.params ?? {}) as Record<string, unknown>;
+
+	if (isNotification) {
+		// Notifications such as notifications/initialized get no JSON-RPC response.
+		return null;
+	}
+
+	switch (message.method) {
+		case "initialize":
+			return rpcResult(id, {
+				protocolVersion: MCP_PROTOCOL_VERSION,
+				capabilities: { tools: {} },
+				serverInfo: deps.serverInfo
+			});
+		case "ping":
+			return rpcResult(id, {});
+		case "tools/list":
+			return rpcResult(id, { tools: MCP_READ_TOOLS });
+		case "tools/call": {
+			const name = params.name;
+			if (typeof name !== "string" || !isMcpReadToolName(name)) {
+				return rpcError(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${String(name)}`);
+			}
+			const result = await callMcpReadTool(name, params.arguments ?? {}, deps.dispatch);
+			return rpcResult(id, result);
+		}
+		default:
+			return rpcError(id, JSON_RPC_ERRORS.methodNotFound, `Method not found: ${message.method}`);
+	}
+}
