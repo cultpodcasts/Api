@@ -29,7 +29,7 @@ export const DEFAULT_SEARCH_SHADOW_TOP_N = 10;
 export const DEFAULT_SEARCH_SHADOW_TIMEOUT_MS = 1500;
 
 /** The single retry is aborted after this long and then logged as unavailable (`error: "timeout"`). */
-export const DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS = 3000;
+export const DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS = 5000;
 
 /** At most one retry per sample, whatever the reason (timeout or transient failure). */
 export const SEARCH_SHADOW_MAX_ATTEMPTS = 2;
