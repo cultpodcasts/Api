@@ -30,6 +30,7 @@ const FIELD_MAP: Record<string, string> = {
 	podcastName: "d.series_name",
 	newsShowId: "d.news_show_id",
 	newsShowName: "d.news_show_name",
+	newsOrganisationId: "d.news_organisation_id",
 	contentKind: "d.kind",
 	lang: "d.lang",
 	id: "d.id",

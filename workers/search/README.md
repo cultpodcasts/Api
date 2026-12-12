@@ -36,7 +36,13 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   `news_show_id` / `news_show_name` (RPP #1647, NewsShow under a NewsOrganisation: the show-hub
   filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
   filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
-  should filter on the indexed `newsShowId`.
+  should filter on the indexed `newsShowId`. Migration `0005` adds `news_organisation_id` (RPP #1414,
+  the news organisation that owns the TV show of a TvShowEpisode; GUID, NULL when unowned and for
+  every other kind): filter only (`newsOrganisationId eq '<guid>'`, indexed by
+  `idx_search_docs_news_org_release`), not returned, not a facet, not in FTS. An upsert that omits it
+  writes NULL, which is how clearing the facet reaches D1. Apply path: the Api migrations workflow
+  (`wrangler d1 migrations apply --remote`, Provisioning below) before the RPP option
+  `d1Search:SendNewsOrganisationId` is switched on.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):

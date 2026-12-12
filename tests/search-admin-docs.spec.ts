@@ -18,6 +18,8 @@ import { d1, d1Spy, migratedSearchDb } from "./support/searchD1";
 /** SP-1.4 (cultpodcasts/Api#222): the search Worker's admin upsert/delete route. */
 
 const T0 = Date.UTC(2026, 10, 1);
+const ORG_A = "5f0c1a52-7d0e-4c8e-9a53-0f4b6f0f1a11";
+const ORG_B = "a3c7e9d4-1b2f-4f6a-8d5c-2e9b7a6c4d33";
 
 function doc(id: string, overrides: Partial<SearchDocUpsert> = {}): SearchDocUpsert {
 	return {
@@ -219,6 +221,52 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 		ftsIntact(db);
 	});
 
+	describe("newsOrganisationId (RPP #1414)", () => {
+		const tv = (id: string, over: Partial<SearchDocUpsert> = {}) => doc(id, { contentKind: "TvShowEpisode", ...over });
+
+		it("stores the owning organisation and answers a newsOrganisationId filter; unowned documents are NULL", async () => {
+			const { db, env } = fixture();
+			await write(env, {
+				upserts: [tv("tv-a", { newsOrganisationId: ORG_A }), tv("tv-b", { newsOrganisationId: ORG_B }), tv("tv-none"), doc("ep-1")]
+			});
+			expect(row(db, "tv-a")).toMatchObject({ news_organisation_id: ORG_A });
+			expect(row(db, "tv-none")).toMatchObject({ news_organisation_id: null });
+			expect(row(db, "ep-1")).toMatchObject({ news_organisation_id: null });
+			const owned = await search(env, { filter: `newsOrganisationId eq '${ORG_A}'` });
+			expect(owned.value.map((d: any) => d.id)).toEqual(["tv-a"]);
+			const either = await search(env, { filter: `newsOrganisationId ne null and contentKind eq 'TvShowEpisode'` });
+			expect(either.value.map((d: any) => d.id).sort()).toEqual(["tv-a", "tv-b"]);
+			// Filter only: never returned, so the live Azure document shape is unchanged.
+			expect(owned.value[0]).not.toHaveProperty("newsOrganisationId");
+			ftsIntact(db);
+		});
+
+		it("an upsert that omits the field writes NULL on conflict (clearing the facet), and a stale omit does not", async () => {
+			const { db, env } = fixture();
+			await write(env, { upserts: [tv("tv-a", { newsOrganisationId: ORG_A })] });
+			expect(row(db, "tv-a").news_organisation_id).toBe(ORG_A);
+			const stale = await write(env, { upserts: [tv("tv-a", { modifiedAt: T0 - 1 })] });
+			expect(stale.body.stale).toEqual(["tv-a"]);
+			expect(row(db, "tv-a").news_organisation_id).toBe(ORG_A);
+			await write(env, { upserts: [tv("tv-a", { modifiedAt: T0 + 1 })] });
+			expect(row(db, "tv-a").news_organisation_id).toBeNull();
+			await write(env, { upserts: [tv("tv-a", { newsOrganisationId: ORG_B, modifiedAt: T0 + 2 })] });
+			expect(row(db, "tv-a").news_organisation_id).toBe(ORG_B);
+			await write(env, { upserts: [tv("tv-a", { newsOrganisationId: null, modifiedAt: T0 + 3 })] });
+			expect(row(db, "tv-a").news_organisation_id).toBeNull();
+		});
+
+		it("serves the organisation filter from its own index", () => {
+			const { db } = fixture();
+			const plan = db
+				.prepare("EXPLAIN QUERY PLAN SELECT id FROM search_docs d WHERE d.news_organisation_id = ? ORDER BY d.release DESC, d.id LIMIT 10")
+				.all(ORG_A)
+				.map((r: any) => r.detail)
+				.join("\n");
+			expect(plan).toMatch(/idx_search_docs_news_org_release/);
+		});
+	});
+
 	it("splits large upserts into chunks that each bind under D1's 2 MB value limit, and writes them all", async () => {
 		const spy = d1Spy();
 		const db = migratedSearchDb();
@@ -267,6 +315,8 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 			["a blank duration", { upserts: [doc("a", { duration: "" })] }, /duration/],
 			["an unknown contentKind", { upserts: [doc("a", { contentKind: "Movie" as never })] }, /contentKind must be one of/],
 			["an unknown document field", { upserts: [{ ...doc("a"), guest: ["x"] }] }, /upserts\[0\]: unknown field 'guest'/],
+			["a non-string newsOrganisationId", { upserts: [doc("a", { newsOrganisationId: 5 as never })] }, /newsOrganisationId must be a string/],
+			["a newsOrganisationId that is not a GUID", { upserts: [doc("a", { newsOrganisationId: "bbc" })] }, /newsOrganisationId must be a GUID/],
 			["a non-string title", { upserts: [doc("a", { title: 5 as never })] }, /title must be a string/],
 			["a non-array subjects", { upserts: [doc("a", { subjects: "x" as never })] }, /subjects must be an array of strings/],
 			["a non-integer tmdbId", { upserts: [doc("a", { tmdbId: "12" as never })] }, /tmdbId must be an integer/],
@@ -288,6 +338,7 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 			if (key === "id") return "doc-1";
 			if (key === "contentKind") return "Film";
 			if (key === "release") return "2026-11-01T10:00:00Z";
+			if (key === "newsOrganisationId") return ORG_A;
 			if (key === "modifiedAt") return T0;
 			if (["subjects", "trailers", "youTubeAlternates", "alternativeTitles", "guests"].includes(key)) return [`${key}-value`];
 			if (/TmdbId$|TvdbId$|^tmdbId$|^tvdbId$/.test(key)) return 42;

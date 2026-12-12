@@ -57,6 +57,12 @@ export type SearchDocUpsert = {
 	 * the show hub filters on `newsShowId`), not full-text searchable. Null for desk/non-news.
 	 */
 	newsShowName?: string | null;
+	/**
+	 * The news organisation that owns the TV show a TvShowEpisode belongs to (RPP #1414): a GUID string.
+	 * Filterable (`newsOrganisationId eq ...`), not full-text searchable, not returned. Null/absent when
+	 * the show has no owner and for every other kind. An upsert that omits it clears it (NULL on conflict).
+	 */
+	newsOrganisationId?: string | null;
 	/** Full description, never truncated (SP-0.3). */
 	description?: string | null;
 	/** Any ISO-8601 date-time; stored as UTC `yyyy-MM-ddTHH:mm:ssZ` (the Azure shape). */
@@ -115,6 +121,7 @@ type DocRow = {
 	series_name: string | null;
 	news_show_id: string | null;
 	news_show_name: string | null;
+	news_organisation_id: string | null;
 	description: string | null;
 	guests: string | null;
 	alternative_titles: string | null;
@@ -151,6 +158,7 @@ const ROW_COLUMNS = [
 	"series_name",
 	"news_show_id",
 	"news_show_name",
+	"news_organisation_id",
 	"description",
 	"guests",
 	"alternative_titles",
@@ -333,6 +341,7 @@ const STRING_FIELDS = [
 	"seriesName",
 	"newsShowId",
 	"newsShowName",
+	"newsOrganisationId",
 	"description",
 	"spotifyId",
 	"appleId",
@@ -348,6 +357,8 @@ const STRING_FIELDS = [
 	"publisherSearchTerms",
 	"episodeSearchTerms"
 ] as const;
+/** A GUID in the 8-4-4-4-12 form (.NET `Guid` JSON). */
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STRING_LIST_FIELDS = ["subjects", "trailers", "youTubeAlternates", "alternativeTitles", "guests"] as const;
 const INTEGER_FIELDS = ["tmdbId", "tvdbId", "seriesTmdbId", "seriesTvdbId"] as const;
 /** On `EpisodeSearchRecord` but `[FieldBuilderIgnore]` (not on the live index): accepted and dropped. */
@@ -419,6 +430,9 @@ function parseUpsert(value: unknown, at: string): SearchDocUpsert {
 		if (v !== undefined && v !== null && typeof v !== "string") throw new SearchRequestError(`${at}.${f} must be a string`);
 		if (typeof v === "string") doc[f] = v;
 	}
+	if (typeof doc.newsOrganisationId === "string" && !GUID.test(doc.newsOrganisationId)) {
+		throw new SearchRequestError(`${at}.newsOrganisationId must be a GUID`);
+	}
 	for (const f of STRING_LIST_FIELDS) {
 		const v = value[f];
 		if (v === undefined || v === null) continue;
@@ -449,6 +463,7 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		series_name: doc.seriesName ?? null,
 		news_show_id: doc.newsShowId ?? null,
 		news_show_name: doc.newsShowName ?? null,
+		news_organisation_id: doc.newsOrganisationId ?? null,
 		description: doc.description ?? null,
 		guests: lines(doc.guests),
 		alternative_titles: lines(doc.alternativeTitles),
