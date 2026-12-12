@@ -22,7 +22,7 @@ flowchart TD
   T1 -- "no: timeout" --> R1["Abort attempt 1; retry at once"]
   T1 -- "no: 503 / 429 / overload" --> B1["Wait 200–600 ms (jitter); retry"]
   T1 -- "no: anything else (4xx, binding error)" --> F1["No retry; attempts = 1"]
-  R1 --> T2{"Retry answers 200 within searchShadowRetryTimeoutMs 3000 ms?"}
+  R1 --> T2{"Retry answers 200 within searchShadowRetryTimeoutMs 5000 ms?"}
   B1 --> T2
   T2 -- yes --> C2["Compare top ids; attempts = 2; retryReason; d1.latencyMs = retry only"]
   T2 -- no --> TO["Log the retry's failure, attempts = 2; 429 / 5xx / timeout count as D1 unavailable"]
@@ -39,7 +39,7 @@ flowchart TD
 | `searchShadowSampleRate` | `"0.1"` | 1 in 10 production searches is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
 | `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Evidence, 29 Nov – 6 Dec 2026 first attempts that answered (6,490, all browse): p95 550 ms, p99 804 ms, max 1,133 ms, **0** over 1.5 s (40, 0.62%, over 1 s); see #346. Revisit if the share over 1.5 s nears 0.1%. Allowed range: 100–30000. |
-| `searchShadowRetryTimeoutMs` | `"3000"` | Abort for the **one** retry, after 3 seconds; never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 3 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
+| `searchShadowRetryTimeoutMs` | `"5000"` | Abort for the **one** retry, after 5 seconds (raised from 3 s on 11 Dec 2026: retries that answered took 1.1 to 1.8 s, and 4 unavailable samples since 7 Dec were retries that ran past 3 s); never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 5 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
 These settings, including the kill switch, only take effect after Jon's manual production `api` deploy (`npm run deploy`). Merging to `main` alone does not deploy `api` (`docs/workers-builds-deploy.md`).
 
