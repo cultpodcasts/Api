@@ -24,6 +24,7 @@ import { mcpReadRefusal } from './mcpReadAccess';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 
 const MCP_PATH = '/mcp';
+const MCP_MAX_BODY_BYTES = 64 * 1024;
 const app = new Hono<{ Bindings: Env }>();
 const OPENAPI_AUTH_COOKIE = 'openapi_access_token';
 const OPENAPI_AUTH_STATE_COOKIE = 'openapi_auth_state';
@@ -318,11 +319,18 @@ app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 // the same gate as a direct call.
 const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
 mcpApp.use('/', Auth0Middleware);
+// Streamable HTTP clients may probe for an SSE stream with GET; this server offers none.
+mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
 mcpApp.post('/', async (c) => {
 	const payload = c.var.auth0("payload");
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
+	}
+	// Reject an oversized body before parsing it (the read tools take a few short strings).
+	const declaredLength = Number(c.req.header('Content-Length') ?? '0');
+	if (Number.isFinite(declaredLength) && declaredLength > MCP_MAX_BODY_BYTES) {
+		return c.json({ error: 'Request body too large' }, 413);
 	}
 	const authorization = c.req.header('Authorization') ?? '';
 	let body: unknown;

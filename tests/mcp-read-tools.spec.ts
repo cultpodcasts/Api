@@ -145,6 +145,25 @@ describe("POST /mcp protocol", () => {
 		expect(batch.error.code).toBe(-32600);
 	});
 
+	it("answers GET /mcp with 405 and Allow: POST (no SSE stream is offered)", async () => {
+		const req = new Request("https://api.test/mcp", { method: "GET", headers: { Authorization: bearer("m2m-read") } });
+		const resp = await worker.fetch(req, env(searchBinding(() => jsonResponse({}))));
+		expect(resp.status).toBe(405);
+		expect(resp.headers.get("Allow")).toBe("POST");
+	});
+
+	it("refuses a body declared larger than 64 KiB with 413 before parsing it", async () => {
+		const search = searchBinding(() => jsonResponse({}));
+		const req = new Request("https://api.test/mcp", {
+			method: "POST",
+			headers: { "content-type": "application/json", Authorization: bearer("m2m-read"), "content-length": String(64 * 1024 + 1) },
+			body: JSON.stringify(rpc("tools/list"))
+		});
+		const resp = await worker.fetch(req, env(search));
+		expect(resp.status).toBe(413);
+		expect(search.fetch).not.toHaveBeenCalled();
+	});
+
 	it("answers a body that is not JSON with 400 and a parse error", async () => {
 		const req = new Request("https://api.test/mcp", {
 			method: "POST",

@@ -40,6 +40,26 @@ Both routes need the same `read:mcp` M2M token as `/mcp`. They read the D1 searc
 `workers/search/migrations/0005_lookup_indexes.sql`, which adds indexes on `spotify_id`, `apple_id`
 and `youtube_id`). The curate-gated Azure proxies are not used.
 
+## Endpoint limits
+
+- `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
+- A body declared larger than 64 KiB (`Content-Length`) is refused with `413` before it is parsed.
+- Rate limiting is **not** done in the Worker. A leaked client secret could drive D1 reads through
+  the nested dispatch, so apply a Cloudflare rate-limiting rule to the `/mcp` route (follow-up).
+- `Origin` is not validated (the 2025-06-18 spec asks servers to): the only caller is a non-browser
+  M2M client that sends no `Origin`. Follow-up ticket.
+- Each `tools/call` is dispatched through the same Worker with the caller's token, so the read route
+  verifies the JWT a second time (one extra parse and log line per call). This is deliberate: it keeps
+  the route's own gate in force without a trusted internal header.
+
+## Lookup limits
+
+- `lookup_episode_by_service_id` with `service=youtube` matches the episode's primary YouTube id
+  only. Additional YouTube uploads are stored in `youtube_alternates` (migration 0003) and are not
+  searched, so an alternate id answers 404 although the episode is indexed. Follow-up ticket.
+- Podcast names (`get_podcast_episode`) match with `COLLATE NOCASE`, which folds ASCII only; it is
+  not case-insensitive for non-ASCII names. Follow-up ticket (a normalised series column).
+
 ## Not in this phase
 
 - Write tools (RedditPodcastPoster#1704, phase 2).
