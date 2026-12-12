@@ -36,7 +36,7 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   `news_show_id` / `news_show_name` (RPP #1647, NewsShow under a NewsOrganisation: the show-hub
   filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
   filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
-  should filter on the indexed `newsShowId`. Migration `0005` adds `news_organisation_id` (RPP #1414,
+  should filter on the indexed `newsShowId`. Migration `0006` adds `news_organisation_id` (RPP #1414,
   the news organisation that owns the TV show of a TvShowEpisode; GUID, NULL when unowned and for
   every other kind): filter only (`newsOrganisationId eq '<guid>'`, indexed by
   `idx_search_docs_news_org_release`), not returned, not a facet, not in FTS. An upsert that omits it
