@@ -19,7 +19,7 @@ export const DEFAULT_SEARCH_SHADOW_TOP_N = 10;
 /**
  * The first shadow D1 attempt is aborted after this long (Api #346). A healthy D1 answers well
  * inside it, so a slow first attempt is cut early and the one retry gets the longer budget below.
- * This replaces #335's 3 s on every attempt: still one retry, worst case 1.5 s + 3 s instead of 6 s.
+ * This replaces #335's 3 s on every attempt: still one retry, worst case 1.5 s + 0.6 s + 5 s = 7.1 s (retry budget raised to 5 s on 11 Dec 2026), all in `ctx.waitUntil` after the response is sent.
  *
  * Evidence (Workers Observability, 29 Nov 13:20 – 6 Dec 13:10 UTC, `search shadow`, `attempts = 1`,
  * `slo.d1Ok = true`; all 6,490 were browse): p95 550 ms, p99 804 ms, max 1,133 ms; 40 (0.62%) over
@@ -29,7 +29,7 @@ export const DEFAULT_SEARCH_SHADOW_TOP_N = 10;
 export const DEFAULT_SEARCH_SHADOW_TIMEOUT_MS = 1500;
 
 /** The single retry is aborted after this long and then logged as unavailable (`error: "timeout"`). */
-export const DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS = 3000;
+export const DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS = 5000;
 
 /** At most one retry per sample, whatever the reason (timeout or transient failure). */
 export const SEARCH_SHADOW_MAX_ATTEMPTS = 2;
@@ -215,7 +215,7 @@ function parseTimeoutEnv(value: string | undefined, defaultValue: number): numbe
 
 /**
  * Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10,
- * 1.5 s first attempt and 3 s retry. A retry budget below the first-attempt budget is raised to it.
+ * 1.5 s first attempt and 5 s retry. A retry budget below the first-attempt budget is raised to it.
  */
 export function parseSearchShadowConfig(
 	env: Pick<

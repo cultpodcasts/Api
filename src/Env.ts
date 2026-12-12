@@ -49,7 +49,7 @@ export type Env = {
 	searchShadowTimeoutMs?: string;
 	/**
 	 * Abort the one shadow D1 retry after this many ms (100–30000, never below `searchShadowTimeoutMs`);
-	 * a retry that still times out logs as `d1Unavailable`. Default `3000` (Api #346).
+	 * a retry that still times out logs as `d1Unavailable`. Default `5000` (Api #346).
 	 */
 	searchShadowRetryTimeoutMs?: string;
 	PROFILE_DURABLE_OBJECT: DurableObjectNamespace<import("./ProfileDurableObject").ProfileDurableObject>;
