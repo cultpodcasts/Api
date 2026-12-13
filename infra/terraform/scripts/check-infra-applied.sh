@@ -9,8 +9,14 @@
 # Fail-closed: no Terraform history is fine (nothing to apply); a missing, pending, failed or
 # unreadable apply, or an API error, blocks the deploy with a message.
 #
+# Run INSIDE the deploy job, right before the deploy, so the answer is current after any approval
+# or concurrency queue (a Terraform apply that finished while this run waited counts).
+# Looks at the 100 most recent push / manual runs of the workflow on main (no pagination): more than
+# 100 runs since the Terraform commit fails closed (blocks) until someone runs it manually.
+#
 # Needs full git history of <ref> and `gh` with GH_TOKEN (actions: read) and REPO=<owner>/<repo>.
-# Writes infra_applied=true|false and infra_message=<one line> to $GITHUB_OUTPUT (when set).
+# Exit 0 = applied (or nothing to apply), 1 = not applied or unknown: the deploy must not run.
+# Also writes infra_applied=true|false and infra_message=<one line> to $GITHUB_OUTPUT (when set).
 # Usage: check-infra-applied.sh <ref>      e.g. origin/main (PRs) or HEAD (push)
 set -uo pipefail
 ref="${1:?usage: check-infra-applied.sh <ref>}"
@@ -20,11 +26,12 @@ workflow="${WORKFLOW_FILE:-search-stack.yml}"
 emit() { # $1=true|false $2=message (one line: it goes into $GITHUB_OUTPUT)
   local msg="${2//[$'\r\n']/ }"
   echo "infra_applied=$1"
-  echo "$msg"
+  if [ "$1" = "true" ]; then echo "$msg"; else echo "::error title=Search stack::Not deploying: $msg"; fi
   if [ -n "${GITHUB_OUTPUT:-}" ]; then
     printf 'infra_applied=%s\ninfra_message=%s\n' "$1" "$msg" >> "$GITHUB_OUTPUT"
   fi
-  exit 0
+  [ "$1" = "true" ]
+  exit $?
 }
 
 # Same file set as detect-terraform-change.sh (Markdown and the Auth0 stacks do not run this workflow).
@@ -54,4 +61,4 @@ while read -r id sha; do
     emit true "Terraform last changed in ${tf_sha:0:7}; production apply succeeded in run $id."
   fi
 done <<< "$runs"
-emit false "Terraform last changed in ${tf_sha:0:7} on main and no successful production apply has run at or after it (approve the pending apply or run this workflow manually on main), so code is not deployed onto unapplied infrastructure."
+emit false "Terraform last changed in ${tf_sha:0:7} on main and no successful production apply has run at or after it (run this workflow manually on main: an apply waiting for approval may have been superseded by a newer run), so code is not deployed onto unapplied infrastructure."

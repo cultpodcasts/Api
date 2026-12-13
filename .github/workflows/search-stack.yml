@@ -142,19 +142,15 @@ jobs:
 
   # Does this change touch Terraform? (#367) Decides whether the HCP jobs and steps run. No secrets
   # and no HCP: only git history and a read-only GITHUB_TOKEN. It also answers, for a change
-  # WITHOUT Terraform, whether the last Terraform change on main has been applied (the guard that
-  # stops code deploying onto unapplied infrastructure). Fail-safe: anything it cannot work out
-  # counts as "Terraform changed" (the chain below, unchanged) or "not applied" (no deploy).
+  # Fail-safe: anything it cannot work out counts as "Terraform changed" (the chain below, unchanged).
+  # The guard against deploying onto unapplied infrastructure runs in the deploy jobs, at deploy time.
   changes:
     name: changes (Terraform touched?)
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read
     outputs:
       terraform: ${{ steps.detect.outputs.terraform }}
-      infra_applied: ${{ steps.applied.outputs.infra_applied }}
-      infra_message: ${{ steps.applied.outputs.infra_message }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,16 +164,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash infra/terraform/scripts/detect-terraform-change.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA"
-
-      - id: applied
-        name: Last Terraform change on main has a successful production apply?
-        if: steps.detect.outputs.terraform != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          # A PR deploys onto the infrastructure of main; a push deploys what it contains.
-          REF: ${{ github.event_name == 'pull_request' && 'origin/main' || 'HEAD' }}
-        run: bash infra/terraform/scripts/check-infra-applied.sh "$REF"
 
   readiness:
     name: readiness (secrets + environments)
@@ -333,6 +319,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+      actions: read
     # For the id sync job (#279). Database names and ids are not secrets.
     outputs:
       ids_match: ${{ steps.ids.outputs.ids_match }}
@@ -351,18 +338,9 @@ jobs:
             exit 1
           fi
 
-      # No Terraform in this change: the code may only deploy onto infrastructure that has been
-      # applied. The `changes` job checked that the last Terraform change on main has a successful
-      # production apply (check-infra-applied.sh); otherwise nothing is deployed.
-      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
-        if: needs.changes.outputs.terraform != 'true' && needs.changes.outputs.infra_applied != 'true'
-        env:
-          GUARD_MESSAGE: ${{ needs.changes.outputs.infra_message }}
-        run: |
-          echo "::error title=Search stack::Not deploying: $GUARD_MESSAGE"
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: needs.changes.outputs.terraform == 'true'
@@ -432,6 +410,16 @@ jobs:
         if: needs.changes.outputs.terraform == 'true'
         run: bash infra/terraform/scripts/prepare-deploy-config.sh "$RUNNER_TEMP/tf-outputs.json" "$DEPLOY_CONFIG"
 
+      # No Terraform in this change: the code may only deploy onto infrastructure that has been
+      # applied. Checked here, at deploy time (after any approval or concurrency queue): the last
+      # Terraform change on main needs a successful production apply; otherwise nothing is deployed.
+      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
+        if: needs.changes.outputs.terraform != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash infra/terraform/scripts/check-infra-applied.sh origin/main
+
       # No Terraform change: no HCP outputs. The deploy config is a plain copy of the committed file
       # (so the migrations and the deploy below are identical in both paths); the guard above has
       # checked the infrastructure is applied. No ids output, so no id sync PR.
@@ -488,6 +476,10 @@ jobs:
     concurrency:
       group: search-stack-production
       cancel-in-progress: false
+    # actions: read for the no-Terraform guard (check-infra-applied.sh reads this workflow's runs).
+    permissions:
+      contents: read
+      actions: read
     # For the id sync job (#279). Database names and ids are not secrets.
     outputs:
       ids_match: ${{ steps.ids.outputs.ids_match }}
@@ -506,18 +498,9 @@ jobs:
             exit 1
           fi
 
-      # No Terraform in this push: the code may only deploy onto infrastructure that has been
-      # applied. The `changes` job checked that the last Terraform change on main has a successful
-      # production apply (check-infra-applied.sh); otherwise nothing is deployed.
-      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
-        if: needs.changes.outputs.terraform != 'true' && needs.changes.outputs.infra_applied != 'true'
-        env:
-          GUARD_MESSAGE: ${{ needs.changes.outputs.infra_message }}
-        run: |
-          echo "::error title=Search stack::Not deploying: $GUARD_MESSAGE"
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: needs.changes.outputs.terraform == 'true'
@@ -565,6 +548,16 @@ jobs:
         name: Deploy config with the Terraform database id (committed wrangler.search.jsonc untouched)
         if: needs.changes.outputs.terraform == 'true'
         run: bash infra/terraform/scripts/prepare-deploy-config.sh "$RUNNER_TEMP/tf-outputs.json" "$DEPLOY_CONFIG"
+
+      # No Terraform in this change: the code may only deploy onto infrastructure that has been
+      # applied. Checked here, at deploy time (after any approval or concurrency queue): the last
+      # Terraform change on main needs a successful production apply; otherwise nothing is deployed.
+      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
+        if: needs.changes.outputs.terraform != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash infra/terraform/scripts/check-infra-applied.sh HEAD
 
       # No Terraform change: no HCP outputs. The deploy config is a plain copy of the committed file
       # (so the migrations and the deploy below are identical in both paths); the guard above has

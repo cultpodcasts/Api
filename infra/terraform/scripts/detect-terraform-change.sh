@@ -47,7 +47,10 @@ if [ "$event" = "pull_request" ]; then
 else
   range="$base..$head"
 fi
-if ! files="$(git diff --name-only "$range" 2>/dev/null)"; then
+# --no-renames: a rename is a delete of the old path plus an add of the new one. Without it only the
+# NEW path is listed, so moving a Terraform file out of infra/terraform (or into an excluded folder)
+# would read as "no Terraform change".
+if ! files="$(git diff --no-renames --name-only "$range" 2>/dev/null)"; then
   echo "::notice title=Search stack::Could not list the changed files for $range, so the change is treated as touching Terraform." >&2
   emit true
 fi

@@ -486,19 +486,29 @@ describe("search stack workflow", () => {
 			// No Terraform: the deploy config is a plain copy of the committed file, and wrangler runs are unchanged.
 			expect(j).toMatch(/if: needs\.changes\.outputs\.terraform != 'true'\n\s+run: cp wrangler\.search\.jsonc "\$DEPLOY_CONFIG"/);
 			// Without Terraform the deploy is refused unless the last Terraform change on main was applied.
-			expect(j).toMatch(
-				/if: needs\.changes\.outputs\.terraform != 'true' && needs\.changes\.outputs\.infra_applied != 'true'[\s\S]*?exit 1/
-			);
+			// The guard runs here, at deploy time (not in `changes`), before the deploy config and the deploy.
+			const guard = j.indexOf("run: bash infra/terraform/scripts/check-infra-applied.sh");
+			expect(guard, `${name} guard`).toBeGreaterThan(-1);
+			expect(j.slice(j.lastIndexOf("- name:", guard), guard)).toContain("if: needs.changes.outputs.terraform != 'true'");
+			expect(guard).toBeLessThan(j.indexOf("cp wrangler.search.jsonc"));
+			expect(guard).toBeLessThan(j.indexOf("npx wrangler d1"));
+			expect(j).toMatch(/permissions:[\s\S]*?actions: read/);
+			expect(j).toMatch(/uses: actions\/checkout@[0-9a-f]{40} # v[\d.]+\n\s+with:\n\s+fetch-depth: 0/);
 		}
 	});
 
 	it("the changes job holds no secrets and no HCP, with read-only permissions, and the id sync jobs still need only their stack job", () => {
 		const j = job("changes");
-		expect(j).not.toMatch(/secrets\.|environment:|hashicorp\/setup-terraform|terraform -chdir|TF_TOKEN|TF_VAR|contents: write|pull-requests/);
-		expect(j).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*actions: read/);
+		expect(j).not.toMatch(/secrets\.|environment:|hashicorp\/setup-terraform|terraform -chdir|TF_TOKEN|TF_VAR|contents: write|pull-requests|actions: read/);
+		expect(j).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*outputs:/);
 		expect(j).toMatch(/fetch-depth: 0/);
 		expect(j).toContain('detect-terraform-change.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA"');
-		expect(j).toContain('check-infra-applied.sh "$REF"');
+		// The applied-guard is evaluated at deploy time in the deploy jobs, never at the start of the run.
+		expect(j).not.toContain("check-infra-applied");
+		expect(j).not.toContain("infra_applied");
+		expect(workflow).not.toContain("infra_applied");
+		expect(job("preview")).toContain("check-infra-applied.sh origin/main");
+		expect(job("apply")).toContain("check-infra-applied.sh HEAD");
 		expect(job("preview-id-sync")).toContain("needs: [preview]");
 		expect(job("production-id-sync")).toContain("needs: [apply]");
 	});
@@ -900,7 +910,13 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 			git(dir, "commit", "--quiet", "-m", `c${n}`);
 			return git(dir, "rev-parse", "HEAD");
 		};
-		return { dir, commit };
+		const move = (from: string, to: string) => {
+			mkdirSync(join(dir, to, ".."), { recursive: true });
+			git(dir, "mv", from, to);
+			git(dir, "commit", "--quiet", "-m", `mv ${from}`);
+			return git(dir, "rev-parse", "HEAD");
+		};
+		return { dir, commit, move };
 	}
 
 	function detectIn(dir: string, event: string, base: string, head: string) {
@@ -930,6 +946,61 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 		expect(res.stdout).toBe(`terraform=${expected}`);
 	});
 
+	it.each([
+		["into the excluded Auth0 folder", "infra/terraform/auth0/main.tf"],
+		["into docs", "docs/main.tf"],
+		["into worker code", "workers/search/main.tf"],
+		["to a Markdown name", "docs/main.md"]
+	])("a Terraform file renamed %s still counts as a Terraform change (git rename detection must not hide the old path)", (_name, to) => {
+		const r = repo();
+		const from = "infra/terraform/modules/search-stack/main.tf";
+		const base = r.commit(from);
+		const head = r.move(from, to);
+		expect(detectIn(r.dir, "pull_request", base, head).output).toBe("terraform=true");
+		expect(detectIn(r.dir, "push", base, head).output).toBe("terraform=true");
+	});
+
+	it("the workflow paths: filter and is_terraform_path agree (filter semantics: last matching pattern wins)", () => {
+		const on = workflow.slice(workflow.indexOf("\non:\n"), workflow.indexOf("\n  workflow_dispatch:"));
+		const block = on.slice(on.indexOf("\n  push:\n") + 1);
+		const patterns = [...block.matchAll(/^\s+- "([^"]+)"$/gm)].map((m) => m[1]);
+		const toRegExp = (g: string) =>
+			new RegExp(
+				"^" +
+					g.replace(/\*\*\/|\*\*|\*|[.+^${}()|[\]\\]/g, (t) =>
+						t === "**/" ? "(?:.*/)?" : t === "**" ? ".*" : t === "*" ? "[^/]*" : "\\" + t
+					) +
+					"$"
+			);
+		const filterRuns = (file: string) => {
+			let included = false;
+			for (const p of patterns) {
+				const neg = p.startsWith("!");
+				if (toRegExp(neg ? p.slice(1) : p).test(file)) included = !neg;
+			}
+			return included;
+		};
+		// [file, filter triggers the workflow, the script says Terraform]
+		const rows: [string, boolean, boolean][] = [
+			["infra/terraform/README.md", false, false],
+			["infra/terraform/search/production/main.tf", true, true],
+			["infra/terraform/scripts/plan-guard.mjs", true, true],
+			["infra/terraform/auth0/main.tf", false, false],
+			["infra/terraform/modules/auth0-search-index-writer/main.tf", false, false],
+			[".github/workflows/search-stack.yml", true, true],
+			["workers/search/x.ts", true, false],
+			["workers/search/README.md", false, false],
+			["docs/anything.md", false, false]
+		];
+		for (const [file, filter, script] of rows) {
+			expect(filterRuns(file), `filter: ${file}`).toBe(filter);
+			const r = repo();
+			const base = r.commit("seed.txt");
+			const head = r.commit(file);
+			expect(detectIn(r.dir, "pull_request", base, head).output, `script: ${file}`).toBe(`terraform=${script}`);
+		}
+	});
+
 	it("push: diffs before..after, so a Terraform commit earlier in the push counts", () => {
 		const r = repo();
 		const before = r.commit("seed.txt");
@@ -949,20 +1020,35 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 		expect(detectIn(r.dir, "push", "f".repeat(40), head).output).toBe("terraform=true");
 	});
 
-	/** A fake gh: GH_RUNS is a JSON fixture of {id, sha, event, applyConclusion}; GH_FAIL makes it exit 1. */
-	function appliedIn(dir: string, runs: object[], opts: { fail?: boolean } = {}) {
+	const hasJq = spawnSync("jq", ["--version"]).status === 0;
+	const realJq = hasJq ? it : it.skip;
+
+	/**
+	 * A fake gh that returns API-shaped JSON and applies the script's OWN --jq expression with the real jq,
+	 * so a typo in the filter, or a changed API shape, fails here. runs = workflow runs; jobs = jobs per run id.
+	 */
+	type Run = { id: number; head_sha: string; event: string; jobs: { name: string; conclusion: string | null }[] };
+	function appliedIn(dir: string, runs: Run[], opts: { fail?: boolean } = {}) {
 		const bin = join(dir, ".bin");
 		mkdirSync(bin, { recursive: true });
-		writeFileSync(join(dir, "runs.json"), JSON.stringify(runs));
+		const runsJson = { workflow_runs: runs.map(({ id, head_sha, event }) => ({ id, head_sha, event, status: "completed", conclusion: "success" })) };
+		writeFileSync(join(dir, "runs.json"), JSON.stringify(runsJson));
+		for (const run of runs) writeFileSync(join(dir, `jobs-${run.id}.json`), JSON.stringify({ total_count: run.jobs.length, jobs: run.jobs }));
+		const d = dir.replace(/\\/g, "/");
 		writeFileSync(
 			join(bin, "gh"),
 			`#!/usr/bin/env bash
 ${opts.fail ? 'echo "HTTP 502" >&2; exit 1' : ""}
-runs="${join(dir, "runs.json").replace(/\\/g, "/")}"
-case "$2" in
-  */runs?branch=main*) node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));for(const x of r)console.log(x.event+" "+x.id+" "+x.sha)' "$runs" | while read -r ev id sha; do case "$ev" in push|workflow_dispatch) echo "$id $sha";; esac; done ;;
-  */runs/*/jobs*) id=$(echo "$2" | sed -E 's#.*/runs/([0-9]+)/jobs.*#\\1#'); node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(x=>String(x.id)===process.argv[2]);console.log(r&&r.apply==="success"?1:0)' "$runs" "$id" ;;
+[ "$1" = "api" ] || exit 2
+path="$2"; shift 2
+expr=""
+while [ $# -gt 0 ]; do case "$1" in --jq) expr="$2"; shift 2;; *) shift;; esac; done
+case "$path" in
+  repos/o/r/actions/workflows/search-stack.yml/runs\?branch=main*) f="${d}/runs.json" ;;
+  repos/o/r/actions/runs/*/jobs*) id="\${path#repos/o/r/actions/runs/}"; id="\${id%%/*}"; f="${d}/jobs-$id.json" ;;
+  *) echo "unexpected gh path $path" >&2; exit 2 ;;
 esac
+if [ -n "$expr" ]; then jq -r "$expr" "$f"; else cat "$f"; fi
 `
 		);
 		chmodSync(join(bin, "gh"), 0o755);
@@ -972,44 +1058,67 @@ esac
 			cwd: dir,
 			env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, REPO: "o/r", GH_TOKEN: "x", GITHUB_OUTPUT: out }
 		});
-		expect(res.status, res.stderr.toString()).toBe(0);
-		return readFileSync(out, "utf8");
+		return { status: res.status, stdout: res.stdout.toString(), output: readFileSync(out, "utf8") };
 	}
+	const applyJob = (conclusion: string | null, name = "production: apply -> migrations -> deploy (approval required)") => ({ name, conclusion });
+	// Jobs that must NEVER count as "applied", whatever their conclusion.
+	const noise = [
+		{ name: "production apply skipped (approval gate not set up)", conclusion: "success" },
+		{ name: "production: open the D1 id sync PR (committed id differed)", conclusion: "success" },
+		{ name: "preview: apply -> migrations -> deploy", conclusion: "success" },
+		{ name: "production plan + guard", conclusion: "success" }
+	];
 
 	it("applied guard: no Terraform in the history -> ok without calling the API", () => {
 		const r = repo();
 		r.commit("workers/search/src/index.ts");
-		expect(appliedIn(r.dir, [], { fail: true })).toMatch(/^infra_applied=true\n/);
+		const res = appliedIn(r.dir, [], { fail: true });
+		expect(res.status).toBe(0);
+		expect(res.output).toMatch(/^infra_applied=true\n/);
 	});
 
-	it("applied guard: blocks code until the last Terraform change has a successful production apply", () => {
+	it("applied guard: API errors fail closed with a one-line message and a non-zero exit", () => {
+		const r = repo();
+		r.commit("infra/terraform/search/production/main.tf");
+		const res = appliedIn(r.dir, [], { fail: true });
+		expect(res.status).toBe(1);
+		expect(res.stdout).toContain("::error title=Search stack::Not deploying: could not list search-stack.yml runs");
+		expect(res.output).toMatch(/^infra_applied=false\ninfra_message=could not list search-stack\.yml runs/);
+		expect(res.output.trim().split("\n")).toHaveLength(2);
+	});
+
+	realJq("applied guard (real jq): blocks until the last Terraform change has a SUCCESSFUL production apply job", () => {
 		const r = repo();
 		const tf = r.commit("infra/terraform/search/production/main.tf");
 		const code = r.commit("workers/search/src/index.ts");
-		// No run at all, a pending/failed/skipped apply, and a successful apply on an OLDER commit: all block.
-		const old = git(r.dir, "rev-parse", `${tf}~0`);
-		for (const runs of [
+		const blocked = [
 			[],
-			[{ id: 1, sha: tf, event: "push", apply: "failure" }],
-			[{ id: 1, sha: tf, event: "push", apply: "skipped" }],
-			[{ id: 1, sha: tf, event: "pull_request", apply: "success" }]
-		]) {
-			const out = appliedIn(r.dir, runs);
-			expect(out, JSON.stringify(runs)).toMatch(/^infra_applied=false\ninfra_message=Terraform last changed in [0-9a-f]{7} on main and no successful production apply/);
+			[{ id: 1, head_sha: tf, event: "push", jobs: [applyJob("failure"), ...noise] }],
+			[{ id: 1, head_sha: tf, event: "push", jobs: [applyJob("skipped"), ...noise] }],
+			[{ id: 1, head_sha: tf, event: "push", jobs: [applyJob(null), ...noise] }],
+			[{ id: 1, head_sha: tf, event: "push", jobs: [...noise] }],
+			// A pull_request run is never an apply on main.
+			[{ id: 1, head_sha: tf, event: "pull_request", jobs: [applyJob("success")] }]
+		] as Run[][];
+		for (const runs of blocked) {
+			const res = appliedIn(r.dir, runs);
+			expect(res.status, JSON.stringify(runs)).toBe(1);
+			expect(res.output, JSON.stringify(runs)).toMatch(/^infra_applied=false\ninfra_message=Terraform last changed in [0-9a-f]{7} on main and no successful production apply/);
 		}
-		expect(old).toBe(tf);
-		// Success on the Terraform commit, or on a later descendant (a deploy-only run that passed the guard), clears it.
-		expect(appliedIn(r.dir, [{ id: 1, sha: tf, event: "push", apply: "success" }])).toMatch(/^infra_applied=true\ninfra_message=.*succeeded in run 1/);
-		expect(appliedIn(r.dir, [{ id: 2, sha: code, event: "workflow_dispatch", apply: "success" }])).toMatch(/^infra_applied=true\n/);
+		// Success on the Terraform commit, or on a later descendant, clears it (and the noise jobs are ignored).
+		const ok1 = appliedIn(r.dir, [{ id: 1, head_sha: tf, event: "push", jobs: [...noise, applyJob("success")] }]);
+		expect(ok1.status).toBe(0);
+		expect(ok1.output).toMatch(/^infra_applied=true\ninfra_message=.*succeeded in run 1/);
+		const ok2 = appliedIn(r.dir, [{ id: 2, head_sha: code, event: "workflow_dispatch", jobs: [applyJob("success")] }]);
+		expect(ok2.status).toBe(0);
 	});
 
-	it("applied guard: a run on a commit BEFORE the Terraform change does not count; API errors fail closed", () => {
+	realJq("applied guard (real jq): a successful apply on a commit BEFORE the Terraform change does not count", () => {
 		const r = repo();
 		const before = r.commit("seed.txt");
 		r.commit("infra/terraform/search/production/main.tf");
-		expect(appliedIn(r.dir, [{ id: 1, sha: before, event: "push", apply: "success" }])).toMatch(/^infra_applied=false\n/);
-		const failed = appliedIn(r.dir, [], { fail: true });
-		expect(failed).toMatch(/^infra_applied=false\ninfra_message=could not list search-stack\.yml runs/);
-		expect(failed.trim().split("\n")).toHaveLength(2); // the message stays on one line
+		const res = appliedIn(r.dir, [{ id: 1, head_sha: before, event: "push", jobs: [applyJob("success")] }]);
+		expect(res.status).toBe(1);
+		expect(res.output).toMatch(/^infra_applied=false\n/);
 	});
 });
