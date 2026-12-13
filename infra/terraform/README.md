@@ -48,6 +48,22 @@ Triggers: changes under `infra/terraform/**`, `workers/search/**`, `wrangler.sea
 workflow. `package.json` is deliberately not a trigger: every Api PR bumps it, and that would
 redeploy preview for unrelated PRs.
 
+**Terraform only when Terraform changed** ([#367](https://github.com/cultpodcasts/Api/issues/367)). The `changes` job
+([`detect-terraform-change.sh`](./scripts/detect-terraform-change.sh), git only, no HCP) decides whether the change touches
+`infra/terraform/**` (not the Auth0 stacks, not Markdown) or the workflow; a manual run always counts. If it does, the chain above
+is unchanged. If it does not, the HCP workspace check, init, plan, plan guard and apply are skipped, so an HCP outage cannot fail a
+worker-code PR, and the same job runs the migrations and the deploy against a plain copy of the committed `wrangler.search.jsonc`.
+Previews are **not** gated on production: a preview deploys whatever the PR contains onto the preview stack, whatever the
+production apply status.
+For the **production** deploy of a push without Terraform changes, nothing applied Terraform in that run, so the `apply` job first runs
+[`check-infra-applied.sh`](./scripts/check-infra-applied.sh) (at deploy time, after the approval and the queue): it requires a successful
+`production: apply` job in a run on `main` at or after the last Terraform commit, otherwise the deploy is refused with a message
+(intended: production code never deploys onto unapplied infrastructure). That also happens when the apply of that Terraform commit was
+**superseded**: a newer queued run replaces a pending one, and a no-Terraform run no longer re-plans and applies the older change as it
+did before. Approving a pending code-only run does not apply the Terraform. The fix is to **run the workflow manually on `main`**
+(a manual run is always a Terraform run: plan, guard, apply). Docs-only changes (`docs/**`, `*.md`) do not trigger the
+workflow. Branch protection requires only `review-gate` (a different workflow), so skipped jobs and a skipped workflow leave no required check pending.
+
 ## Deletion protection
 
 Jon, 16 Nov 2026: the database must be managed properly and must never be deleted by accident.
