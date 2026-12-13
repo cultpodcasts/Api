@@ -42,6 +42,9 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
   `title, alternative_titles, series_name, subjects_text, description, guests,
   publisher_search_terms, episode_search_terms`. Changing it needs a shadow rebuild (SP-2.3).
+- `series_name_norm` (migration 0006): `normalizeSeriesName(series_name)` (`src/series-norm.ts`), written by
+  `toDocRow` on every upsert and rebuild load (SQLite cannot do the Unicode fold, so no trigger); the `series`
+  query of `GET /docs/{id}` compares against it.
 - `search_meta`: `schema_version`. `GET /health` returns 503 until it matches
   `SEARCH_SCHEMA_VERSION` in `src/health.ts`.
 

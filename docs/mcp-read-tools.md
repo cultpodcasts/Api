@@ -40,7 +40,8 @@ Tool results are text content with the route's JSON body. HTTP errors come back 
 Both routes need the same `read:mcp` M2M token as `/mcp`. They read the D1 search index through the
 `SEARCH` service binding, and the search Worker answers them from `search_docs` (migration
 `workers/search/migrations/0005_lookup_indexes.sql`, which adds indexes on `spotify_id`, `apple_id`
-and `youtube_id`). The curate-gated Azure proxies are not used.
+and `youtube_id`; `0006_series_norm_youtube_alternate_index.sql` adds the `series_name_norm` column and a
+partial index on `youtube_alternates`). The curate-gated Azure proxies are not used.
 
 ## Endpoint limits
 
@@ -56,11 +57,23 @@ and `youtube_id`). The curate-gated Azure proxies are not used.
 
 ## Lookup limits
 
-- `lookup_episode_by_service_id` with `service=youtube` matches the episode's primary YouTube id
-  only. Additional YouTube uploads are stored in `youtube_alternates` (migration 0003) and are not
-  searched, so an alternate id answers 404 although the episode is indexed. Follow-up ticket.
-- Podcast names (`get_podcast_episode`) match with `COLLATE NOCASE`, which folds ASCII only; it is
-  not case-insensitive for non-ASCII names. Follow-up ticket (a normalised series column).
+- `lookup_episode_by_service_id` with `service=youtube` matches the episode's primary YouTube id first.
+  Only when no document has it does the search Worker look at the additional YouTube uploads in
+  `youtube_alternates` (migration 0003: a JSON array of `{youTubeId}|{release}|{channelName}` tokens). The
+  id must equal the part of one token before the first `|`: no substring, release or channel match, and
+  case matters (YouTube ids are case-sensitive). A primary hit wins without probing alternates, so an id that
+  is one episode's primary and another's alternate answers the first; two documents holding the same
+  alternate answer `409` as before. The alternate probe reads through the partial index
+  `idx_search_docs_youtube_alternates`, so a miss costs rows read in proportion to the number of documents
+  that have alternates, not the whole index.
+- `get_podcast_episode` compares the podcast name with `series_name_norm` (migration 0006), the series name
+  lowercased, Unicode NFKD, combining marks removed, trimmed (`normalizeSeriesName`, one function used by the
+  write path and the read path). So "Café Crime" matches "cafe crime" and Turkish "İstanbul" matches
+  "istanbul". Kept as is: `ß` is not expanded to `ss`, `ø`/`ł` do not fold to `o`/`l`, and dotless `ı`
+  does not match `i`.
+- A document written before migration 0006 whose name is not printable ASCII has no `series_name_norm` (SQL
+  cannot fold it in the backfill) and is compared the old ASCII-only way until its next push or an index
+  rebuild fills the column.
 
 ## Not in this phase
 
