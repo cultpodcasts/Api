@@ -1,0 +1,23 @@
+output "permission" {
+  description = "The permission POST /mcp requires."
+  value       = auth0_resource_server_scope.read_mcp.scope
+}
+
+output "role_id" {
+  value = auth0_role.mcp_reader.id
+}
+
+output "client_id" {
+  description = "Client id of the MCP read tools' M2M app (not a secret)."
+  value       = auth0_client.mcp_read.client_id
+}
+
+output "client_secret" {
+  description = "The MCP read tools' client secret. Sensitive: never printed by CI."
+  value       = auth0_client_credentials.mcp_read.client_secret
+  sensitive   = true
+}
+
+output "api_identifier" {
+  value = var.api_identifier
+}
