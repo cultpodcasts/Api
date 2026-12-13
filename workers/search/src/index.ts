@@ -6,6 +6,7 @@ import { docsSearch, DOCS_SEARCH_PATH } from "./docs-search";
 import type { SearchEnv } from "./env";
 import { SearchWorkerErrorClass, workerErrorResponse } from "./errors";
 import { health } from "./health";
+import { docById, DOC_BY_ID_PATH, lookupEpisodeByService, LOOKUP_EPISODE_PATH } from "./lookup";
 
 /**
  * Search platform Worker (SP-1.1, cultpodcasts/Api#219).
@@ -77,6 +78,22 @@ export default {
 				);
 			}
 			return adminDocs(request, env);
+		}
+		const lookup = url.pathname.match(LOOKUP_EPISODE_PATH);
+		if (lookup) {
+			if (request.method !== "GET") {
+				return workerErrorResponse(405, "MethodNotAllowed", "GET only", SearchWorkerErrorClass.MethodNotAllowed,
+					{ requestId, route: SearchWorkerRoute.LookupEpisode, durationMs: Date.now() - started });
+			}
+			return lookupEpisodeByService(request, env, lookup[1], lookup[2]);
+		}
+		const doc = url.pathname.match(DOC_BY_ID_PATH);
+		if (doc) {
+			if (request.method !== "GET") {
+				return workerErrorResponse(405, "MethodNotAllowed", "GET only", SearchWorkerErrorClass.MethodNotAllowed,
+					{ requestId, route: SearchWorkerRoute.Doc, durationMs: Date.now() - started });
+			}
+			return docById(request, env, doc[1]);
 		}
 		const action = rebuildAction(url.pathname);
 		if (action !== undefined) {

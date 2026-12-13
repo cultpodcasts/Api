@@ -6,6 +6,7 @@ import { generationTriggerSql, REBUILD_ACTIONS, shadowTableSql, shadowTriggerSql
 import { PARKED_TABLES } from "../workers/search/src/index-generations";
 import type { SearchEnv } from "../workers/search/src/env";
 import { applySearchMigration, d1, migratedSearchDb, migratedSearchDbThrough } from "./support/searchD1";
+import { SEARCH_SCHEMA_VERSION } from "../workers/search/src/health";
 import type { Auth0JwtPayload } from "../src/Auth0JwtPayload";
 import { SEARCH_ADMIN_REBUILD_URL, SEARCH_REBUILD_ACTIONS, searchAdminRebuild, searchAdminRebuildStatus } from "../src/searchAdminDocs";
 import { appWithAuthPayload, testEnv } from "./honoTestApp";
@@ -499,7 +500,7 @@ describe("search Worker index rebuild schema preflight (RPP #1411)", () => {
 		// Assert
 		expect(back.status).toBe(409);
 		expect(back.body.error.code).toBe("RebuildConflict");
-		expect(back.body.error.message).toBe("parked generation predates migration 4: finish, don't swap back");
+		expect(back.body.error.message).toBe(`parked generation predates migration ${SEARCH_SCHEMA_VERSION}: finish, don't swap back`);
 	});
 });
 

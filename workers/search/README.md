@@ -105,6 +105,8 @@ npm run search:dev            # http://127.0.0.1:8789/health
 |-------|---------|
 | `GET /health` | 200 when D1 answers and the schema version matches; 503 otherwise (retryable) |
 | `POST /indexes/{index}/docs/search` | Azure AI Search docs/search over D1 FTS5 (SP-1.9) |
+| `GET /lookup/episode/{spotify\|apple\|youtube}/{id}` | `{ id, kind, podcastAppleId }` by service id (read-only MCP tools, Api#359; 404 none, 409 `ids` when ambiguous, 400 bad service) |
+| `GET /docs/{id}` | Search document by id, optional `series` name filter (read-only MCP tools, Api#359) |
 | `POST /admin/docs` | Index write path: upserts and deletes in one transaction (SP-1.4, below) |
 | `GET /admin/docs/inventory` | `{ id, modifiedAt }` pages for the weekly reconcile (SP-2.2, below) |
 | `GET /admin/rebuild`, `POST /admin/rebuild/{action}` | Rebuild the whole index into shadow tables and swap it in (SP-2.3, below) |

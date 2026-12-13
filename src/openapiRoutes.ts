@@ -10,6 +10,7 @@ import {
 	createOpenApiRoute,
 	curateAuth,
 	searchIndexWriteAuth,
+	mcpReadAuth,
 	curateOrAdminAuth,
 	curatePermissionsClaimAuth,
 	discoverySubmissionViewAuth,
@@ -38,6 +39,7 @@ import {
 } from "./openapiSubmitPodcastRoutes";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
+import { searchDocById, searchLookupEpisode } from "./searchLookups";
 import { addBookmark } from "./addBookmark";
 import { createPerson } from "./createPerson";
 import { createSubject } from "./createSubject";
@@ -183,6 +185,11 @@ import {
 	searchRebuildRequestSchema,
 	searchRebuildStatusSchema,
 	searchAdminInventoryQuerySchema,
+	searchDocSchema,
+	searchLookupServiceParam,
+	searchLookupConflictSchema,
+	searchDocIdParam,
+	searchLookupEpisodeResponseSchema,
 	searchAdminDocsRequestSchema,
 	searchWorkerErrorSchema,
 	subjectChangeRequestSchema,
@@ -2543,6 +2550,47 @@ export const StreamingScrapeSurveyRoute = createOpenApiRoute(streamingScrapeSurv
 			},
 			...authResponses,
 			...serverErrorResponse
+		}
+	}
+});
+
+export const SearchLookupEpisodeRoute = createOpenApiRoute(searchLookupEpisode, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "Look up an episode by its Spotify, Apple or YouTube id (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`; a person's token is 403 even with it. " +
+			"Reads the D1 search index by service id. 404 when no document has the id; 409 with `ids` when more than one does.",
+		request: { params: searchLookupServiceParam },
+		responses: {
+			200: { description: "The document with that id", ...contentJson(searchLookupEpisodeResponseSchema) },
+			400: { description: "Unknown service or bad id", ...contentJson(searchWorkerErrorSchema) },
+			404: { description: "No document has that id", ...contentJson(searchWorkerErrorSchema) },
+			409: { description: "More than one document has that id; `ids` names them", ...contentJson(searchLookupConflictSchema) },
+			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
+			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
+			...authResponses
+		}
+	}
+});
+
+export const SearchDocByIdRoute = createOpenApiRoute(searchDocById, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "Get one search document by id (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`; a person's token is 403 even with it. " +
+			"Reads the D1 search index. Optional `series` must equal the document's series name (case-insensitive), or the answer is 404.",
+		request: { params: searchDocIdParam, query: z.object({ series: z.string().min(1).optional() }) },
+		responses: {
+			200: { description: "The document", ...contentJson(searchDocSchema) },
+			400: { description: "Bad id or series", ...contentJson(searchWorkerErrorSchema) },
+			404: { description: "No document with that id (and series, when given)", ...contentJson(searchWorkerErrorSchema) },
+			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
+			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
+			...authResponses
 		}
 	}
 });
