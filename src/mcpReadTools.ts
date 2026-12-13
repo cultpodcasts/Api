@@ -166,8 +166,14 @@ export async function callMcpReadTool(
 	if (!request.ok) {
 		return errorResult(request.message);
 	}
-	const resp = await dispatch(request.path);
-	const text = await resp.text();
+	let resp: Response;
+	let text: string;
+	try {
+		resp = await dispatch(request.path);
+		text = await resp.text();
+	} catch {
+		return errorResult("HTTP 502: tool dispatch failed");
+	}
 	if (resp.status < 200 || resp.status >= 300) {
 		return errorResult(`HTTP ${resp.status}: ${text}`);
 	}

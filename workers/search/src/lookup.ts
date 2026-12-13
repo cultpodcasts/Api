@@ -43,7 +43,8 @@ function decodeSegment(raw: string): string | null {
 export async function lookupEpisodeByService(request: Request, env: SearchEnv, service: string, rawId: string): Promise<Response> {
 	const requestId = requestIdFromRequest(request);
 	const route = SearchWorkerRoute.LookupEpisode;
-	if (!(service in SERVICE_COLUMNS)) {
+	// own-property check, not `in`: inherited keys (constructor, toString, __proto__) must be a 400, never a column.
+	if (!Object.prototype.hasOwnProperty.call(SERVICE_COLUMNS, service)) {
 		return json(errorBody("BadRequest", "service must be spotify, apple or youtube."), 400);
 	}
 	const id = decodeSegment(rawId);
@@ -53,7 +54,7 @@ export async function lookupEpisodeByService(request: Request, env: SearchEnv, s
 	const column = SERVICE_COLUMNS[service as LookupService];
 	let rows: { id: string; kind: string; podcast_apple_id: string | null }[];
 	try {
-		// The column name comes from SERVICE_COLUMNS, never from the request.
+		// The column name comes from an own key of SERVICE_COLUMNS (checked above), never from the request.
 		const result = await readSession(env)
 			.prepare(`SELECT id, kind, podcast_apple_id FROM search_docs WHERE ${column} = ?1 ORDER BY id LIMIT 3`)
 			.bind(id)

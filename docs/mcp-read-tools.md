@@ -7,7 +7,7 @@ at `POST /mcp` (JSON-RPC 2.0, one JSON response per request, protocol `2025-06-1
 
 Only a dedicated Auth0 M2M client (`client_credentials`) holding the scope **`read:mcp`** on the Api.
 The Worker code here checks that scope; **creating** the scope, role and client is a separate change, the Terraform
-module `auth0-mcp-read` in the companion PR (cultpodcasts/Api, branch `feat/359-mcp-auth0-module`). Until that is
+module `auth0-mcp-read` in the companion PR cultpodcasts/Api#373. Until that is
 applied, no token carries `read:mcp`, so every call is refused with `403`. Missing or invalid token: `401`. A person's token, or a
 client without `read:mcp`: `403`. Admin and curate do not grant access. The endpoint never stores or
 mints credentials.

@@ -84,6 +84,19 @@ describe("search Worker GET /lookup/episode/{service}/{id} (cultpodcasts/Api#359
 		expect((await get(env, `/lookup/episode/spotify/${longId}`)).status).toBe(400);
 	});
 
+	it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+		"answers 400 for the inherited key %s and never touches D1",
+		async (service) => {
+			const seeded = await seed(migratedSearchDb(), [doc("placeholder", { spotifyId: "other" })]);
+			const touched: string[] = [];
+			const env = { ...seeded, SEARCH_DB: new Proxy(seeded.SEARCH_DB, { get: (t, p, r) => (touched.push(String(p)), Reflect.get(t, p, r)) }) } as SearchEnv;
+			const resp = await get(env, `/lookup/episode/${service}/x`);
+			expect(resp.status).toBe(400);
+			expect(resp.body.error.code).toBe("BadRequest");
+			expect(touched).toEqual([]);
+		}
+	);
+
 	it("rejects non-GET methods with 405", async () => {
 		const env = await seed(migratedSearchDb(), [doc("placeholder", { spotifyId: "other" })]);
 		expect((await get(env, "/lookup/episode/spotify/sp1", "POST")).status).toBe(405);

@@ -4,7 +4,7 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
  * The read-only MCP tools' caller gate (cultpodcasts/Api#359). Only an M2M client holding this
- * scope may call; the Terraform module `auth0-mcp-read` (companion PR, Api#359) creates it. Person tokens are refused even when
+ * scope may call; the Terraform module `auth0-mcp-read` (companion PR cultpodcasts/Api#373, ticket Api#359) creates it. Person tokens are refused even when
  * they carry it. Admin and curate are not accepted.
  */
 export const MCP_READ_PERMISSION = "read:mcp";

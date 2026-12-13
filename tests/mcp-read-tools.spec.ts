@@ -5,7 +5,7 @@ vi.mock("@cfworker/jwt", () => ({ parseJwt: vi.fn() }));
 
 import { parseJwt } from "@cfworker/jwt";
 import worker from "../src/index";
-import { buildReadToolRequest, MCP_READ_TOOLS } from "../src/mcpReadTools";
+import { buildReadToolRequest, callMcpReadTool, MCP_READ_TOOLS } from "../src/mcpReadTools";
 import { searchLookupConflictSchema } from "../src/openapiSchemas";
 import { testEnv } from "./support/honoRoute";
 
@@ -186,6 +186,13 @@ describe("tool: lookup_episode_by_service_id", () => {
 		expect(String(search.fetch.mock.calls[0][0])).toBe("https://search/lookup/episode/spotify/sp%201");
 	});
 
+	it("reports a throwing dispatch as an isError tool result, not a generic 500", async () => {
+		const result = await callMcpReadTool("lookup_episode_by_service_id", { service: "spotify", id: "x" }, async () => {
+			throw new Error("service binding down");
+		});
+		expect(result).toEqual({ content: [{ type: "text", text: "HTTP 502: tool dispatch failed" }], isError: true });
+	});
+
 	it("reports 404 as a tool error when no episode has the id", async () => {
 		const search = searchBinding(() => jsonResponse({ error: { code: "NotFound", message: "none" } }, 404));
 		const body = (await (await worker.fetch(mcp(callTool("lookup_episode_by_service_id", { service: "youtube", id: "x" }), bearer("m2m-read")), env(search))).json()) as any;
@@ -337,7 +344,7 @@ describe("admin and curate tokens without read:mcp are refused everywhere", () =
 	});
 });
 
-describe("review cycle 2 coverage", () => {
+describe("catalogue kinds, 409 contract and scope-only tokens", () => {
 	it("advertises exactly film and newsreport as the catalogue kinds in tools/list", async () => {
 		const resp = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-read")), env(searchBinding(() => jsonResponse({}))));
 		const body = (await resp.json()) as any;
