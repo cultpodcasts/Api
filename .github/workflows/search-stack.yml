@@ -29,10 +29,11 @@
 # whether the change touches infra/terraform/** (the search stacks, not Markdown) or this workflow.
 # If so (and always for a manual run), everything above is unchanged. If not, the HCP plan, plan
 # guard and apply steps are skipped (an HCP outage cannot fail a worker-code PR) and the same job
-# runs the migrations and the code deploy against a copy of the committed wrangler.search.jsonc,
-# but only after a guard confirms the last Terraform change on main has a successful production
-# apply (check-infra-applied.sh): code never deploys onto unapplied infrastructure. Docs-only
-# changes (docs/**, *.md) do not trigger the workflow at all.
+# runs the migrations and the code deploy against a copy of the committed wrangler.search.jsonc.
+# PRODUCTION only: a guard first confirms the last Terraform change on main has a successful
+# production apply (check-infra-applied.sh), so production code never deploys onto unapplied
+# infrastructure. Previews are not gated on production's apply status. Docs-only changes (docs/**,
+# *.md) do not trigger the workflow at all.
 #
 # Safe before setup: with the repo secrets missing, the secret-dependent jobs are skipped; the
 # preview job is skipped until the cloudflare-preview environment exists (a job naming a missing
@@ -143,7 +144,7 @@ jobs:
   # Does this change touch Terraform? (#367) Decides whether the HCP jobs and steps run. No secrets
   # and no HCP: only git history and a read-only GITHUB_TOKEN. It also answers, for a change
   # Fail-safe: anything it cannot work out counts as "Terraform changed" (the chain below, unchanged).
-  # The guard against deploying onto unapplied infrastructure runs in the deploy jobs, at deploy time.
+  # The guard against deploying onto unapplied infrastructure runs in the production apply job, at deploy time.
   changes:
     name: changes (Terraform touched?)
     runs-on: ubuntu-latest
@@ -319,7 +320,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      actions: read
     # For the id sync job (#279). Database names and ids are not secrets.
     outputs:
       ids_match: ${{ steps.ids.outputs.ids_match }}
@@ -339,8 +339,6 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: needs.changes.outputs.terraform == 'true'
@@ -410,19 +408,10 @@ jobs:
         if: needs.changes.outputs.terraform == 'true'
         run: bash infra/terraform/scripts/prepare-deploy-config.sh "$RUNNER_TEMP/tf-outputs.json" "$DEPLOY_CONFIG"
 
-      # No Terraform in this change: the code may only deploy onto infrastructure that has been
-      # applied. Checked here, at deploy time (after any approval or concurrency queue): the last
-      # Terraform change on main needs a successful production apply; otherwise nothing is deployed.
-      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
-        if: needs.changes.outputs.terraform != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: bash infra/terraform/scripts/check-infra-applied.sh origin/main
-
       # No Terraform change: no HCP outputs. The deploy config is a plain copy of the committed file
-      # (so the migrations and the deploy below are identical in both paths); the guard above has
-      # checked the infrastructure is applied. No ids output, so no id sync PR.
+      # (so the migrations and the deploy below are identical in both paths). Preview is NOT gated on
+      # production's apply status (Jon, #367): it deploys whatever the PR contains onto the preview
+      # stack. No ids output, so no id sync PR.
       - name: Deploy config from the committed wrangler.search.jsonc (no Terraform change)
         if: needs.changes.outputs.terraform != 'true'
         run: cp wrangler.search.jsonc "$DEPLOY_CONFIG"
@@ -552,6 +541,7 @@ jobs:
       # No Terraform in this change: the code may only deploy onto infrastructure that has been
       # applied. Checked here, at deploy time (after any approval or concurrency queue): the last
       # Terraform change on main needs a successful production apply; otherwise nothing is deployed.
+      # Production only: previews are not gated on this (Jon, #367).
       - name: Guard (no Terraform change here, so infrastructure on main must be applied)
         if: needs.changes.outputs.terraform != 'true'
         env:

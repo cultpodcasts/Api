@@ -53,10 +53,12 @@ redeploy preview for unrelated PRs.
 `infra/terraform/**` (not the Auth0 stacks, not Markdown) or the workflow; a manual run always counts. If it does, the chain above
 is unchanged. If it does not, the HCP workspace check, init, plan, plan guard and apply are skipped, so an HCP outage cannot fail a
 worker-code PR, and the same job runs the migrations and the deploy against a plain copy of the committed `wrangler.search.jsonc`.
-Because nothing applied Terraform in that run, the deploy job first runs
-[`check-infra-applied.sh`](./scripts/check-infra-applied.sh) (at deploy time, after any approval or queue): it requires a successful
-`production: apply` job in a run on `main` at or after the last Terraform commit (for a PR preview too: the production apply status is
-used as the proxy), otherwise the deploy is refused with a message. That also happens when the apply of that Terraform commit was
+Previews are **not** gated on production: a preview deploys whatever the PR contains onto the preview stack, whatever the
+production apply status.
+For the **production** deploy of a push without Terraform changes, nothing applied Terraform in that run, so the `apply` job first runs
+[`check-infra-applied.sh`](./scripts/check-infra-applied.sh) (at deploy time, after the approval and the queue): it requires a successful
+`production: apply` job in a run on `main` at or after the last Terraform commit, otherwise the deploy is refused with a message
+(intended: production code never deploys onto unapplied infrastructure). That also happens when the apply of that Terraform commit was
 **superseded**: a newer queued run replaces a pending one, and a no-Terraform run no longer re-plans and applies the older change as it
 did before. Approving a pending code-only run does not apply the Terraform. The fix is to **run the workflow manually on `main`**
 (a manual run is always a Terraform run: plan, guard, apply). Docs-only changes (`docs/**`, `*.md`) do not trigger the

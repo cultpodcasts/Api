@@ -485,9 +485,15 @@ describe("search stack workflow", () => {
 			expect(j).toMatch(/- id: ids\n\s+name: Deploy config with the Terraform database id[^\n]*\n\s+if: needs\.changes\.outputs\.terraform == 'true'/);
 			// No Terraform: the deploy config is a plain copy of the committed file, and wrangler runs are unchanged.
 			expect(j).toMatch(/if: needs\.changes\.outputs\.terraform != 'true'\n\s+run: cp wrangler\.search\.jsonc "\$DEPLOY_CONFIG"/);
-			// Without Terraform the deploy is refused unless the last Terraform change on main was applied.
-			// The guard runs here, at deploy time (not in `changes`), before the deploy config and the deploy.
+			// PRODUCTION only: without Terraform the deploy is refused unless the last Terraform change on main was
+			// applied. Previews are NOT gated on production's apply status (Jon, #367): no guard, no history, no actions: read.
 			const guard = j.indexOf("run: bash infra/terraform/scripts/check-infra-applied.sh");
+			if (name === "preview") {
+				expect(j).not.toMatch(/check-infra-applied|infra_applied|actions: read|fetch-depth/);
+				expect(j).toContain("Preview is NOT gated on");
+				continue;
+			}
+			// The guard runs here, at deploy time (not in `changes`), before the deploy config and the deploy.
 			expect(guard, `${name} guard`).toBeGreaterThan(-1);
 			expect(j.slice(j.lastIndexOf("- name:", guard), guard)).toContain("if: needs.changes.outputs.terraform != 'true'");
 			expect(guard).toBeLessThan(j.indexOf("cp wrangler.search.jsonc"));
@@ -507,8 +513,9 @@ describe("search stack workflow", () => {
 		expect(j).not.toContain("check-infra-applied");
 		expect(j).not.toContain("infra_applied");
 		expect(workflow).not.toContain("infra_applied");
-		expect(job("preview")).toContain("check-infra-applied.sh origin/main");
+		expect(job("preview")).not.toContain("check-infra-applied");
 		expect(job("apply")).toContain("check-infra-applied.sh HEAD");
+		expect(workflow.match(/check-infra-applied\.sh [A-Za-z/]+\n/g)).toHaveLength(1);
 		expect(job("preview-id-sync")).toContain("needs: [preview]");
 		expect(job("production-id-sync")).toContain("needs: [apply]");
 	});

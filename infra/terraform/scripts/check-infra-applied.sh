@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# For a change that touches NO Terraform: has the last Terraform change on <ref> been applied to
-# production? (Api#367) The guard that stops code deploying onto unapplied infrastructure, now
-# that such changes no longer run plan -> apply themselves.
+# For a PRODUCTION deploy of a change that touches NO Terraform: has the last Terraform change on
+# <ref> been applied to production? (Api#367) The guard that stops production code deploying onto
+# unapplied infrastructure, now that such changes no longer run plan -> apply themselves. Used by the
+# `apply` job only: previews are deliberately NOT gated on production's apply status (Jon, #367).
 #
 # "Applied" = a search-stack run on main at (or after) the last commit under infra/terraform/**
 # (or the workflow) has a `production: apply ...` job that SUCCEEDED. That job re-plans, applies
@@ -9,7 +10,7 @@
 # Fail-closed: no Terraform history is fine (nothing to apply); a missing, pending, failed or
 # unreadable apply, or an API error, blocks the deploy with a message.
 #
-# Run INSIDE the deploy job, right before the deploy, so the answer is current after any approval
+# Run INSIDE the production apply job, right before the deploy, so the answer is current after any approval
 # or concurrency queue (a Terraform apply that finished while this run waited counts).
 # Looks at the 100 most recent push / manual runs of the workflow on main (no pagination): more than
 # 100 runs since the Terraform commit fails closed (blocks) until someone runs it manually.
@@ -17,7 +18,7 @@
 # Needs full git history of <ref> and `gh` with GH_TOKEN (actions: read) and REPO=<owner>/<repo>.
 # Exit 0 = applied (or nothing to apply), 1 = not applied or unknown: the deploy must not run.
 # Also writes infra_applied=true|false and infra_message=<one line> to $GITHUB_OUTPUT (when set).
-# Usage: check-infra-applied.sh <ref>      e.g. origin/main (PRs) or HEAD (push)
+# Usage: check-infra-applied.sh <ref>      e.g. HEAD (push / manual run on main)
 set -uo pipefail
 ref="${1:?usage: check-infra-applied.sh <ref>}"
 repo="${REPO:?REPO=owner/repo is required}"
