@@ -51,31 +51,13 @@ Cross-repo streaming ingest (membership `service`, prepare HTML fetch, BR allowl
 
 Semver patch (or higher) in `package.json` + `package-lock.json` on every shipping PR. A new cross-client contract is a **minor** bump.
 
-## Review gate (HARD, cultpodcasts/RedditPodcastPoster#1507 / #1563)
+## Review gate (HARD, cultpodcasts/RedditPodcastPoster#1507 / #1563 / #1754)
 
-`.github/workflows/review-gate.yml` publishes the commit status **`review-gate`** on every PR head SHA. It is red until the review-implement-pr reviewer says the **current head commit** is acceptable, so a PR cannot be merged mid-review. It does **not** look at CI: CI must be green separately. When the status is failure the Actions job also fails so the check run matches.
+`.github/workflows/review-gate.yml` publishes the commit status `review-gate` on every PR head SHA, mirrored byte-identical from RedditPodcastPoster (#1555 / #1754 / #1755; this repo: #368). A head is acceptable only when a trusted account (OWNER, MEMBER or COLLABORATOR) posts a PR comment or review whose rendered text has `Acceptable to merge on head <full 40-char head sha>` on its own line plus substantive review text (200+ characters, 25+ distinct words). The hidden marker and a bare Approve never turn it green; raw HTML beyond the small allow-list fails closed. Pure merge-from-base tips carry an earlier visible acceptance. Only the reviewer posts the verdict and adds `review-acceptable`; the implementor never does. Change the gate here only by re-mirroring RPP. This is a process interlock, not a security boundary: the reviewer, implementor and Jon all post as OWNER, so "only the reviewer posts the verdict" is enforced by agent rules, not GitHub. The job is named `publish-status` so the only thing called `review-gate` is the commit status.
 
-**Preferred clear path (no HTML):** with CI green, open the PR → **Review** → **Approve** on the current head. A trusted Approve auto-adds `review-acceptable` and turns `review-gate` green. **Changes requested** on the head turns it red. HTML markers remain an alternate path for agents.
-
-The reviewer's **final step** when its verdict is acceptable (marker path, optional when Approving):
-
-1. Check that every other check for the head SHA has passed (`gh pr checks <n>`). Never mark a SHA while CI is pending or red.
-2. Either **Approve** the PR on the current head, **or** post a PR **issue comment** (`gh pr comment <n>`) containing the marker for the **full 40-character head SHA** it reviewed:
-   `<!-- review-gate: acceptable sha=<head sha> -->`
-   Get the SHA with `gh pr view <n> --json headRefOid --jq .headRefOid`. To withdraw a verdict, use **Request changes** or post `<!-- review-gate: changes-requested sha=<head sha> -->`.
-3. On Approve the workflow adds `review-acceptable`. On the marker path, **then** add the label: `gh pr edit <n> --add-label review-acceptable` (a label with no acceptable Approve/marker for the head SHA and no carried acceptance is removed).
-4. Check `review-gate` is green (`gh pr checks <n>`), then move the card to Ready For Review.
-
-Rules:
-
-- Only the reviewer Approves / adds the marker and label. The implementor never does.
-- Trusted reviews and markers count only from OWNER, MEMBER or COLLABORATOR accounts. Markers in **review bodies** (as HTML text), on quoted (`>`) lines, inside fenced or indented code blocks, inside inline code spans, or for any other SHA are ignored — Approve/Changes Requested use the review *state* and `commit_id`. Comments are ordered by when they were created, so editing an old comment does not make its marker the latest; within one comment the last marker wins.
-- Any new push removes `review-acceptable` and turns the status red, **except** a head that is only merge-from-base commits on top of a SHA the reviewer already marked acceptable: `.github/scripts/merge-only-tip.cjs` walks first parents (max 10 hops) and the acceptance and label **carry** with no re-mark (cultpodcasts/RedditPodcastPoster#1555). Each hop must be a two-parent merge whose second parent is on the base branch, whose merge delta is a subset of the base side, and whose tip matches the base on every base-touched path, verified from complete compare file listings (GitHub returns at most 300 files per compare and does not page them, so a listing that reaches 300 fails closed). Filename overlap with the base is allowed when those checks hold (stacked / cherry-pick tips). Rebases, feature commits, evil or divergent merges, a changes-requested marker on the way, or an API error do not carry: the reviewer re-checks and Approves or re-marks as before.
-- The workflow runs on `pull_request_target`, `issue_comment`, and `pull_request_review`, always checking out the **default branch** only (`persist-credentials: false`), so editing the gate in a PR does not change that PR's result.
-- **Process interlock, not a security boundary.** The reviewer, the implementor and Jon all post as `cultpodcasts` (author association OWNER), and anyone with write access can add the label or post a status. "Only the reviewer marks" is enforced by agent rules, not by GitHub. (Possible future hardening: a separate reviewer GitHub App, with markers accepted only from its bot login.)
-- The job is named `publish-status`, not `review-gate`, so the only thing called `review-gate` is the commit status. GitHub would otherwise require a check run and a status of the same name.
-- Follow-on after merge (needs Jon's OK): require `review-gate` on `main`, with its source pinned to **GitHub Actions** (the app that posts the status), not "any source".
-- **Api `main` has no branch protection today**, so the follow-on here means *creating* protection on `main` (not just adding a context), with `review-gate` (and the CI checks) required.
+- Authoritative rule, reviewer steps and carry rules: [RedditPodcastPoster `AGENTS.md` § Review gate (HARD)](https://github.com/cultpodcasts/RedditPodcastPoster/blob/main/AGENTS.md#review-gate-hard-cultpodcastsredditpodcastposter1507--1563)
+- Tests: `.github/scripts/review-gate.test.cjs`, `.github/scripts/merge-only-tip.test.cjs` (`node --test '.github/scripts/*.test.cjs'`, run by `workflow-scripts-test.yml`)
+- `main` is protected: `review-gate` is a required status check (source GitHub Actions, app 15368), strict, `enforce_admins` on; no required PR reviews, no force pushes or deletions, no rulesets. `test` and `workflow-scripts-test` are not required contexts; changing protection needs Jon's OK.
 
 ## Linking PRs to tickets (HARD)
 
