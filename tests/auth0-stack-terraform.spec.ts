@@ -358,7 +358,10 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 
 	it("the permission is read:mcp, the client is M2M and the grant names exactly [read:mcp]", () => {
 		expect(mcpReadTf).toMatch(/permission\s*=\s*"read:mcp"/);
-		expect(mcpReadTf).not.toMatch(/curate|admin|write:search-index/);
+		// Pin the actual permission strings (comments stripped), not a substring over prose.
+		const code = mcpReadTf.replace(/^\s*#.*$/gm, "").replace(/^resource "[^"]+" "[^"]+"/gm, "resource");
+		const permissionLiterals = [...code.matchAll(/"((?:read|write|curate|admin)[a-z:_-]*)"/g)].map((m) => m[1]);
+		expect(permissionLiterals.every((v) => v === "read:mcp"), JSON.stringify(permissionLiterals)).toBe(true);
 		const client = block("auth0_client", "mcp_read");
 		expect(client).toMatch(/app_type\s*=\s*"non_interactive"/);
 		expect(client).toMatch(/grant_types\s*=\s*\["client_credentials"\]/);

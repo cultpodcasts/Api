@@ -41,6 +41,8 @@ resource "auth0_role_permission" "mcp_reader_read_mcp" {
   }
 }
 
+# Token lifetime is not set here: it is inherited from the Api resource server (Auth0 default), as for the
+# search-index writer.
 resource "auth0_client" "mcp_read" {
   name            = var.client_name
   description     = "MCP read tools (POST /mcp), read:mcp only. Terraform: cultpodcasts/Api#359"

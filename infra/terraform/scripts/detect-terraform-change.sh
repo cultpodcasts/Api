@@ -22,7 +22,7 @@ head="${3-}"
 is_terraform_path() {
   case "$1" in
     *.md) return 1 ;;
-    infra/terraform/auth0/* | infra/terraform/modules/auth0-search-index-writer/*) return 1 ;;
+    infra/terraform/auth0/* | infra/terraform/modules/auth0-search-index-writer/* | infra/terraform/modules/auth0-mcp-read/*) return 1 ;;
     infra/terraform/* | .github/workflows/search-stack.yml) return 0 ;;
     *) return 1 ;;
   esac
