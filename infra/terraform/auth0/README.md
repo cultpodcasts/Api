@@ -122,25 +122,6 @@ and secret**, so the writer must be re-configured from the new outputs.
   Azure stays on bicep: Terraform here creates no Azure resources. How the value gets from HCP
   state into Key Vault without a hand copy is open (see the PR's decisions).
 
-## MCP read tools (`read:mcp`)
-
-A second, independent module, `../modules/auth0-mcp-read`, wired by `mcp_read.tf` in each root,
-creates the permission `read:mcp` on the existing Api, an `MCP Reader` role (assigned to nobody),
-and a dedicated M2M client `mcp-read-tools` whose `client_credentials` grant names exactly
-`read:mcp`. It guards `POST /mcp` and the two `read:mcp` search routes
-([docs/mcp-read-tools.md](../../docs/mcp-read-tools.md), Api#359). It is separate from the writer, so
-either can be rotated or revoked alone, and neither permission opens the other's endpoints.
-
-Where the credentials go, once the stack has applied (same rules as the writer above):
-
-- **Client id** (not a secret): root output `mcp_read_client_id`.
-- **Client secret**: only in HCP state, as the sensitive root output `mcp_read_client_secret`. CI never
-  runs `terraform output`. Read it from the HCP workspace and put it in the MCP caller's secret store.
-- **Permission name**: root output `mcp_read_permission`.
-
-The path filters of `auth0-stack.yml` include the module; `search-stack.yml` ignores it, so an
-Auth0-only change never redeploys search.
-
 ## What Jon creates (once): the Auth0 bootstrap
 
 Agents never create these, never call the Management API and never see the values. Do steps 1–2

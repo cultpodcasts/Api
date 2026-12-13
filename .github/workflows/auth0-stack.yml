@@ -30,7 +30,6 @@ on:
     paths:
       - "infra/terraform/auth0/**"
       - "infra/terraform/modules/auth0-search-index-writer/**"
-      - "infra/terraform/modules/auth0-mcp-read/**"
       - "infra/terraform/scripts/plan-guard.mjs"
       - "infra/terraform/scripts/hcp-workspace-check.mjs"
       - "infra/terraform/scripts/sticky-plan-comment.mjs"
@@ -41,7 +40,6 @@ on:
     paths:
       - "infra/terraform/auth0/**"
       - "infra/terraform/modules/auth0-search-index-writer/**"
-      - "infra/terraform/modules/auth0-mcp-read/**"
       - "infra/terraform/scripts/plan-guard.mjs"
       - "infra/terraform/scripts/hcp-workspace-check.mjs"
       - "infra/terraform/scripts/sticky-plan-comment.mjs"

@@ -25,7 +25,6 @@ function readTf(dir: string): string {
 		.join("\n");
 }
 const moduleTf = readTf("infra/terraform/modules/auth0-search-index-writer");
-const mcpReadTf = readTf("infra/terraform/modules/auth0-mcp-read");
 const productionTf = readTf("infra/terraform/auth0/production");
 const previewTf = readTf("infra/terraform/auth0/preview");
 const allTf = [moduleTf, productionTf, previewTf].join("\n");
@@ -323,69 +322,10 @@ describe("Auth0 stack workflow", () => {
 	});
 
 	it("the search stack workflow ignores the Auth0 folders (no search redeploy or approval for an Auth0-only change)", () => {
-		for (const p of ['"!infra/terraform/auth0/**"', '"!infra/terraform/modules/auth0-search-index-writer/**"', '"!infra/terraform/modules/auth0-mcp-read/**"']) {
+		for (const p of ['"!infra/terraform/auth0/**"', '"!infra/terraform/modules/auth0-search-index-writer/**"']) {
 			expect(searchWorkflow.split(p).length - 1, p).toBe(2);
 			// After the include it negates, or GitHub would re-include it.
 			expect(searchWorkflow.indexOf(p)).toBeGreaterThan(searchWorkflow.indexOf('"infra/terraform/**"'));
 		}
-	});
-});
-
-describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", () => {
-	const MCP_RESOURCES = [
-		["auth0_resource_server_scope", "read_mcp"],
-		["auth0_role", "mcp_reader"],
-		["auth0_role_permission", "mcp_reader_read_mcp"],
-		["auth0_client", "mcp_read"],
-		["auth0_client_credentials", "mcp_read"],
-		["auth0_client_grant", "mcp_read"]
-	];
-	const block = (type: string, name: string): string => {
-		const start = mcpReadTf.indexOf(`resource "${type}" "${name}"`);
-		expect(start, `${type}.${name}`).toBeGreaterThanOrEqual(0);
-		const next = mcpReadTf.indexOf("\nresource ", start + 1);
-		return mcpReadTf.slice(start, next === -1 ? undefined : next);
-	};
-
-	it("declares exactly six resources, all prevent_destroy, and no auth0_resource_server", () => {
-		const declared = [...mcpReadTf.matchAll(/^resource "([a-z0-9_]+)" "([a-z0-9_]+)"/gm)].map((m) => [m[1], m[2]]);
-		expect(declared).toEqual(MCP_RESOURCES);
-		for (const [type, name] of MCP_RESOURCES) {
-			expect(block(type, name), `${type}.${name}`).toMatch(/lifecycle\s*\{\s*prevent_destroy\s*=\s*true\s*\}/);
-		}
-		expect(mcpReadTf).not.toMatch(/(resource|data) "auth0_resource_server"\s/);
-	});
-
-	it("the permission is read:mcp, the client is M2M and the grant names exactly [read:mcp]", () => {
-		expect(mcpReadTf).toMatch(/permission\s*=\s*"read:mcp"/);
-		expect(mcpReadTf).not.toMatch(/curate|admin|write:search-index/);
-		const client = block("auth0_client", "mcp_read");
-		expect(client).toMatch(/app_type\s*=\s*"non_interactive"/);
-		expect(client).toMatch(/grant_types\s*=\s*\["client_credentials"\]/);
-		const grant = block("auth0_client_grant", "mcp_read");
-		expect(grant).toMatch(/scopes\s*=\s*\[auth0_resource_server_scope\.read_mcp\.scope\]/);
-		expect(grant).toMatch(/subject_type\s*=\s*"client"/);
-		expect(grant).not.toMatch(/allow_all_scopes/);
-	});
-
-	it("the role is assigned to nobody and the secret is only a sensitive output (module and both roots)", () => {
-		expect(mcpReadTf).not.toMatch(/auth0_user_roles|auth0_user_role\b|auth0_role_permissions/);
-		expect(mcpReadTf).not.toMatch(/client_secret_wo|client_secret\s*=\s*"/);
-		expect(mcpReadTf).toMatch(/output "client_secret"\s*\{[^}]*sensitive\s*=\s*true/);
-		for (const tf of [productionTf, previewTf]) {
-			expect(tf).toMatch(/output "mcp_read_client_secret"\s*\{[^}]*module\.mcp_read\.client_secret[^}]*sensitive\s*=\s*true/);
-			expect(tf).toMatch(/output "mcp_read_client_id"\s*\{[^}]*module\.mcp_read\.client_id/);
-			expect(tf).toMatch(/output "mcp_read_permission"\s*\{[^}]*module\.mcp_read\.permission/);
-		}
-	});
-
-	it("both roots wire the module and reference the Api by identifier", () => {
-		for (const tf of [productionTf, previewTf]) {
-			expect(tf).toMatch(/source\s*=\s*"\.\.\/\.\.\/modules\/auth0-mcp-read"/);
-		}
-	});
-
-	it("the Auth0 workflow triggers on the module for pull_request and push", () => {
-		expect(workflow.split('"infra/terraform/modules/auth0-mcp-read/**"').length - 1).toBe(2);
 	});
 });

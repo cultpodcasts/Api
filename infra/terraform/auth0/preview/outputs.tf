@@ -21,20 +21,3 @@ output "client_secret" {
   value     = module.search_index_writer.client_secret
   sensitive = true
 }
-
-# MCP read tools (cultpodcasts/Api#359). Names are prefixed so they never collide with the writer's outputs above.
-output "mcp_read_permission" {
-  value = module.mcp_read.permission
-}
-
-# Not a secret: the MCP read client's id, for its caller's configuration.
-output "mcp_read_client_id" {
-  value = module.mcp_read.client_id
-}
-
-# Sensitive (masked in plan/apply/output). Only for delivering the secret to the MCP caller; see
-# infra/terraform/auth0/README.md, "MCP read tools (read:mcp)".
-output "mcp_read_client_secret" {
-  value     = module.mcp_read.client_secret
-  sensitive = true
-}
