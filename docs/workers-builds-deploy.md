@@ -7,7 +7,7 @@ Api Builds only publishes Api. US scrape Workers are separate local/ops deploys 
 | **api** | Connected: production `api` auto-deploys from `main` via Workers Builds | `npx wrangler deploy` or `npm run deploy` |
 | **api-preview** | Connected (`main` + PR branches) | `npx wrangler deploy --env preview` or `npm run deploy -- --env preview` |
 
-Evidence for **api** (2026-12-13): Api#362 merged on 12 Dec 2026 at 17:46 UTC and the production `api` Worker deployed at 17:48 UTC as version `7db366c8` via Workers Builds from `main`. So a merged route is live on production `api` within minutes of the merge once the build succeeds (a failed build leaves the previous deployment serving).
+Evidence for **api** (2026-12-13): Api#362 merged on 12 Dec 2026 at 17:46 UTC and the production `api` Worker deployed at 17:48 UTC as version `7db366c8` via Workers Builds from `main`. Production `api` has been observed to deploy within minutes (Api#362: merged 17:46 UTC, deployed 17:48 UTC as version `7db366c8`; Workers Builds: `api` check run success on the merge commit).
 
 The `streaming-scrape-us` and `streaming-scrape-us-preview` Builds state is **unverified since 2026-11-21**, when only the preview twin was recorded as connected and production `streaming-scrape-us` had no Builds trigger. Check the dashboard before relying on either. The search Worker (`search` / `search-preview`) is not a Workers Builds project: it deploys from `.github/workflows/search-stack.yml` (`wrangler.search.jsonc`).
 
