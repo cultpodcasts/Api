@@ -173,6 +173,15 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 		});
 	});
 
+	it("writes series_name_norm on insert and keeps it in step on update (#365)", async () => {
+		const { db, env } = fixture();
+		await write(env, { upserts: [doc("ep-1", { seriesName: "Café Crime" }), doc("ep-2", { seriesName: null })] });
+		expect(row(db, "ep-1")).toMatchObject({ series_name: "Café Crime", series_name_norm: "cafe crime" });
+		expect(row(db, "ep-2")).toMatchObject({ series_name_norm: null });
+		await write(env, { upserts: [doc("ep-1", { seriesName: "İstanbul Ünal", modifiedAt: T0 + 1 })] });
+		expect(row(db, "ep-1")).toMatchObject({ series_name: "İstanbul Ünal", series_name_norm: "istanbul unal" });
+	});
+
 	it("keeps one item per line in list columns, even when an item contains a newline", async () => {
 		const { db, env } = fixture();
 		await write(env, { upserts: [doc("film-1", { alternativeTitles: ["Line one\nstill one", "Two"], guests: ["A\r\nB"] })] });

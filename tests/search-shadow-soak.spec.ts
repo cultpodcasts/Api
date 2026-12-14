@@ -35,7 +35,8 @@ import {
 	SEARCH_SHADOW_SOAK_PATH,
 	searchShadowSoakPage,
 	showFor,
-	soakDates
+	soakDates,
+	textGapNote
 } from "../src/searchShadowSoakPage";
 import { LIVE_REFRESH_DECIDE_JS, type LiveAction, type LiveResponse } from "../src/searchShadowSoakLive";
 import { niceCeiling, renderChart } from "../src/soakCharts";
@@ -46,7 +47,7 @@ import { testEnv as auth0TestEnv } from "./support/honoRoute";
 const NOW = Date.UTC(2026, 10, 23, 21, 0, 0); // 23 Nov 2026 21:00 UTC
 
 function counts(partial: Partial<SoakCounts> = {}): SoakCounts {
-	return { samples: 1000, unavailable: 0, timeouts: 0, retried: 0, bothOk: 1000, countSamples: 1000, countWithin: 1000, browseSamples: 100, browseOk: 100, ...partial };
+	return { samples: 1000, unavailable: 0, timeouts: 0, retried: 0, bothOk: 1000, countSamples: 1000, countWithin: 1000, browseSamples: 100, browseOk: 100, textSamples: 900, textUnavailable: 0, ...partial };
 }
 
 function liveRefreshDecide(r: LiveResponse): LiveAction {
@@ -60,7 +61,7 @@ function shadowLog(partial: Partial<SearchShadowLog> = {}): SearchShadowLog {
 	return {
 		message: "search shadow",
 		queryKind: "browse",
-		query: "secret user text",
+		queryText: "secret user text",
 		azure: { status: 200, latencyMs: 80, count: 12, topIds: ["a"], cacheStatus: "HIT" },
 		d1: { status: 200, latencyMs: 40, count: 12, topIds: ["a"] },
 		overlap: { topN: 10, matched: 1, sameOrder: true },
@@ -175,6 +176,16 @@ describe("soakQueries", () => {
 	it("reads the retried count back from a daily row, and 0 when an old row has none (Api #346)", () => {
 		expect(parseCountsRow({ samples: 10, retried: 3 }).retried).toBe(3);
 		expect(parseCountsRow({ samples: 10 }).retried).toBe(0);
+	});
+
+	it("counts typed-search samples and their unavailable share per day (Api #348)", () => {
+		const q = soakQueries("search_shadow", NOW);
+		expect(q.daily).toContain("sumIf(_sample_interval, blob1 = 'text') AS textSamples");
+		expect(q.daily).toContain("sumIf(_sample_interval, blob1 = 'text' AND double3 = 1) AS textUnavailable");
+		const row = parseCountsRow({ samples: 10, textSamples: 4, textUnavailable: 1 });
+		expect(row.textSamples).toBe(4);
+		expect(row.textUnavailable).toBe(1);
+		expect(parseCountsRow({ samples: 10 }).textSamples).toBe(0);
 	});
 
 	it("refuses a dataset name that is not a plain identifier", () => {
@@ -585,6 +596,24 @@ describe("soak page display helpers", () => {
 			expect(run.status.textContent).toBe("Offline · retrying in a minute");
 			expect(run.box.innerHTML).toBe("OLD");
 		});
+	});
+
+	it("reports typed-search samples apart from browse, and says so when there are none (Api #348)", () => {
+		const daily = (c: Partial<SoakCounts>) => ({
+			daily: [{ bucket_day: "2026-11-23 00:00:00", ...counts({ samples: 4, browseSamples: 4, browseOk: 4, countSamples: 4, countWithin: 4, bothOk: 4, ...c }) }],
+			dailyLatency: [{ bucket_day: "2026-11-23 00:00:00", azureP50: 600, azureP95: 820, d1P50: 380, d1P95: 570, samples: 4 }],
+			weekLatency: undefined,
+			cacheLatency: []
+		});
+		const browseOnly = renderSoakReport(buildSoakReport(NOW, daily({ textSamples: 0 })), "production");
+		expect(browseOnly).toContain("No typed-search samples.");
+		expect(browseOnly).toContain("text 0 (0 unavailable)");
+		const mixed = renderSoakReport(buildSoakReport(NOW, daily({ textSamples: 3, textUnavailable: 1 })), "production");
+		expect(mixed).not.toContain("No typed-search samples.");
+		expect(mixed).toContain("text 3 (1 unavailable)");
+		expect(textGapNote({ samples: 0, textSamples: 0 })).toBe("");
+		expect(textGapNote({ samples: 10, textSamples: 1 })).toBe("");
+		expect(textGapNote({ samples: 10, textSamples: 0 })).toContain("browse lookup");
 	});
 
 	it("leads with a plain status, today's cards and no rows for empty days", () => {

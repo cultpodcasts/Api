@@ -18,6 +18,13 @@ import { openApiDocumentVersion, openApiInfoForEnvironment, resolveApiEnvironmen
 import { openApiTagDefinitions } from './openapiTags';
 import { registerBearerAuthScheme } from './openapiRouteFactory';
 import { registerOpenApiRoutes } from './registerOpenApiRoutes';
+import { Auth0Middleware } from './Auth0Middleware';
+import type { AppContext } from './AppContext';
+import { mcpReadRefusal } from './mcpReadAccess';
+import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
+
+const MCP_PATH = '/mcp';
+const MCP_MAX_BODY_BYTES = 64 * 1024;
 const app = new Hono<{ Bindings: Env }>();
 const OPENAPI_AUTH_COOKIE = 'openapi_access_token';
 const OPENAPI_AUTH_STATE_COOKIE = 'openapi_auth_state';
@@ -76,7 +83,29 @@ const isOpenApiAuthBypassPath = (pathname: string): boolean => {
 	return pathname === '/docs/login' ||
 		pathname === '/docs/callback' ||
 		pathname === '/docs/auth/callback' ||
-		pathname === '/docs/logout';
+		pathname === '/docs/logout' ||
+		pathname === '/docs/forbidden';
+};
+
+const PAGE_HARDENING_HEADERS = {
+	'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+	'X-Content-Type-Options': 'nosniff'
+};
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store', 'Vary': 'Accept' };
+
+const wantsHtml = (c: any): boolean => !!c.req.header('Accept')?.includes('text/html');
+
+// One rule for a signed-in caller without `admin`: browsers get the explanation page, API clients the
+// JSON 403. The response varies on Accept, so it must never be cached (Api #354).
+const forbiddenResponse = (c: any) => {
+	for (const [name, value] of Object.entries(NO_STORE_HEADERS)) {
+		c.header(name, value);
+	}
+	if (wantsHtml(c)) {
+		return c.redirect('/docs/forbidden');
+	}
+	return c.json({ error: 'Forbidden' }, 403);
 };
 
 const requireOpenApiAuth = async (c: any, next: () => Promise<void>) => {
@@ -102,7 +131,7 @@ const requireOpenApiAuth = async (c: any, next: () => Promise<void>) => {
 		return c.json({ error: 'Unauthorised' }, 401);
 	}
 	if (!isAdmin(payload)) {
-		return c.json({ error: 'Forbidden' }, 403);
+		return forbiddenResponse(c);
 	}
 
 	await next();
@@ -165,6 +194,11 @@ app.get('/docs/login', (c) => {
 	authorizeUrl.searchParams.set('audience', audience);
 	authorizeUrl.searchParams.set('scope', 'openid profile email');
 	authorizeUrl.searchParams.set('state', state);
+	// Lets "Sign in again" force Auth0 to ask for credentials instead of silently reusing its SSO session.
+	const prompt = c.req.query('prompt');
+	if (prompt === 'login' || prompt === 'select_account') {
+		authorizeUrl.searchParams.set('prompt', prompt);
+	}
 
 	return c.redirect(authorizeUrl.toString());
 });
@@ -204,7 +238,7 @@ app.get('/docs/auth/callback', async (c) => {
 		return c.json({ error: 'Unauthorised' }, 401);
 	}
 	if (!isAdmin(payload)) {
-		return c.json({ error: 'Forbidden' }, 403);
+		return forbiddenResponse(c);
 	}
 
 	setCookie(c, OPENAPI_AUTH_COOKIE, token!, {
@@ -242,11 +276,82 @@ app.get('/docs/logout', (c) => {
 		maxAge: 0,
 		expires: new Date(0)
 	});
-	return c.json({ message: 'Logged out from docs session' });
+	if (wantsHtml(c)) {
+		return c.html(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Signed out of docs</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}a.button{display:inline-block;padding:.5rem .9rem;border-radius:6px;background:#2d6cdf;color:#fff;text-decoration:none}</style>
+</head>
+<body>
+<h1>Signed out of docs</h1>
+<p>Your docs session has ended. Choose an account when you sign in again.</p>
+<p><a class="button" href="/docs/login?prompt=login">Sign in</a></p>
+</body>
+</html>`, 200, { ...NO_STORE_HEADERS, ...PAGE_HARDENING_HEADERS });
+	}
+	return c.json({ message: 'Logged out from docs session' }, 200, NO_STORE_HEADERS);
+});
+
+// Shown to a signed-in browser user who lacks the admin permission. Does not echo the token or email.
+app.get('/docs/forbidden', (c) => {
+	return c.html(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Docs access: admin permission required</title>
+<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;line-height:1.5}a.button{display:inline-block;margin:.25rem .5rem .25rem 0;padding:.5rem .9rem;border-radius:6px;background:#2d6cdf;color:#fff;text-decoration:none}</style>
+</head>
+<body>
+<h1>Admin permission required</h1>
+<p>You are signed in, but the account you used does not have the <code>admin</code> permission needed for the API docs.</p>
+<p>To use another account, sign out, then sign in again and choose the account that has access.</p>
+<p>
+<a class="button" href="/docs/logout">Sign out of docs</a>
+<a class="button" href="/docs/login?prompt=login">Sign in again</a>
+</p>
+</body>
+</html>`, 200, { ...NO_STORE_HEADERS, ...PAGE_HARDENING_HEADERS });
 });
 
 // Admin-only via requireOpenApiAuth on /docs/* (cultpodcasts/Api#304).
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
+
+// Read-only MCP tools (cultpodcasts/Api#359). Only the read:mcp M2M client may call it (mcpReadAccess.ts).
+// Tool calls are dispatched through this same app with the caller's token, so the read routes run
+// the same gate as a direct call.
+const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
+mcpApp.use('/', Auth0Middleware);
+// Streamable HTTP clients may probe for an SSE stream with GET; this server offers none.
+mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
+mcpApp.post('/', async (c) => {
+	const payload = c.var.auth0("payload");
+	const refusal = mcpReadRefusal(payload);
+	if (refusal) {
+		return c.json({ error: refusal.message }, refusal.status);
+	}
+	// Reject an oversized body before parsing it (the read tools take a few short strings).
+	const declaredLength = Number(c.req.header('Content-Length') ?? '0');
+	if (Number.isFinite(declaredLength) && declaredLength > MCP_MAX_BODY_BYTES) {
+		return c.json({ error: 'Request body too large' }, 413);
+	}
+	const authorization = c.req.header('Authorization') ?? '';
+	let body: unknown;
+	try {
+		body = await c.req.json();
+	} catch {
+		return c.json({ jsonrpc: '2.0', id: null, error: { code: JSON_RPC_ERRORS.parse, message: 'Parse error' } }, 400);
+	}
+	const reply = await handleMcpPayload(body, {
+		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
+		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
+			method: 'GET',
+			headers: { Authorization: authorization }
+		}), c.env)
+	});
+	if (reply === null) {
+		return c.newResponse(null, 202);
+	}
+	return c.json(reply.body, reply.status as 200);
+});
+app.route(MCP_PATH, mcpApp);
 
 app.get('/docs', (c) => {
 	return c.html(buildDocsPageHtml({

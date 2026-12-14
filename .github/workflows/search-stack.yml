@@ -25,6 +25,16 @@
 # A committed id that differs only warns; the *-id-sync job then opens (or updates) one PR per
 # stack syncing the committed file (branch ci/sync-search-d1-id-<stack>, base main).
 #
+# Terraform only when Terraform changed (#367): the `changes` job decides, from git alone (no HCP),
+# whether the change touches infra/terraform/** (the search stacks, not Markdown) or this workflow.
+# If so (and always for a manual run), everything above is unchanged. If not, the HCP plan, plan
+# guard and apply steps are skipped (an HCP outage cannot fail a worker-code PR) and the same job
+# runs the migrations and the code deploy against a copy of the committed wrangler.search.jsonc.
+# PRODUCTION only: a guard first confirms the last Terraform change on main has a successful
+# production apply (check-infra-applied.sh), so production code never deploys onto unapplied
+# infrastructure. Previews are not gated on production's apply status. Docs-only changes (docs/**,
+# *.md) do not trigger the workflow at all.
+#
 # Safe before setup: with the repo secrets missing, the secret-dependent jobs are skipped; the
 # preview job is skipped until the cloudflare-preview environment exists (a job naming a missing
 # environment would CREATE it, unprotected), and the production apply until cloudflare-production
@@ -58,6 +68,13 @@ on:
       # PRs only: production search already exists, and an api-only change on main must not queue
       # a cloudflare-production approval.
       - "wrangler.jsonc"
+      # Docs-only changes skip the workflow entirely (#367). A negative pattern removes a file
+      # matched above; a PR that also changes any real trigger path still runs. Nothing required
+      # comes from this workflow (branch protection requires only `review-gate`, which
+      # review-gate.yml publishes on every PR), so a skipped workflow cannot leave a required
+      # check pending.
+      - "!docs/**"
+      - "!**/*.md"
   push:
     branches:
       - main
@@ -70,6 +87,8 @@ on:
       - "workers/search/**"
       - "wrangler.search.jsonc"
       - ".github/workflows/search-stack.yml"
+      - "!docs/**"
+      - "!**/*.md"
   # Manual run on main: first apply, a rebuild from scratch, or a re-deploy. Still gated by the
   # environment approval and the plan guard.
   workflow_dispatch:
@@ -121,6 +140,31 @@ jobs:
             terraform -chdir="$dir" init -backend=false
             terraform -chdir="$dir" validate
           done
+
+  # Does this change touch Terraform? (#367) Decides whether the HCP jobs and steps run. No secrets
+  # and no HCP: only git history and a read-only GITHUB_TOKEN. It also answers, for a change
+  # Fail-safe: anything it cannot work out counts as "Terraform changed" (the chain below, unchanged).
+  # The guard against deploying onto unapplied infrastructure runs in the production apply job, at deploy time.
+  changes:
+    name: changes (Terraform touched?)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      terraform: ${{ steps.detect.outputs.terraform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # PR: base...head. Push: before..after. Manual run: always Terraform (first apply / rebuild).
+      - id: detect
+        name: Does this change touch infra/terraform/** or this workflow?
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash infra/terraform/scripts/detect-terraform-change.sh "$EVENT_NAME" "$BASE_SHA" "$HEAD_SHA"
 
   readiness:
     name: readiness (secrets + environments)
@@ -182,8 +226,12 @@ jobs:
 
   plan:
     name: production plan + guard
-    needs: [validate, readiness]
-    if: needs.readiness.outputs.configured == 'true'
+    needs: [changes, validate, readiness]
+    # HCP only when this change touches Terraform (#367). No status function: every need above
+    # always runs, so GitHub's implicit success() holds and a skipped plan is a deliberate skip.
+    if: >-
+      needs.readiness.outputs.configured == 'true' &&
+      needs.changes.outputs.terraform == 'true'
     runs-on: ubuntu-latest
     # A newer push to the same PR supersedes an older PR plan. Main pushes and manual runs are
     # never cancelled (a cancel mid-plan could leave the HCP lock held, or drop the first-apply
@@ -252,8 +300,10 @@ jobs:
 
   preview:
     name: "preview: apply -> migrations -> deploy"
-    needs: [validate, readiness]
-    # Same-repo PRs only: fork PRs never get the environment secret or a deploy.
+    needs: [changes, validate, readiness]
+    # Same-repo PRs only: fork PRs never get the environment secret or a deploy. Runs for every
+    # such PR: with Terraform changes it applies first (the HCP steps below); without, it is the
+    # code deploy alone and never contacts HCP (#367).
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -291,6 +341,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: needs.changes.outputs.terraform == 'true'
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
@@ -302,23 +353,27 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: HCP workspace exists with Execution Mode Local
+        if: needs.changes.outputs.terraform == 'true'
         run: node infra/terraform/scripts/hcp-workspace-check.mjs "$TF_DIR/versions.tf"
 
       - name: terraform init
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" init -lock-timeout=5m
 
       - name: terraform plan
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=tfplan
 
       # Preview data is a resyncable copy, so CI may (re)create the preview database: that is
       # what lets a torn-down preview stack rebuild itself. Delete/replace is still refused.
       - name: Plan guard (no destroy / replace; preview D1 create allowed)
+        if: needs.changes.outputs.terraform == 'true'
         run: |
           terraform -chdir="$TF_DIR" show -json tfplan > "$RUNNER_TEMP/plan.json"
           node infra/terraform/scripts/plan-guard.mjs "$RUNNER_TEMP/plan.json" --allow-d1-create
 
       - name: Plan summary
-        if: always()
+        if: always() && needs.changes.outputs.terraform == 'true'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -332,23 +387,34 @@ jobs:
           cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Post preview plan to PR
-        if: always()
+        if: always() && needs.changes.outputs.terraform == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: node infra/terraform/scripts/sticky-plan-comment.mjs "$PR" "$RUNNER_TEMP/plan.md" "<!-- terraform-search-preview-plan -->"
 
       - name: terraform apply (guarded saved plan only)
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" apply -lock-timeout=5m -input=false tfplan
 
       - name: Terraform outputs
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" output -json > "$RUNNER_TEMP/tf-outputs.json"
 
       # Option 3 (#279): a rebuilt stack has a new D1 id. Deploy with the Terraform id from a
       # temporary copy; a differing committed id only warns, and the id sync job opens the PR.
       - id: ids
         name: Deploy config with the Terraform database id (committed wrangler.search.jsonc untouched)
+        if: needs.changes.outputs.terraform == 'true'
         run: bash infra/terraform/scripts/prepare-deploy-config.sh "$RUNNER_TEMP/tf-outputs.json" "$DEPLOY_CONFIG"
+
+      # No Terraform change: no HCP outputs. The deploy config is a plain copy of the committed file
+      # (so the migrations and the deploy below are identical in both paths). Preview is NOT gated on
+      # production's apply status (Jon, #367): it deploys whatever the PR contains onto the preview
+      # stack. No ids output, so no id sync PR.
+      - name: Deploy config from the committed wrangler.search.jsonc (no Terraform change)
+        if: needs.changes.outputs.terraform != 'true'
+        run: cp wrangler.search.jsonc "$DEPLOY_CONFIG"
 
       # Install scripts of every dependency run here: keep the Cloudflare Edit token and the HCP
       # token out of this step (step env overrides job env). Later steps get them back.
@@ -376,12 +442,21 @@ jobs:
 
   apply:
     name: "production: apply -> migrations -> deploy (approval required)"
-    needs: [plan, readiness]
+    needs: [changes, validate, plan, readiness]
+    # `plan` is skipped when this push changed no Terraform (#367), and a job whose need was
+    # skipped is skipped unless the condition carries a status function. So `!cancelled()` plus
+    # explicit results: with Terraform changed, `plan` must have SUCCEEDED (a failed or skipped plan
+    # never reaches the apply, as before); without, `plan` is allowed to be skipped.
     if: >-
+      !cancelled() &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
+      needs.changes.result == 'success' &&
+      needs.validate.result == 'success' &&
+      needs.readiness.result == 'success' &&
       needs.readiness.outputs.configured == 'true' &&
-      needs.readiness.outputs.apply_protected == 'true'
+      needs.readiness.outputs.apply_protected == 'true' &&
+      (needs.changes.outputs.terraform != 'true' || needs.plan.result == 'success')
     runs-on: ubuntu-latest
     environment: cloudflare-production
     # Never cancel an apply. A newer main run may supersede a pending (not yet started) older
@@ -390,6 +465,10 @@ jobs:
     concurrency:
       group: search-stack-production
       cancel-in-progress: false
+    # actions: read for the no-Terraform guard (check-infra-applied.sh reads this workflow's runs).
+    permissions:
+      contents: read
+      actions: read
     # For the id sync job (#279). Database names and ids are not secrets.
     outputs:
       ids_match: ${{ steps.ids.outputs.ids_match }}
@@ -409,8 +488,11 @@ jobs:
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: needs.changes.outputs.terraform == 'true'
         with:
           terraform_version: ${{ env.TF_VERSION }}
           terraform_wrapper: false
@@ -422,32 +504,57 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: HCP workspace exists with Execution Mode Local
+        if: needs.changes.outputs.terraform == 'true'
         run: node infra/terraform/scripts/hcp-workspace-check.mjs "$TF_DIR/versions.tf"
 
       - name: terraform init
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" init -lock-timeout=5m
 
       # Re-plan after approval: state may have moved since the plan job ran.
       - name: terraform plan
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=tfplan
 
       - name: Plan guard (no destroy / replace of D1 or Worker shells; no unexpected D1 create)
+        if: needs.changes.outputs.terraform == 'true'
         run: |
           terraform -chdir="$TF_DIR" show -json tfplan > "$RUNNER_TEMP/plan.json"
           # shellcheck disable=SC2086 # PLAN_GUARD_FLAGS is empty or one flag
           node infra/terraform/scripts/plan-guard.mjs "$RUNNER_TEMP/plan.json" $PLAN_GUARD_FLAGS
 
       - name: terraform apply (guarded saved plan only)
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" apply -lock-timeout=5m -input=false tfplan
 
       - name: Terraform outputs
+        if: needs.changes.outputs.terraform == 'true'
         run: terraform -chdir="$TF_DIR" output -json > "$RUNNER_TEMP/tf-outputs.json"
 
       # Option 3 (#279): a rebuilt stack has a new D1 id. Deploy with the Terraform id from a
       # temporary copy; a differing committed id only warns, and the id sync job opens the PR.
       - id: ids
         name: Deploy config with the Terraform database id (committed wrangler.search.jsonc untouched)
+        if: needs.changes.outputs.terraform == 'true'
         run: bash infra/terraform/scripts/prepare-deploy-config.sh "$RUNNER_TEMP/tf-outputs.json" "$DEPLOY_CONFIG"
+
+      # No Terraform in this change: the code may only deploy onto infrastructure that has been
+      # applied. Checked here, at deploy time (after any approval or concurrency queue): the last
+      # Terraform change on main needs a successful production apply; otherwise nothing is deployed.
+      # Production only: previews are not gated on this (Jon, #367).
+      - name: Guard (no Terraform change here, so infrastructure on main must be applied)
+        if: needs.changes.outputs.terraform != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: bash infra/terraform/scripts/check-infra-applied.sh HEAD
+
+      # No Terraform change: no HCP outputs. The deploy config is a plain copy of the committed file
+      # (so the migrations and the deploy below are identical in both paths); the guard above has
+      # checked the infrastructure is applied. No ids output, so no id sync PR.
+      - name: Deploy config from the committed wrangler.search.jsonc (no Terraform change)
+        if: needs.changes.outputs.terraform != 'true'
+        run: cp wrangler.search.jsonc "$DEPLOY_CONFIG"
 
       # Install scripts of every dependency run here: keep the Cloudflare Edit token and the HCP
       # token out of this step (step env overrides job env). Later steps get them back.
@@ -547,12 +654,18 @@ jobs:
 
   apply-skipped:
     name: production apply skipped (approval gate not set up)
-    needs: [plan, readiness]
+    needs: [changes, validate, plan, readiness]
+    # Same skipped-`plan` handling as the apply job.
     if: >-
+      !cancelled() &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
+      needs.changes.result == 'success' &&
+      needs.validate.result == 'success' &&
+      needs.readiness.result == 'success' &&
       needs.readiness.outputs.configured == 'true' &&
-      needs.readiness.outputs.apply_protected != 'true'
+      needs.readiness.outputs.apply_protected != 'true' &&
+      (needs.changes.outputs.terraform != 'true' || needs.plan.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - run: echo "::warning title=Search stack::Production apply and deploy skipped. Give environment cloudflare-production a required reviewer, then re-run (workflow_dispatch)."
