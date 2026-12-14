@@ -1317,7 +1317,7 @@ export const AttachEpisodeAsTvShowTrailerRoute = createOpenApiRoute(attachEpisod
             409: {
                 description:
                     "The episode is already a trailer of another show, or another attach of it is in progress (body tvShowId is that show; re-send to it to resume an interrupted attach), " +
-                    "several shows have the name, or the episode id is already a TV episode or a film.",
+                    "several shows have the name, the episode id is already a TV episode or a film, or a live tv/{name} redirect blocks creating the show (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written).",
                 ...contentJson(episodeTvShowTrailerAttachResponseSchema)
             },
             ...notFoundResponse,
@@ -1402,7 +1402,7 @@ export const MoveEpisodeToTvShowRoute = createOpenApiRoute(moveEpisodeToTvShow, 
         responses: {
             202: { description: "Moved (command outcome; GET /tvshow/:id for the show)", ...contentJson(episodeTvShowMoveResponseSchema) },
             400: { description: "Not exactly one of tvShowId / tvShowName, createShow or publisher misused, '/' in the name, or a removed episode or show", ...contentJson(errorSchema) },
-            409: { description: "Several shows have the name, or the episode id is already a TV episode of another show or a film", ...contentJson(episodeTvShowMoveResponseSchema) },
+            409: { description: "Several shows have the name, the episode id is already a TV episode of another show or a film, or a live tv/{name} redirect blocks creating the show (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(episodeTvShowMoveResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
@@ -1427,7 +1427,7 @@ const newsMoveResponses = {
     202: { description: "Moved (command outcome; GET /newsorganisation/:id for the organisation)", ...contentJson(episodeNewsMoveResponseSchema) },
     400: { description: "Invalid body (not exactly one of newsOrganisationId / newsOrganisationName, createOrganisation or publisher misused, '/' in the name, more than 500 episodeIds, or an empty guid 00000000-0000-0000-0000-000000000000 in episodeIds) or a removed organisation", ...contentJson(errorSchema) },
     404: { description: "Podcast or news organisation not found (a name without createOrganisation never creates one), or an id that is not an episode of the podcast (notFoundEpisodeIds)", ...contentJson(newsMoveOutcomeOrError) },
-    409: { description: "Several news organisations have the name, or an id is already a TV episode, a film or a news report of another organisation (conflictEpisodeIds)", ...contentJson(episodeNewsMoveResponseSchema) },
+    409: { description: "Several news organisations have the name, an id is already a TV episode, a film or a news report of another organisation (conflictEpisodeIds), or a live news/{name} redirect blocks creating the organisation (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(episodeNewsMoveResponseSchema) },
     500: { description: "Move did not finish (failureIndexing on a search swap failure); source episodes kept, re-send resumes", ...contentJson(newsMoveOutcomeOrError) },
     ...authResponses
 };
@@ -1481,7 +1481,7 @@ export const MoveNewsReportToTvShowRoute = createOpenApiRoute(moveNewsReportToTv
             202: { description: "Moved (command outcome; GET /tvshow/:id for the show)", ...contentJson(episodeTvShowMoveResponseSchema) },
             400: { description: "Not exactly one of tvShowId / tvShowName, createShow or publisher misused, '/' in the name, or a removed report or show", ...contentJson(errorSchema) },
             404: { description: "News report or TV show not found (a name without createShow never creates a show)", ...contentJson(errorSchema) },
-            409: { description: "Several shows have the name, or the report id is already a TV episode of another show or a film", ...contentJson(episodeTvShowMoveResponseSchema) },
+            409: { description: "Several shows have the name, the report id is already a TV episode of another show or a film, or a live tv/{name} redirect blocks creating the show (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(episodeTvShowMoveResponseSchema) },
             500: { description: "Move did not finish (failureIndexing on a search swap failure); report kept, re-send resumes", ...contentJson(z.union([episodeTvShowMoveResponseSchema, errorSchema])) },
             ...authResponses
         }
