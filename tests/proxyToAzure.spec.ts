@@ -219,4 +219,31 @@ describe("proxyToAzure", () => {
 		expect(await resp.json()).toEqual({ error: "An error occurred" });
 		expect(seen).toEqual([{ fetchThrew: true }]);
 	});
+
+	it("never reads a body for a status that is also in forwardStatuses: the stream is forwarded intact", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(JSON.stringify({ retryable: true, n: 1 }), { status: 503 }))
+		);
+		const app = appWithPermissions(
+			"/",
+			"post",
+			(c) =>
+				proxyToAzure(c, {
+					permission: "submit",
+					endpoint: Endpoint.submit,
+					method: "POST",
+					successStatuses: [200],
+					forwardStatuses: [503],
+					forwardRetryableJsonStatuses: [503],
+					logName: "secure-submit-endpoint"
+				}),
+			["submit"]
+		);
+
+		const resp = await app.request("/", { method: "POST", headers: authJsonHeaders, body: "{}" }, testEnv());
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual({ retryable: true, n: 1 });
+	});
 });

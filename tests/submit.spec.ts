@@ -315,6 +315,180 @@ describe("submit", () => {
 		}
 	);
 
+	const submitPost = (app: ReturnType<typeof appWithPermissions>) =>
+		app.request(
+			"/submit",
+			{
+				method: "POST",
+				headers: authJsonHeaders,
+				body: JSON.stringify({ url: "https://example.com/episode" })
+			},
+			testEnv()
+		);
+
+	it("forwards a 503 whose JSON body has retryable true with status and body unchanged, without a gateway retry", async () => {
+		const refusal = { message: "Name-redirect check unavailable, retry shortly.", retryable: true };
+		const fetchMock = vi.fn(
+			async () => new Response(JSON.stringify(refusal), { status: 503, headers: { "Content-Type": "application/json" } })
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual(refusal);
+		expect(fetchMock).toHaveBeenCalledOnce();
+		expect(submissionsCreate).not.toHaveBeenCalled();
+	});
+
+	it("forwards a 503 retryable refusal that carries extra fields unchanged", async () => {
+		const refusal = { message: "m", retryable: true, detail: { a: 1 } };
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(refusal), { status: 503 })));
+		const app = appWithPermissions("/submit", "post", submit, ["submit"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual(refusal);
+	});
+
+	it.each([
+		["retryable false", JSON.stringify({ message: "x", retryable: false })],
+		["retryable missing", JSON.stringify({ message: "x" })],
+		["retryable the string true", JSON.stringify({ message: "x", retryable: "true" })],
+		["a JSON array", JSON.stringify([{ retryable: true }])],
+		["a JSON null", "null"],
+		["HTML", "<html><body>Service Unavailable</body></html>"],
+		["an empty body", ""],
+		["truncated JSON", "{\"retryable\": tr"]
+	])("keeps the one-shot retry then Worker 500 for a 503 with %s", async (_name, body) => {
+		const fetchMock = vi.fn(async () => new Response(body, { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(submissionsCreate).not.toHaveBeenCalled();
+	});
+
+	it("does not forward an oversized 503 body even when it says retryable true", async () => {
+		const huge = JSON.stringify({ retryable: true, pad: "x".repeat(40_000) });
+		const fetchMock = vi.fn(async () => new Response(huge, { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not forward a 503 retryable body whose declared Content-Length is over the cap, even when the actual body is small", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ retryable: true }), {
+					status: 503,
+					headers: { "Content-Length": "100000" }
+				})
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not forward a multi-chunk 503 stream over the cap with no Content-Length, and cancels the stream", async () => {
+		const cancelled = vi.fn();
+		const makeStream = () => {
+			let sent = 0;
+			return new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (sent === 0) {
+						controller.enqueue(new TextEncoder().encode('{"retryable":true,"pad":"'));
+					} else {
+						controller.enqueue(new TextEncoder().encode("x".repeat(6000)));
+					}
+					sent++;
+					if (sent > 50) {
+						controller.close();
+					}
+				},
+				cancel: cancelled
+			});
+		};
+		const fetchMock = vi.fn(async () => new Response(makeStream(), { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(cancelled).toHaveBeenCalledTimes(2);
+	});
+
+	it("labels a forwarded retryable 503 as application/json whatever Content-Type the upstream sent", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(JSON.stringify({ retryable: true }), { status: 503, headers: { "Content-Type": "text/html" } }))
+		);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(503);
+		expect(resp.headers.get("Content-Type")).toContain("application/json");
+	});
+
+	it("does not forward a retryable true body on a 502 (only 503 is forwarded)", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ retryable: true }), { status: 502 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("retries a bare 503 once and forwards the retry when it is a retryable refusal", async () => {
+		const refusal = { message: "retry shortly", retryable: true };
+		const fetchMock = vi.fn()
+			.mockResolvedValueOnce(new Response("bad gateway", { status: 503 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify(refusal), { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual(refusal);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("still forwards the redirect-refusal 409 body unchanged and does not retry it", async () => {
+		const refusal = { message: "name is a redirect", retryable: false, redirectKey: "old", redirectTarget: "new" };
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(refusal), { status: 409 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(409);
+		expect(await resp.json()).toEqual(refusal);
+		expect(fetchMock).toHaveBeenCalledOnce();
+	});
+
 	it("retries a thrown fetch once and does not D1-queue when the retry succeeds", async () => {
 		const fetchMock = vi.fn()
 			.mockRejectedValueOnce(new TypeError("network"))
