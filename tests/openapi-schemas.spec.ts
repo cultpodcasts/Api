@@ -75,6 +75,7 @@ import {
 	podcastNewsMoveRequestSchema,
 	episodeNewsMoveResponseSchema,
 	episodeTvShowTrailerAttachResponseSchema,
+	filmCreateResponseSchema,
 	tvShowChangeRequestSchema,
 	tvShowDtoSchema,
 	tvShowEpisodeChangeRequestSchema,
@@ -1567,6 +1568,21 @@ describe("openapi Zod schemas", () => {
 		expect(episodeNewsMoveResponseSchema.safeParse({ retryable: "yes" }).success).toBe(false);
 		expect(episodeTvShowMoveResponseSchema.safeParse({ redirectKey: 1 }).success).toBe(false);
 		expect(episodeTvShowTrailerAttachResponseSchema.safeParse({ redirectTarget: 1 }).success).toBe(false);
+	});
+
+	it("keeps the create-time redirect refusal fields (retryable, redirectKey, redirectTarget) on the film move, film trailer-attach and create-film outcomes (RPP #1791)", () => {
+		const refusal = { error: "Name is a live redirect", retryable: true, redirectKey: "film/synthetic-film", redirectTarget: "film/other-film" };
+		expect(episodeFilmMoveResponseSchema.parse(refusal)).toMatchObject(refusal);
+		expect(episodeTrailerAttachResponseSchema.parse(refusal)).toMatchObject(refusal);
+		expect(filmCreateResponseSchema.parse(refusal)).toMatchObject(refusal);
+		// All three are optional: a success or an unrelated 409 omits them.
+		expect(episodeFilmMoveResponseSchema.safeParse({ error: "Another film has the name" }).success).toBe(true);
+		expect(episodeTrailerAttachResponseSchema.safeParse({ error: "Several films have the name" }).success).toBe(true);
+		expect(filmCreateResponseSchema.safeParse({ error: "A film has the name" }).success).toBe(true);
+		// retryable is a boolean, the keys are strings.
+		expect(episodeFilmMoveResponseSchema.safeParse({ retryable: "yes" }).success).toBe(false);
+		expect(episodeTrailerAttachResponseSchema.safeParse({ redirectKey: 1 }).success).toBe(false);
+		expect(filmCreateResponseSchema.safeParse({ redirectTarget: 1 }).success).toBe(false);
 	});
 
 	it("parses the move-to-podcast request and command outcome", () => {
