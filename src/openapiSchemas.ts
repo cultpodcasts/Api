@@ -524,7 +524,19 @@ export const episodeTvShowMoveResponseSchema = z.object({
 		.uuid()
 		.optional()
 		.nullable()
-		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
+		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `tv/{name}` redirect that blocked creating the TV show (RPP #1794). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /**
@@ -657,7 +669,19 @@ export const episodeNewsMoveResponseSchema = z.object({
 		.optional()
 		.describe("Requested ids that are already a TV episode, a film, or a news report of another organisation. Any of these refuses the whole request (409)."),
 	error: z.string().optional(),
-	failureIndexing: z.boolean().optional()
+	failureIndexing: z.boolean().optional(),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `news/{name}` redirect that blocked creating the news organisation (RPP #1788). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 export const podcastRenameRequestSchema = z.object({
@@ -1613,7 +1637,19 @@ export const episodeTvShowTrailerAttachResponseSchema = z.object({
 	tvShowName: z.string().optional().nullable().describe("Show name; the /tv/{name} slug."),
 	error: z.string().optional(),
 	failureIndexing: z.boolean().optional(),
-	showCreated: z.boolean().optional().describe("True when createShow created the show on this call.")
+	showCreated: z.boolean().optional().describe("True when createShow created the show on this call."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `tv/{name}` redirect that blocked creating the TV show (RPP #1794). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** Api.Dtos.CatalogueIdentityIdsBody */
