@@ -1840,6 +1840,10 @@ export const searchIndexDocSchema = z.object({
 	spotifyId: z.string().nullable().optional(),
 	appleId: z.string().nullable().optional(),
 	podcastAppleId: z.string().nullable().optional(),
+	podcastSpotifyId: z.string().nullable().optional()
+		.describe("Parent podcast's Spotify show id (RPP #1706). Stored, not searchable; not returned by search yet."),
+	podcastYouTubeId: z.string().nullable().optional()
+		.describe("Parent podcast's main YouTube channel id (RPP #1706). Stored, not searchable; not returned by search yet."),
 	youtubeId: z.string().nullable().optional(),
 	bbc: z.string().nullable().optional(),
 	internetArchive: z.string().nullable().optional(),

@@ -37,6 +37,10 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
   filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
   should filter on the indexed `newsShowId`.
+  Since migration `0007` it also carries `podcast_spotify_id` / `podcast_youtube_id` (RPP #1706: the
+  parent podcast's Spotify show id and main YouTube channel id, JSON keys `podcastSpotifyId` /
+  `podcastYouTubeId`). Nullable, unindexed, outside `search_fts`; written by `POST /admin/docs` and the
+  rebuild, not yet returned by search or the lookups.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
@@ -379,7 +383,8 @@ over a service binding.
 
 - **Indexed, not returned:** full descriptions are indexed uncapped and returned in full. `guests`
   and the hidden curator terms are searchable but, as in Azure, never returned.
-- **Stored, not FTS:** `news_show_id` / `news_show_name`, `youtube_alternates` (migration 0003) and
+- **Stored, not FTS:** `news_show_id` / `news_show_name`, `podcast_spotify_id` / `podcast_youtube_id`
+  (migration 0007), `youtube_alternates` (migration 0003) and
   the identity ids are retrievable / filter / facet columns, not part of the FTS column list
   (a change there needs a shadow rebuild, SP-2.3). The show hub filters on `news_show_id`, so it
   never needs to search the show name's text.
