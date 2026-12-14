@@ -388,6 +388,68 @@ describe("submit", () => {
 		expect(fetchMock).toHaveBeenCalledTimes(2);
 	});
 
+	it("does not forward a 503 retryable body whose declared Content-Length is over the cap, even when the actual body is small", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ retryable: true }), {
+					status: 503,
+					headers: { "Content-Length": "100000" }
+				})
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("does not forward a multi-chunk 503 stream over the cap with no Content-Length, and cancels the stream", async () => {
+		const cancelled = vi.fn();
+		const makeStream = () => {
+			let sent = 0;
+			return new ReadableStream<Uint8Array>({
+				pull(controller) {
+					if (sent === 0) {
+						controller.enqueue(new TextEncoder().encode('{"retryable":true,"pad":"'));
+					} else {
+						controller.enqueue(new TextEncoder().encode("x".repeat(6000)));
+					}
+					sent++;
+					if (sent > 50) {
+						controller.close();
+					}
+				},
+				cancel: cancelled
+			});
+		};
+		const fetchMock = vi.fn(async () => new Response(makeStream(), { status: 503 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(500);
+		expect(await resp.json()).toEqual({ error: "Error" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(cancelled).toHaveBeenCalledTimes(2);
+	});
+
+	it("labels a forwarded retryable 503 as application/json whatever Content-Type the upstream sent", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response(JSON.stringify({ retryable: true }), { status: 503, headers: { "Content-Type": "text/html" } }))
+		);
+		const app = appWithPermissions("/submit", "post", submit, ["curate"]);
+
+		const resp = await submitPost(app);
+
+		expect(resp.status).toBe(503);
+		expect(resp.headers.get("Content-Type")).toContain("application/json");
+	});
+
 	it("does not forward a retryable true body on a 502 (only 503 is forwarded)", async () => {
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ retryable: true }), { status: 502 }));
 		vi.stubGlobal("fetch", fetchMock);

@@ -96,8 +96,14 @@ export async function submit(c: Auth0ActionContext): Promise<Response> {
 			resp.headers.set("X-Origin", "true");
 			return resp;
 		}
-		if (resp.status === 400 || resp.status === 404 || resp.status === 409 || resp.status === 503) {
+		if (resp.status === 400 || resp.status === 404 || resp.status === 409) {
 			logCollector.emitWarn({ event: "submit.azure_client_error", status: resp.status });
+			return resp;
+		}
+		if (resp.status === 503) {
+			// Only a forwarded retryable refusal reaches here with 503 (a bare 502/503 is Worker 500).
+			// Distinct from azure_client_error: it is a server-side refusal, not a client error.
+			logCollector.emitWarn({ event: "submit.azure_retryable_refusal", outcome: "passthrough", status: resp.status });
 			return resp;
 		}
 		logCollector.emitError({

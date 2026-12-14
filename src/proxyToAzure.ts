@@ -189,7 +189,13 @@ export async function proxyToAzure(
 				return c.json({ error: "An error occurred" }, 500);
 			}
 			let retryableRefusalBody: string | null = null;
-			if (forwardRetryableJsonStatuses.includes(resp.status)) {
+			// A status already in successStatuses / forwardStatuses keeps that behaviour and its
+			// untouched stream: the retryable-refusal read is never applied to it.
+			if (
+				forwardRetryableJsonStatuses.includes(resp.status) &&
+				!successStatuses.includes(resp.status) &&
+				!forwardStatuses.includes(resp.status)
+			) {
 				const text = await readBoundedText(resp, MAX_RETRYABLE_REFUSAL_BODY_BYTES);
 				if (text !== null && isRetryableRefusalBody(text)) {
 					retryableRefusalBody = text;
@@ -228,7 +234,8 @@ export async function proxyToAzure(
 				});
 				return new Response(retryableRefusalBody, {
 					status: resp.status,
-					headers: { "Content-Type": resp.headers.get("content-type") ?? "application/json" }
+					// The body was validated as a JSON object, so label it so; never echo the upstream header.
+					headers: { "Content-Type": "application/json" }
 				});
 			}
 
