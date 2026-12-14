@@ -42,6 +42,9 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
   `title, alternative_titles, series_name, subjects_text, description, guests,
   publisher_search_terms, episode_search_terms`. Changing it needs a shadow rebuild (SP-2.3).
+- `series_name_norm` (migration 0006): `normalizeSeriesName(series_name)` (`src/series-norm.ts`), written by
+  `toDocRow` on every upsert and rebuild load (SQLite cannot do the Unicode fold, so no trigger); the `series`
+  query of `GET /docs/{id}` compares against it.
 - `search_meta`: `schema_version`. `GET /health` returns 503 until it matches
   `SEARCH_SCHEMA_VERSION` in `src/health.ts`.
 
@@ -105,6 +108,8 @@ npm run search:dev            # http://127.0.0.1:8789/health
 |-------|---------|
 | `GET /health` | 200 when D1 answers and the schema version matches; 503 otherwise (retryable) |
 | `POST /indexes/{index}/docs/search` | Azure AI Search docs/search over D1 FTS5 (SP-1.9) |
+| `GET /lookup/episode/{spotify\|apple\|youtube}/{id}` | `{ id, kind, podcastAppleId }` by service id (read-only MCP tools, Api#359; 404 none, 409 `ids` when ambiguous, 400 bad service) |
+| `GET /docs/{id}` | Search document by id, optional `series` name filter (read-only MCP tools, Api#359) |
 | `POST /admin/docs` | Index write path: upserts and deletes in one transaction (SP-1.4, below) |
 | `GET /admin/docs/inventory` | `{ id, modifiedAt }` pages for the weekly reconcile (SP-2.2, below) |
 | `GET /admin/rebuild`, `POST /admin/rebuild/{action}` | Rebuild the whole index into shadow tables and swap it in (SP-2.3, below) |
@@ -331,7 +336,7 @@ The api Worker can also sample a fraction of `POST /search` traffic and send the
 body to this Worker over the `SEARCH` binding, on `ctx.waitUntil` so user latency is unchanged.
 Azure remains the served result. Each sampled request logs one line, `search shadow`, with Azure
 vs D1 latency, `@odata.count`, top-N id overlap, and a compact error (code/message, not the raw
-body). The query text is the same inbound string searchLog already records; `requestId` is the
+body). The typed query text is logged as `queryText` (the same inbound string searchLog already records, named so it does not clash with searchLog's object `query`); `requestId` is the
 `cf-ray` so the two lines can be joined.
 
 Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.jsonc`, top-level
@@ -343,7 +348,7 @@ Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.j
 | `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.1"`; preview and local `"0.01"` |
 | `searchShadowTopN` | Leading hit ids compared | `"10"` |
 | `searchShadowTimeoutMs` | Abort the first shadow D1 attempt after this many ms (100–30000) | `"1500"` |
-| `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"3000"` |
+| `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"5000"` |
 
 Query in Workers Observability with `message = "search shadow"`. Set `searchShadowEnabled` to
 `"false"` or the rate to `"0"` to stop sampling without a code change.

@@ -2,6 +2,7 @@ import { requestIdFromRequest, SearchWorkerRoute, writeDb } from "./d1-session";
 import type { SearchEnv } from "./env";
 import { badRequest, d1Unavailable, SearchRequestError } from "./errors";
 import { json } from "./health";
+import { normalizeSeriesName } from "./series-norm";
 import { alsoWriteTo, LIVE_TABLES, PARKED_TABLES, readRebuildState, RebuildStateUnreadable, SHADOW_TABLES, type IndexTables } from "./index-generations";
 
 /**
@@ -113,6 +114,8 @@ type DocRow = {
 	kind: ContentKind;
 	title: string | null;
 	series_name: string | null;
+	/** `normalizeSeriesName(series_name)`, the comparison form for the `series` lookup (migration 0006). */
+	series_name_norm: string | null;
 	news_show_id: string | null;
 	news_show_name: string | null;
 	description: string | null;
@@ -149,6 +152,7 @@ const ROW_COLUMNS = [
 	"kind",
 	"title",
 	"series_name",
+	"series_name_norm",
 	"news_show_id",
 	"news_show_name",
 	"description",
@@ -447,6 +451,7 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		kind: doc.contentKind ?? "Episode",
 		title: doc.title ?? null,
 		series_name: doc.seriesName ?? null,
+		series_name_norm: doc.seriesName ? normalizeSeriesName(doc.seriesName) : null,
 		news_show_id: doc.newsShowId ?? null,
 		news_show_name: doc.newsShowName ?? null,
 		description: doc.description ?? null,

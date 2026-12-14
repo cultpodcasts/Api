@@ -151,6 +151,18 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"get /search/lookup/episode/{service}/{id}": {
+		kind: "authorised",
+		anyOf: ["read:mcp"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"get /search/docs/{id}": {
+		kind: "authorised",
+		anyOf: ["read:mcp"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"get /search/admin/rebuild": {
 		kind: "authorised",
 		anyOf: [SEARCH_INDEX_WRITE_PERMISSION],
@@ -251,6 +263,10 @@ const curatePaths = [
 	"get /newsorganisation/{identifier}{.+}",
 	"patch /newsorganisation/{id}",
 	"post /newsorganisation/{id}/reports/move",
+	"post /newsshow",
+	"get /newsshow/{id}",
+	"patch /newsshow/{id}",
+	"post /newsshow/{id}/reports/move",
 	"post /newsorganisation/index/{identifier}{.+}",
 	"post /tvshow/index/{identifier}{.+}",
 	"get /newsreport/{id}",

@@ -100,9 +100,9 @@ describe("parseSearchShadowConfig", () => {
 		});
 	});
 
-	it("defaults to a 1.5 s first attempt and a 3 s retry (Api #346)", () => {
+	it("defaults to a 1.5 s first attempt and a 5 s retry (Api #346; raised from 3 s for the 11 Dec soak)", () => {
 		expect(DEFAULT_SEARCH_SHADOW_TIMEOUT_MS).toBe(1500);
-		expect(DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS).toBe(3000);
+		expect(DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS).toBe(5000);
 	});
 
 	it("parses the retry budget and never lets it be shorter than the first attempt", () => {
@@ -254,7 +254,8 @@ describe("runSearchShadow", () => {
 		});
 		expect(payload.message).toBe("search shadow");
 		expect(payload.requestId).toBe("ray-1");
-		expect(payload.query).toBe("Father's House");
+		expect(payload.queryText).toBe("Father's House");
+		expect(payload).not.toHaveProperty("query");
 		expect(payload.d1.error).toBe("binding failed");
 		expect(payload.overlap.matched).toBe(0);
 		expect(payload.queryKind).toBe("text");
@@ -489,7 +490,7 @@ describe("runSearchShadow transient retry (Api #346)", () => {
 	});
 });
 
-describe("runSearchShadow timeouts: 1.5 s first attempt, 3 s retry (Api #346)", () => {
+describe("runSearchShadow timeouts: 1.5 s first attempt, 5 s retry (Api #346)", () => {
 	const okAfter = (ms: number) =>
 		new Promise<Response>((resolve) =>
 			setTimeout(
@@ -498,7 +499,7 @@ describe("runSearchShadow timeouts: 1.5 s first attempt, 3 s retry (Api #346)", 
 			)
 		);
 
-	it("cuts the first attempt at 1.5 s and lets a 2 s retry finish inside its 3 s budget", async () => {
+	it("cuts the first attempt at 1.5 s and lets a 2 s retry finish inside its 5 s budget", async () => {
 		vi.useFakeTimers();
 		try {
 			const fetcher = { fetch: vi.fn(() => okAfter(2000)) } as unknown as Fetcher & { fetch: ReturnType<typeof vi.fn> };
@@ -526,7 +527,7 @@ describe("runSearchShadow timeouts: 1.5 s first attempt, 3 s retry (Api #346)", 
 		}
 	});
 
-	it("gives up after 1.5 s + 3 s when both attempts hang, with no third attempt", async () => {
+	it("gives up after 1.5 s + 5 s when both attempts hang, with no third attempt", async () => {
 		vi.useFakeTimers();
 		try {
 			const fetcher = { fetch: vi.fn(() => new Promise<Response>(() => {})) } as unknown as Fetcher & {
@@ -544,14 +545,14 @@ describe("runSearchShadow timeouts: 1.5 s first attempt, 3 s retry (Api #346)", 
 				done = true;
 				return p;
 			});
-			await vi.advanceTimersByTimeAsync(1500 + 2999);
+			await vi.advanceTimersByTimeAsync(1500 + 4999);
 			expect(done).toBe(false);
 			await vi.advanceTimersByTimeAsync(1);
 			const payload = await pending;
 			expect(fetcher.fetch).toHaveBeenCalledTimes(2);
 			expect(payload.attempts).toBe(2);
 			expect(payload.d1.error).toBe("timeout");
-			expect(payload.d1.latencyMs).toBe(3000);
+			expect(payload.d1.latencyMs).toBe(5000);
 			expect(payload.slo.d1Unavailable).toBe(true);
 		} finally {
 			vi.useRealTimers();
@@ -610,7 +611,9 @@ describe("POST /search shadow sampler", () => {
 		await flush();
 		expect(logs).toHaveLength(1);
 		expect(logs[0].requestId).toBe("shadow-ray");
-		expect(logs[0].query).toBe("Father's House");
+		expect(logs[0].queryText).toBe("Father's House");
+		// Api #348: `query` is an object on every searchLog line; a string `query` here is the one clashing key.
+		expect(logs[0]).not.toHaveProperty("query");
 		expect(logs[0].azure.count).toBe(2);
 		expect(logs[0].d1.count).toBe(5);
 		expect(logs[0].overlap).toEqual({ topN: 10, matched: 1, sameOrder: false });

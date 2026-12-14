@@ -219,6 +219,16 @@ export const submitUrlBadRequestSchema = errorSchema.extend({
 	rejected: z.boolean().optional().describe("True when Azure rejected the URL by content type (e.g. a BBC News page).")
 });
 
+/**
+ * POST /submit 503 body: the backend refused because its name-redirect check was unavailable
+ * (RPP #1800). Forwarded by the Worker only when `retryable` is `true`; bare gateway 502/503
+ * stay a Worker 500 `{ error }`.
+ */
+export const submitUrlRetryableRefusalSchema = z.object({
+	message: z.string().optional(),
+	retryable: z.literal(true).describe("Always true on a forwarded 503: retry the submit shortly.")
+}).passthrough();
+
 export const submitUrlLookupResponseSchema = z.union([
 	submitUrlLookupAmbiguousSchema,
 	submitUrlLookupKnownSchema,
@@ -2581,4 +2591,80 @@ export const newsReportChangeRequestSchema = z.object(playableFieldsChangeShape)
 /** Azure PATCH 404 body for news commands: the id that was not found. */
 export const notFoundIdSchema = z.object({
 	id: z.string().uuid()
+});
+
+/** POST /newsshow body (curator create). Documentation only: no route runs this schema; Azure validates the fields and refuses an empty name. */
+export const newsShowCreateRequestSchema = z.object({
+	name: z.string().trim().min(1),
+	newsOrganisationId: z.string().uuid(),
+	description: z.string().nullable().optional(),
+	publisher: z.string().nullable().optional(),
+	language: z.string().nullable().optional(),
+	searchTerms: z.string().nullable().optional()
+});
+
+/**
+ * Command outcome for POST /newsshow (202 Accepted): the backend's NewsShowCreateResponse. Never the read model;
+ * the client GETs /newsshow/:id for it.
+ */
+export const newsShowCreateResponseSchema = z.object({
+	id: z.string().uuid().optional(),
+	name: z.string().optional(),
+	newsOrganisationId: z.string().uuid().optional(),
+	newsOrganisationName: z.string().optional(),
+	message: z.string().optional()
+});
+
+/** GET /newsshow/:id body: the news show read model (NewsShowDto). */
+export const newsShowDtoSchema = z.object({
+	newsOrganisationId: z.string().uuid(),
+	newsOrganisationName: z.string().nullable().optional(),
+	...serviceIdsDtoShape,
+	...additionalYouTubeChannelsDtoShape
+});
+
+/**
+ * PATCH /newsshow/:id body (NewsShowChangeRequest): the shared publisher fields, service ids and additional YouTube
+ * channels. Omitted fields keep their stored values.
+ */
+export const newsShowPatchRequestSchema = z.object({
+	...publisherFieldsChangeShape,
+	...serviceIdsChangeShape,
+	...additionalYouTubeChannelsChangeShape
+});
+
+/** POST /newsshow/:id/reports/move body: 1-500 report guids. */
+export const newsShowReportsMoveRequestSchema = z.object({
+	reportIds: z.array(z.string().uuid()).min(1).max(500)
+});
+
+/** `GET /search/lookup/episode/{service}/{id}` path (cultpodcasts/Api#359, read:mcp). */
+export const searchLookupServiceParam = z.object({
+	service: z.enum(["spotify", "apple", "youtube"]).describe("Which service id `id` is."),
+	id: z.string().min(1).max(512).describe("The Spotify, Apple or YouTube id of the episode.")
+});
+
+/** `GET /search/docs/{id}` path (cultpodcasts/Api#359, read:mcp). */
+export const searchDocIdParam = z.object({
+	id: z.string().min(1).max(512).describe("The document id (the Cosmos id of the playable).")
+});
+
+/** 200 of `GET /search/lookup/episode/{service}/{id}`: the one document with that id. */
+export const searchLookupEpisodeResponseSchema = z.object({
+	id: z.string().describe("The episode (document) id."),
+	kind: z.string().describe("Catalogue kind: Episode, TvShowEpisode, Film or NewsReport."),
+	podcastAppleId: z.string().nullable().describe("The Apple podcast id, when the document has one.")
+});
+
+/** 200 of `GET /search/docs/{id}`: the Azure-shaped document `docs/search` returns (`@search.score` is 1). */
+export const searchDocSchema = z.looseObject({
+	id: z.string(),
+	contentKind: z.string(),
+	title: z.string().nullable().optional()
+});
+
+/** 409 of `GET /search/lookup/episode/{service}/{id}`: more than one document has the id; `ids` names up to two. */
+export const searchLookupConflictSchema = z.object({
+	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
+	ids: z.array(z.string()).describe("The ids of the matching documents (at most two).")
 });
