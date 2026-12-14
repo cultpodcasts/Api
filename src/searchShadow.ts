@@ -446,8 +446,9 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
 	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
 	// One retry at most (SEARCH_SHADOW_MAX_ATTEMPTS): on a timeout (Api#334; soak week of 23–29 Nov
-	// was 100% browse timeouts) or on a transient 503 / 429 / overload (Api #346; every unavailable
-	// sample of 29 Nov – 6 Dec was a fast 503 overload). The first attempt gets the short budget and
+	// was 100% browse timeouts) or on a transient 503 / 429 / overload (Api #346; its Workers Observability
+	// reading was that the unavailable samples of 29 Nov – 6 Dec were fast 503s, but Api #361 / #362 report
+	// most as timeouts: unreconciled, see docs/search-shadow-soak.md). The first attempt gets the short budget and
 	// the retry the long one, so the two retries of #335 and #346 never stack.
 	// Final d1.latencyMs is the last attempt only (not cumulative), so a successful retry does not
 	// poison soak SLO 1 (D1 p95 among bothOk samples).

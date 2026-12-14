@@ -208,16 +208,19 @@ would sit behind the same cache.
 **Error-class breakdown (Analytics Engine `search_shadow`):** group unavailable samples by
 `blob1` (queryKind), `blob3` (d1.status), `blob4` (d1.error); `blob5` (retryReason) and
 `double11` (attempts) show how many samples only passed thanks to the retry. Week of 23–29 Nov 2026 was
-**100% browse + `timeout`** (Api #334). Corrected 14 Dec 2026 (Api #363, from Api #361 / #362): of the
-31 unavailable samples from 23 Nov to 11 Dec 2026, **30 were timeouts** (26 single-attempt at 3 s
-before Api #346, and 4 retries that ran past the 3 s retry budget on 7, 8, 10 and 11 Dec) and only
-**one** (1 Dec, 0.115%) was a fast `503 ServiceUnavailable` (D1 overload). Sat 5 Dec (0.102%,
-1 / 980) was a 3000 ms timeout, not a fast 503. An earlier version of this passage (and the Api #346
-description) said every unavailable sample from 29 Nov to 6 Dec was a fast overload, which the data
-contradicts. Retries that answered took 1.1 to 1.8 s (Api #361), which is why the retry budget was
-raised to 5 s (Api #362). **What the search Worker's own D1 read retry covers** (Api #346,
-`workers/search/src/d1-read-retry.ts`): fast overloads only. It does not cover a timeout; a timeout is
-handled by the api Worker's single shadow retry, below, and the fast 503 was the minority class.
+**100% browse + `timeout`** (Api #334). **Unreconciled classification (14 Dec 2026, Api #363).** Api #361 and #362 report that of 31
+unavailable samples from 23 Nov to 11 Dec 2026, 30 were timeouts (26 single-attempt at 3 s before the
+retry shipped, and 4 retries that ran past the 3 s retry budget on 7, 8, 10 and 11 Dec) and one
+(1 Dec) was a fast `503 ServiceUnavailable` (D1 overload); #361 also calls 5 Dec a 3000 ms timeout.
+Those figures come from the tickets (#361, #362, #363) and were **not re-run** for this doc; the
+"26 before the retry shipped" split is not independently verified. They conflict with Api #346's
+Workers Observability reading of 29 Nov – 6 Dec (10 unavailable samples, all browse 503, slowest
+44 ms, `attempts` 1, 5 Dec a fast 503), which this doc previously repeated as "all fast overloads".
+Which is right is unsettled; it needs the read-only error-class SELECT above, which needs Jon's
+approval and has not been run. Retries that answered took 1.1 to 1.8 s (Api #361), which is why the
+retry budget was raised to 5 s (Api #362). **What the search Worker's own D1 read retry covers**
+(Api #346, `workers/search/src/d1-read-retry.ts`): fast overloads only. It does not cover a timeout;
+a timeout is handled by the api Worker's single shadow retry (`runSearchShadow`), below.
 The api Worker now retries the shadow D1 call **once** on a timeout or a transient 503 / 429 /
 overload; `attempts` on the `search shadow` log is 1 or 2 and `retryReason` says why. **Final**
 `slo.d1Unavailable` still drives this SLO (a successful retry counts as available). The SLO itself
