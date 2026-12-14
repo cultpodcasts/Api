@@ -5,8 +5,11 @@ import { classifyD1Error, SearchRequestError, SearchWorkerErrorClass } from "./e
  *
  * D1 answers "D1 DB is overloaded. Too many resources consumed within a 10 second window" (or
  * "too many requests queued") quickly, within about 50 ms, when one instance is briefly saturated.
- * Every unavailable shadow sample of 29 Nov – 6 Dec 2026 was one of those, never retried. A read
- * has no side effects, so trying again a moment later, on a fresh read session (which may reach a
+ * That fast-overload class was the minority of unavailable shadow samples: of the 31 from 23 Nov to
+ * 11 Dec 2026, 30 were timeouts and only one (1 Dec) was a fast 503 (Api #363, #361, #362). This retry
+ * covers fast overloads only. It does not cover a D1 read that is slow or hangs: that is a timeout,
+ * which the api Worker's single shadow retry handles (`searchShadowRetryTimeoutMs`,
+ * src/searchShadow.ts), not this code. A read has no side effects, so trying again a moment later, on a fresh read session (which may reach a
  * different replica), is safe. Writes (`/admin/docs`, `/admin/rebuild`) never use this.
  *
  * Bounds, so a real overload storm is not amplified:
