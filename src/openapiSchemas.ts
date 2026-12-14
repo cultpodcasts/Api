@@ -1517,7 +1517,19 @@ export const episodeFilmMoveResponseSchema = z.object({
 		.uuid()
 		.optional()
 		.nullable()
-		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
+		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /**
@@ -1579,7 +1591,19 @@ export const filmCreateResponseSchema = z.object({
 	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
 		.describe("Present on 200 when authority search is ambiguous; nothing was created. Re-POST with identityDecision + selectedIdentityKey."),
 	cancelled: z.boolean().optional()
-		.describe("True on 200 when the curator cancelled the identity prompt; nothing was created.")
+		.describe("True on 200 when the curator cancelled the identity prompt; nothing was created."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** EpisodeTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTrailerAttachRequest. */
@@ -1611,7 +1635,19 @@ export const episodeTrailerAttachResponseSchema = z.object({
 	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
 		.describe("createFilm only: present on 200 when the new film's IMDb/TMDB match is ambiguous; nothing was written. Re-POST with identityDecision + selectedIdentityKey."),
 	cancelled: z.boolean().optional()
-		.describe("createFilm only: true on 200 when the curator cancelled the identity prompt; nothing was written.")
+		.describe("createFilm only: true on 200 when the curator cancelled the identity prompt; nothing was written."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409 with createFilm: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** EpisodeTvShowTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTvShowTrailerAttachRequest (#1412). */

@@ -1209,7 +1209,7 @@ export const CreateFilmRoute = createOpenApiRoute(createFilm, {
             200: { description: "Identity decision required or cancelled (nothing written)", ...contentJson(filmCreateResponseSchema) },
             400: { description: "No ids or title, a bad id, tmdbId and imdbId for different films, or a name containing '/'", ...contentJson(errorSchema) },
             404: { description: "No TMDB movie for the id, or no identity found for a title without identityDecision continue", ...contentJson(errorSchema) },
-            409: { description: "A film already has the TMDB or IMDb id or the name (filmId names it; no filmId when the winner of a create race was deleted: send again)", ...contentJson(filmCreateResponseSchema) },
+            409: { description: "A film already has the TMDB or IMDb id or the name (filmId names it; no filmId when the winner of a create race was deleted: send again), or a live film/{name} redirect blocks creating the film (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(filmCreateResponseSchema) },
             500: { description: "Server error: `error` carries the message; with `failureIndexing: true` the film was created but the search push failed (`filmId` names the kept film)", ...contentJson(filmCreateResponseSchema) },
             ...authResponses
         }
@@ -1233,7 +1233,7 @@ export const MoveEpisodeToFilmRoute = createOpenApiRoute(moveEpisodeToFilm, {
             202: { description: "Moved, or merged into the existing film when filmId is set (command outcome; GET /film/:id for the film)", ...contentJson(episodeFilmMoveResponseSchema) },
             200: { description: "Identity decision required or cancelled (nothing written)", ...contentJson(episodeFilmMoveResponseSchema) },
             400: { description: "Title contains '/', or the episode is removed; with filmId also a removed film, the episode's own id, or an episode with no links", ...contentJson(errorSchema) },
-            409: { description: "Another film already has the name; with filmId, the film already has a different Spotify, Apple or other non-YouTube link for one of the episode's services (filmId names it)", ...contentJson(episodeFilmMoveResponseSchema) },
+            409: { description: "Another film already has the name; with filmId, the film already has a different Spotify, Apple or other non-YouTube link for one of the episode's services (filmId names it), or a live film/{name} redirect blocks creating the film (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(episodeFilmMoveResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
@@ -1353,7 +1353,8 @@ export const AttachEpisodeAsTrailerRoute = createOpenApiRoute(attachEpisodeAsTra
                 description:
                     "The episode is already a trailer of another film (body filmId is that film; re-send to it to resume an interrupted attach), " +
                     "or, with createFilm, more than one film has the name or the film first created under that name has since been renamed " +
-                    "(body filmId is one of those films, not a film to resume; attach by id instead).",
+                    "(body filmId is one of those films, not a film to resume; attach by id instead), " +
+                    "or, with createFilm, a live film/{name} redirect blocks creating the film (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written).",
                 ...contentJson(episodeTrailerAttachResponseSchema)
             },
             ...notFoundResponse,
@@ -1506,7 +1507,7 @@ export const MoveNewsReportToFilmRoute = createOpenApiRoute(moveNewsReportToFilm
             200: { description: "Identity decision required or cancelled (nothing written)", ...contentJson(episodeFilmMoveResponseSchema) },
             400: { description: "Film name blank or containing '/', or a removed report", ...contentJson(errorSchema) },
             404: { description: "News report not found", ...contentJson(errorSchema) },
-            409: { description: "Another film already has the name, or the report id is already a TV episode", ...contentJson(episodeFilmMoveResponseSchema) },
+            409: { description: "Another film already has the name, the report id is already a TV episode, or a live film/{name} redirect blocks creating the film (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(episodeFilmMoveResponseSchema) },
             500: { description: "Move did not finish (failureIndexing on a search swap failure); report kept, re-send resumes", ...contentJson(z.union([episodeFilmMoveResponseSchema, errorSchema])) },
             ...authResponses
         }
