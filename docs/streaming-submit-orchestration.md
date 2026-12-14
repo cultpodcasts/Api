@@ -102,6 +102,21 @@ Prepare uses Cloudflare Browser Rendering (`src/browserRenderingHtml.ts`) for al
 
 Do **not** use `networkidle0` here: ITVX and similar catalogue SPAs keep long-poll/analytics sockets open, so network-idle often never settles and prepare surfaces as a 45s BR timeout / 502 even when the DOM is already extractable.
 
+## Submit proxy statuses (POST /submit to Azure)
+
+The Worker proxies an authenticated `POST /submit` to Azure (`proxySubmitToAzure` in `src/submit.ts`, over `proxyToAzure` in `src/proxyToAzure.ts`).
+
+| Upstream | Worker returns |
+|----------|----------------|
+| 200 | 200 (`X-Origin: true`) |
+| 400, 404, 409, 422 | forwarded with the upstream body (the redirect-refusal 409 `{ message, retryable: false, redirectKey, redirectTarget }` is one of these) |
+| **503 with a JSON object body whose `retryable` is boolean `true`** (RPP #1800, name-redirect check unavailable) | **503, body unchanged, no gateway retry** (Api#380) |
+| any other 502 / 503 (HTML, empty, non-JSON, `retryable` false / missing / not a boolean, body over 16 KiB) | one gateway retry, then Worker 500 `{ error: "Error" }` |
+| fetch throws | one retry, then Worker 500 |
+| any other status (e.g. 500) | Worker 500 `{ error: "Error" }`, not retried |
+
+Why a retryable 503 is not gateway-retried: the backend handler ran, decided, and told the curator to retry shortly. An immediate retry would repeat the same refusal while the dependency is still unavailable and double the latency and load, so the Worker forwards it at once and the client decides when to retry. A bare 502/503 carries no such decision, so it keeps the one-shot retry; if that retry returns a retryable JSON 503, it is forwarded too. Only the boolean `retryable === true` is trusted: the body is read bounded (16 KiB) and parsed without throwing, and no other 5xx body is passed through. OpenAPI: `POST /submit` lists a 503 (`submitUrlRetryableRefusalSchema`). The website doc `submit-url-flows.md` can drop its "pending Api#380" caveat once this is deployed.
+
 ## Fakes and tests
 
 | Repo | Enforcement |

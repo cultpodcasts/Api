@@ -12,7 +12,75 @@ export type AzureProxyAttempt = {
 	upstreamStatus?: number;
 	/** True when `fetch` threw before an HTTP response. */
 	fetchThrew: boolean;
+	/**
+	 * True when the status is in `forwardRetryableJsonStatuses` and the body is a small JSON object
+	 * with `retryable === true`: the backend itself refused and said to retry. The proxy forwards
+	 * it, so a caller must not treat it as a bare gateway failure.
+	 */
+	retryableRefusal?: boolean;
 };
+
+/** Largest upstream body read to decide whether a status is a retryable refusal. */
+export const MAX_RETRYABLE_REFUSAL_BODY_BYTES = 16 * 1024;
+
+/**
+ * Reads at most `maxBytes` of the body. Returns null when it is larger, unreadable, or empty;
+ * never throws.
+ */
+async function readBoundedText(resp: Response, maxBytes: number): Promise<string | null> {
+	try {
+		const declared = Number(resp.headers.get("content-length"));
+		if (Number.isFinite(declared) && declared > maxBytes) {
+			await resp.body?.cancel();
+			return null;
+		}
+		if (!resp.body) {
+			return null;
+		}
+		const reader = resp.body.getReader();
+		const chunks: Uint8Array[] = [];
+		let total = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) {
+				break;
+			}
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel();
+				return null;
+			}
+			chunks.push(value);
+		}
+		if (total === 0) {
+			return null;
+		}
+		const all = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			all.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		return new TextDecoder().decode(all);
+	} catch {
+		return null;
+	}
+}
+
+/** True only for a JSON object whose `retryable` is the boolean `true`. Never throws. */
+function isRetryableRefusalBody(text: string): boolean {
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return (
+			parsed !== null &&
+			typeof parsed === "object" &&
+			!Array.isArray(parsed) &&
+			(parsed as { retryable?: unknown }).retryable === true
+		);
+	} catch {
+		return false;
+	}
+}
 
 export type ProxyToAzureOptions = {
 	/** Required permission, or a list where any one suffices. Omit to allow any authenticated principal. */
@@ -23,6 +91,13 @@ export type ProxyToAzureOptions = {
 	pathSuffix?: string;
 	/** Status codes that are returned to the client as-is (body forwarded). */
 	forwardStatuses?: number[];
+	/**
+	 * Status codes forwarded (status + body unchanged) only when the upstream body is a small
+	 * JSON object with `retryable === true` (only the boolean is trusted). Any other body at
+	 * that status (HTML, empty, non-JSON, `retryable` false/missing/non-boolean, oversized)
+	 * is not forwarded and follows the normal Worker 500 mapping.
+	 */
+	forwardRetryableJsonStatuses?: number[];
 	/** Status codes treated as success (default: [200]). */
 	successStatuses?: number[];
 	/**
@@ -73,6 +148,7 @@ export async function proxyToAzure(
 
 	const successStatuses = opts.successStatuses ?? [200];
 	const forwardStatuses = opts.forwardStatuses ?? [];
+	const forwardRetryableJsonStatuses = opts.forwardRetryableJsonStatuses ?? [];
 
 	const permitted = isPermittedForAzureProxy(auth0Payload, opts.permission);
 
@@ -112,7 +188,18 @@ export async function proxyToAzure(
 				});
 				return c.json({ error: "An error occurred" }, 500);
 			}
-			opts.observeAttempt?.({ fetchThrew: false, upstreamStatus: resp.status });
+			let retryableRefusalBody: string | null = null;
+			if (forwardRetryableJsonStatuses.includes(resp.status)) {
+				const text = await readBoundedText(resp, MAX_RETRYABLE_REFUSAL_BODY_BYTES);
+				if (text !== null && isRetryableRefusalBody(text)) {
+					retryableRefusalBody = text;
+				}
+			}
+			opts.observeAttempt?.({
+				fetchThrew: false,
+				upstreamStatus: resp.status,
+				...(retryableRefusalBody !== null ? { retryableRefusal: true } : {})
+			});
 			logCollector.add({ status: resp.status });
 
 			if (successStatuses.includes(resp.status)) {
@@ -132,6 +219,17 @@ export async function proxyToAzure(
 					outcome: "passthrough"
 				});
 				return c.newResponse(resp.body, resp.status as Parameters<typeof c.newResponse>[1]);
+			}
+
+			if (retryableRefusalBody !== null) {
+				logCollector.emit({
+					event: "proxy.forwarded_retryable",
+					outcome: "passthrough"
+				});
+				return new Response(retryableRefusalBody, {
+					status: resp.status,
+					headers: { "Content-Type": resp.headers.get("content-type") ?? "application/json" }
+				});
 			}
 
 			if (opts.passthroughOtherStatuses) {

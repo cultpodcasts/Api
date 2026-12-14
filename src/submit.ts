@@ -96,7 +96,7 @@ export async function submit(c: Auth0ActionContext): Promise<Response> {
 			resp.headers.set("X-Origin", "true");
 			return resp;
 		}
-		if (resp.status === 400 || resp.status === 404 || resp.status === 409) {
+		if (resp.status === 400 || resp.status === 404 || resp.status === 409 || resp.status === 503) {
 			logCollector.emitWarn({ event: "submit.azure_client_error", status: resp.status });
 			return resp;
 		}
@@ -148,6 +148,8 @@ export async function submit(c: Auth0ActionContext): Promise<Response> {
  * ```
  * fetch throws          → retry once (no upstream status)
  * upstream 502 / 503    → retry once (gateway; body not an Isolated disposition)
+ * upstream 503 whose JSON body has `retryable: true`
+ *                       → NOT retried; forwarded at once (503, body unchanged)
  * upstream 500          → return Worker 500 once (handler may already have persisted)
  * upstream 4xx incl 422 → forward once (422 is RequiresCurator)
  * ```
@@ -155,10 +157,21 @@ export async function submit(c: Auth0ActionContext): Promise<Response> {
  * `proxyToAzure` rewrites every non-forwarded status to Worker 500, so the decision
  * reads `AzureProxyAttempt` before that rewrite. The second call is not observed,
  * so a repeated gateway failure is not posted a third time.
+ *
+ * Retryable 503 (RPP #1800, name-redirect check unavailable; Api#380): the backend returns
+ * `503 { message, retryable: true }`. That is an Isolated disposition, not a gateway failure:
+ * the handler ran, decided, and told the curator to retry shortly. An immediate gateway retry
+ * would only repeat the same refusal (the unavailable dependency has not had time to recover)
+ * and double the latency and load, so it is forwarded straight away and the client decides
+ * when to retry. Only a body with the boolean `retryable === true` qualifies; HTML, empty,
+ * non-JSON or `retryable` false/missing 502/503 keep the one-shot retry then Worker 500.
  */
 function isSubmitGatewayRetry(attempt: AzureProxyAttempt): boolean {
 	if (attempt.fetchThrew) {
 		return true;
+	}
+	if (attempt.retryableRefusal) {
+		return false;
 	}
 	return attempt.upstreamStatus === 502 || attempt.upstreamStatus === 503;
 }
@@ -176,6 +189,7 @@ async function proxySubmitToAzure(
 		body: JSON.stringify(azureBody),
 		successStatuses: [200],
 		forwardStatuses: [400, 404, 409, 422],
+		forwardRetryableJsonStatuses: [503],
 		logName: "secure-submit-endpoint"
 	};
 	let attempt: AzureProxyAttempt | undefined;

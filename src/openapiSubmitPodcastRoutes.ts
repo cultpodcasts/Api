@@ -20,6 +20,7 @@ import {
 	submitUrlBadRequestSchema,
 	submitUrlRequestSchema,
 	submitUrlResponseSchema,
+	submitUrlRetryableRefusalSchema,
 	submitUrlLookupQuerySchema,
 	submitUrlLookupResponseSchema,
 	submitUrlPrepareRequestSchema,
@@ -50,6 +51,12 @@ export const SubmitRoute = createOpenApiRoute(submit, {
 				description:
 					"Not found — the target podcast was not found, or (parent attach, RPP #1054) `parentId` is not a row of `parentKind` (ParentNotFound)",
 				...contentJson(errorSchema)
+			},
+			503: {
+				description:
+					"Retryable refusal (RPP #1800): the name-redirect check was unavailable. Forwarded only when the backend body is JSON with `retryable: true`; retry shortly. " +
+					"The Worker does not gateway-retry it. A bare 502/503 (HTML, empty or without `retryable: true`) is retried once, then returned as 500.",
+				...contentJson(submitUrlRetryableRefusalSchema)
 			},
 			...serverErrorResponse,
 			...authResponses
