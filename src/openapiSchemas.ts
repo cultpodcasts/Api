@@ -219,6 +219,16 @@ export const submitUrlBadRequestSchema = errorSchema.extend({
 	rejected: z.boolean().optional().describe("True when Azure rejected the URL by content type (e.g. a BBC News page).")
 });
 
+/**
+ * POST /submit 503 body: the backend refused because its name-redirect check was unavailable
+ * (RPP #1800). Forwarded by the Worker only when `retryable` is `true`; bare gateway 502/503
+ * stay a Worker 500 `{ error }`.
+ */
+export const submitUrlRetryableRefusalSchema = z.object({
+	message: z.string().optional(),
+	retryable: z.literal(true).describe("Always true on a forwarded 503: retry the submit shortly.")
+}).passthrough();
+
 export const submitUrlLookupResponseSchema = z.union([
 	submitUrlLookupAmbiguousSchema,
 	submitUrlLookupKnownSchema,
