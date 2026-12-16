@@ -16,6 +16,9 @@ import {
 	discoverySubmissionViewAuth,
 	discoverySuperviseAuth,
 	discoveryReportReleaseAuth,
+	stagedSubmissionCommitAuth,
+	stagedSubmissionReadAuth,
+	stagedSubmissionSuperviseAuth,
 	signedInAuth,
 	submitOrCurateAuth,
 	episodeIdParam,
@@ -37,6 +40,15 @@ import {
 	SubmitPrepareRoute,
 	SubmitRoute
 } from "./openapiSubmitPodcastRoutes";
+import {
+	getStagedSubmission,
+	getStagedSubmissions,
+	postStagedSubmissionApprove,
+	postStagedSubmissionCommit,
+	postStagedSubmissionDiscard,
+	postStagedSubmissionReturn,
+	postStagedSubmissionsCommitHighConfidence
+} from "./stagedSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode } from "./searchLookups";
@@ -101,6 +113,13 @@ import {
 	discoveryReportReleaseRequestSchema,
 	discoveryReportReleaseResponseSchema,
 	discoverySubmissionHeldResponseSchema,
+	stagedSubmissionBulkResponseSchema,
+	stagedSubmissionCommitOutcomeSchema,
+	stagedSubmissionCommitRequestSchema,
+	stagedSubmissionListResponseSchema,
+	stagedSubmissionMessageSchema,
+	stagedSubmissionReasonRequestSchema,
+	stagedSubmissionSchema,
 	discoverySubmitConflictSchema,
 	discoverySubmitBadRequestSchema,
 	discoveryInfoResponseSchema,
@@ -2591,6 +2610,162 @@ export const SearchDocByIdRoute = createOpenApiRoute(searchDocById, {
 			404: { description: "No document with that id (and series, when given)", ...contentJson(searchWorkerErrorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
+			...authResponses
+		}
+	}
+});
+
+// Staged submissions (cultpodcasts/Api#351, RPP #1211). Every route sits behind the Azure flag `submitStaging:Enabled`
+// (default off): with it off Azure answers 404 to every caller before any auth check and the Worker forwards that.
+const stagedSubmissionIdParam = z.object({ id: z.string().uuid() });
+const stagedSubmissionIfMatchHeader = z.object({
+	"If-Match": z.string().describe("The item's `etag` (the body field, or the `ETag` response header of GET by id), sent back verbatim. Missing is 428; stale is 412.")
+});
+const stagedSubmissionFlagNote = "Behind the Azure flag `submitStaging:Enabled` (default off): with it off every caller gets 404.";
+const stagedSubmissionOutcomeOrMessage = z.union([stagedSubmissionCommitOutcomeSchema, stagedSubmissionMessageSchema, errorSchema]);
+/** Refusals of commit, approve and return: Azure answers the command outcome (or `{ Message }`) with the mapped status. */
+const stagedSubmissionCommandErrors = {
+	400: { description: "Invalid command (unknown kind, bad parent, missing body or reason) or an outcome such as InvalidDecision, DecisionRequired or ReasonRequired", ...contentJson(stagedSubmissionOutcomeOrMessage) },
+	404: { description: "Unknown item, or the flag is off", ...contentJson(stagedSubmissionOutcomeOrMessage) },
+	409: { description: "InProgress, AlreadyExists, NotStaged or Cancelled", ...contentJson(stagedSubmissionOutcomeOrMessage) },
+	412: { description: "Stale ETag (outcome Conflict): GET the item again", ...contentJson(stagedSubmissionOutcomeOrMessage) },
+	422: { description: "Rejected by a business rule; the item returns to Staged", ...contentJson(stagedSubmissionOutcomeOrMessage) },
+	428: { description: "`If-Match` is required", ...contentJson(stagedSubmissionOutcomeOrMessage) }
+};
+
+export const GetStagedSubmissionsRoute = createOpenApiRoute(getStagedSubmissions, {
+	auth: stagedSubmissionReadAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "List staged submissions",
+		description:
+			`Query. ${stagedSubmissionFlagNote} Curators (\`curate\`, \`curate:supervised\`) list every item unless \`mine=true\`; a submitter (\`submit\`) always gets only their own. ` +
+			"Each item carries its `etag` for the write routes.",
+		request: {
+			query: z.object({
+				state: z.string().optional().describe("Staged, AwaitingSupervisorReview, Committing, Committed or Discarded. Unknown is 400."),
+				mine: z.string().optional().describe("`true` or `1`: only the caller's own items.")
+			})
+		},
+		responses: {
+			200: { description: "Staged submissions", ...contentJson(stagedSubmissionListResponseSchema) },
+			400: { description: "Unknown state", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			...notFoundResponse,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const GetStagedSubmissionRoute = createOpenApiRoute(getStagedSubmission, {
+	auth: stagedSubmissionReadAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Get a staged submission",
+		description:
+			`Query. ${stagedSubmissionFlagNote} A curator reads any item; a submitter only their own (another subject's item is 404, never 403). ` +
+			"The `etag` body field is also the `ETag` response header (exposed to browsers).",
+		request: { params: stagedSubmissionIdParam },
+		responses: {
+			200: {
+				description: "The staged submission",
+				headers: { ETag: { description: "The item's ETag, same value as the body's `etag`.", schema: { type: "string" } } },
+				...contentJson(stagedSubmissionSchema)
+			},
+			...notFoundResponse,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PostStagedSubmissionCommitRoute = createOpenApiRoute(postStagedSubmissionCommit, {
+	auth: stagedSubmissionCommitAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Commit a staged submission",
+		description:
+			`Command. ${stagedSubmissionFlagNote} Needs \`If-Match\` (428 without it, 412 when stale). A caller with only \`curate:supervised\` does not commit: the outcome is \`AwaitingSupervisorReview\`. ` +
+			"The answer is a **command outcome, not the staged document**: GET the item to rebind. `urls` carries one outcome per stored URL other than the submitted one, and a URL that is not attached never undoes the commit. " +
+			"A parent created from the draft never indexes all episodes (the server forces it off).",
+		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader, body: jsonBody(stagedSubmissionCommitRequestSchema) },
+		responses: {
+			202: { description: "Committed, AlreadyCommitted or AwaitingSupervisorReview", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
+			...stagedSubmissionCommandErrors,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PostStagedSubmissionDiscardRoute = createOpenApiRoute(postStagedSubmissionDiscard, {
+	auth: stagedSubmissionReadAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Discard a staged submission",
+		description:
+			`Command. ${stagedSubmissionFlagNote} A curator discards any item, a submitter only their own (another's is 404). The reason is required. The answer is an empty 202; GET the item to see it Discarded.`,
+		request: { params: stagedSubmissionIdParam, body: jsonBody(stagedSubmissionReasonRequestSchema) },
+		responses: {
+			202: { description: "Accepted (empty body)" },
+			400: { description: "A discard needs a non-blank reason", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			404: { description: "Unknown item (or another subject's, for a submitter), or the flag is off" },
+			409: { description: "Already committed or discarded", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			412: { description: "The item changed while it was being discarded; read it again", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PostStagedSubmissionApproveRoute = createOpenApiRoute(postStagedSubmissionApprove, {
+	auth: stagedSubmissionSuperviseAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Approve a staged submission awaiting supervisor review",
+		description:
+			`Command. ${stagedSubmissionFlagNote} Runs the commit with the decision a supervised curator stored. Needs \`If-Match\`. Azure refuses a caller who also holds \`curate:supervised\`, or who is not the named supervisor (403, a command outcome). ` +
+			"No request body. The answer is a command outcome, not the staged document.",
+		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader },
+		responses: {
+			202: { description: "Committed or AlreadyCommitted", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
+			...stagedSubmissionCommandErrors,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PostStagedSubmissionReturnRoute = createOpenApiRoute(postStagedSubmissionReturn, {
+	auth: stagedSubmissionSuperviseAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Return a staged submission to Staged",
+		description:
+			`Command. ${stagedSubmissionFlagNote} A supervisor sends an item awaiting review back to Staged with a reason, clearing the stored decision. Needs \`If-Match\` and a non-blank reason. ` +
+			"The answer is a command outcome (`outcome: \"Returned\"`), not the staged document.",
+		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader, body: jsonBody(stagedSubmissionReasonRequestSchema) },
+		responses: {
+			202: { description: "Returned", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
+			...stagedSubmissionCommandErrors,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PostStagedSubmissionsCommitHighConfidenceRoute = createOpenApiRoute(postStagedSubmissionsCommitHighConfidence, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Add all high-confidence staged submissions",
+		description:
+			`Command. ${stagedSubmissionFlagNote} Commits every staged Discovery item with a High-confidence guess and a settled kind and parent. Full curators only (\`curate\`); \`curate:supervised\` is 403. No request body. ` +
+			"Answers one row per item (a command outcome, never the documents); one failing item never undoes the others.",
+		responses: {
+			200: { description: "One outcome per item", ...contentJson(stagedSubmissionBulkResponseSchema) },
+			...notFoundResponse,
+			...serverErrorResponse,
 			...authResponses
 		}
 	}
