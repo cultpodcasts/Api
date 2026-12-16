@@ -218,6 +218,48 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"get /staged-submissions": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"get /staged-submissions/{id}": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/commit-high-confidence": {
+		kind: "authorised",
+		anyOf: ["curate"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/commit": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/discard": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/approve": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/return": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /discovery-reports/{id}/release": {
 		kind: "authorised",
 		anyOf: ["admin"],
