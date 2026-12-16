@@ -109,6 +109,10 @@ export type ProxyToAzureOptions = {
 	passthroughOtherStatuses?: boolean;
 	body?: string;
 	appendRequestSearch?: boolean;
+	/** Client request headers to forward to Azure when present (opt-in; only Authorization is sent otherwise), e.g. `If-Match`. */
+	forwardRequestHeaders?: readonly string[];
+	/** Upstream response headers to copy onto a success response when present (opt-in), e.g. `ETag`. */
+	forwardResponseHeaders?: readonly string[];
 	logName: string;
 	/**
 	 * Raw upstream result, invoked before success / forward / Worker-500 mapping.
@@ -170,7 +174,7 @@ export async function proxyToAzure(
 			}
 
 			const init: RequestInit = {
-				headers: buildFetchHeaders(c.req, url),
+				headers: buildFetchHeaders(c.req, url, opts.forwardRequestHeaders),
 				method: opts.method
 			};
 			if (opts.body !== undefined) {
@@ -215,6 +219,12 @@ export async function proxyToAzure(
 				});
 				if (opts.emptyAcknowledgement) {
 					return c.newResponse(null, 202);
+				}
+				for (const name of opts.forwardResponseHeaders ?? []) {
+					const value = resp.headers.get(name);
+					if (value) {
+						c.header(name, value);
+					}
 				}
 				return c.newResponse(resp.body, resp.status as Parameters<typeof c.newResponse>[1]);
 			}

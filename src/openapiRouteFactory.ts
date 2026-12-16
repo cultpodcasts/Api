@@ -40,6 +40,12 @@ export const curatePermissionsClaimAuth: OpenApiAuth = {
 export const discoverySubmissionViewAuth: OpenApiAuth = { anyOf: ["supervise", "admin", "curate:supervised"] };
 /** Supervised discovery: save review / apply (RPP SuperviseRoles). */
 export const discoverySuperviseAuth: OpenApiAuth = { anyOf: ["supervise", "admin"] };
+/** Staged submissions (cultpodcasts/Api#351): list, GET by id and discard. A submitter reaches only their own items (decided by Azure by subject). */
+export const stagedSubmissionReadAuth: OpenApiAuth = { anyOf: ["curate", "curate:supervised", "submit"] };
+/** Staged submissions: commit. A `curate:supervised`-only caller's commit becomes AwaitingSupervisorReview (Azure). */
+export const stagedSubmissionCommitAuth: OpenApiAuth = { anyOf: ["curate", "curate:supervised"] };
+/** Staged submissions: approve and return (RPP SupervisorScopes). Azure also refuses a `curate:supervised` holder. */
+export const stagedSubmissionSuperviseAuth: OpenApiAuth = { anyOf: ["supervise", "admin"] };
 /** Admin-only stuck-report release (RPP DiscoveryReportReleasePost). Same as adminAuth; named for intent. */
 export const discoveryReportReleaseAuth: OpenApiAuth = adminAuth;
 /** `POST /search/admin/docs`: the search-index writer's own permission, nothing else. */

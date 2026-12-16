@@ -2744,3 +2744,99 @@ export const searchLookupConflictSchema = z.object({
 	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
 	ids: z.array(z.string()).describe("The ids of the matching documents (at most two).")
 });
+
+/**
+ * Staged submissions (cultpodcasts/Api#351, RPP #1211). Hand-written because `@cultpodcasts/contracts` 0.1.4 carries none
+ * of them. Shapes mirror RPP `Api.Dtos.StagedSubmissionDto` and `StagedSubmissionCommands` (camelCase `JsonPropertyName`s).
+ */
+
+/** Api.Dtos.StagedSubmissionReturnDto: a supervisor return, oldest first (who returned it is not exposed). */
+export const stagedSubmissionReturnSchema = z.object({
+	returnedAt: isoDateTime,
+	reason: z.string()
+});
+
+/** Api.Dtos.StagedSubmissionDto: the read model of GET /staged-submissions and /{id}. */
+export const stagedSubmissionSchema = z.object({
+	id: z.string().uuid(),
+	state: z.string().describe("Staged, AwaitingSupervisorReview, Committing, Committed or Discarded."),
+	source: z.string().describe("Website or Discovery."),
+	submittedUrl: z.string(),
+	normalisedUrls: z.array(z.string()),
+	etag: z.string().optional().describe(
+		"The item's Cosmos ETag (RPP #1817). Send it back verbatim as `If-Match` on commit, approve and return. Omitted when the stored item has none. The single GET also sends it as the `ETag` response header."
+	),
+	service: z.string().optional(),
+	createdAt: isoDateTime,
+	updatedAt: isoDateTime,
+	expiresAt: isoDateTime,
+	discardReason: z.string().optional(),
+	returns: z.array(stagedSubmissionReturnSchema)
+});
+
+export const stagedSubmissionListResponseSchema = z.array(stagedSubmissionSchema);
+
+/** Api.Dtos.StagedSubmissionCommitRequest `parent`: an existing parent by id, or a new one by draft name. */
+export const stagedSubmissionCommitParentSchema = z.discriminatedUnion("mode", [
+	z.object({ mode: z.literal("existing"), id: z.string().uuid() }),
+	z.object({ mode: z.literal("new"), draft: z.object({ name: z.string().min(1) }) })
+]);
+
+/** Api.Dtos.StagedSubmissionCommitRequest. No auto-index field: a parent created by steering never indexes all episodes (server rule). */
+export const stagedSubmissionCommitRequestSchema = z.object({
+	kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]).describe("The content kind, by RPP `ContentKind` name."),
+	parent: stagedSubmissionCommitParentSchema,
+	edits: z.object({
+		title: z.string().optional(),
+		description: z.string().optional()
+	}).optional(),
+	languageDecision: z.enum(["add", "continue", "cancel"]).optional().describe("Answer to the language gate."),
+	identityDecision: z.enum(["select", "continue", "cancel"]).optional().describe("Answer to the identity gate.")
+});
+
+/** Api.Dtos.StagedSubmissionDiscardRequest: also the body of return. The reason is required and non-blank. */
+export const stagedSubmissionReasonRequestSchema = z.object({
+	reason: z.string().min(1)
+});
+
+/** Api.Dtos.StagedSubmissionCommitUrlDto: the outcome of one stored URL other than the submitted one. */
+export const stagedSubmissionCommitUrlSchema = z.object({
+	url: z.string(),
+	outcome: z.enum(["Attached", "Conflict", "NotMatched", "Failed"]),
+	message: z.string().optional()
+});
+
+/**
+ * Api.Dtos.StagedSubmissionCommitOutcomeDto: the command outcome of commit, approve and return. Never the staged document
+ * (CQRS): the caller GETs the item. The same shape comes back on the non-202 refusals (403, 404, 409, 412, 422).
+ */
+export const stagedSubmissionCommitOutcomeSchema = z.object({
+	outcome: z.string().describe(
+		"RPP StagedCommitOutcomeKind: Committed, AlreadyCommitted, AlreadyExists, Cancelled, AwaitingSupervisorReview, Returned, NotFound, Conflict, InProgress, NotStaged, NotPermitted, DecisionRequired, InvalidDecision, ParentNotFound, ParentRemoved, Rejected, ReasonRequired, Disabled, NotAttempted."
+	),
+	kind: z.string().optional(),
+	parentId: z.string().uuid().optional(),
+	childId: z.string().uuid().optional(),
+	parentCreated: z.boolean(),
+	message: z.string().optional(),
+	urls: z.array(stagedSubmissionCommitUrlSchema).optional().describe(
+		"One outcome per stored URL other than the submitted one. Absent for a single-URL item. A URL that is not attached never undoes the commit."
+	)
+});
+
+/** Azure `{ Message }` body on 400, 409, 412 and 428 (and a 404/409 from discard). */
+export const stagedSubmissionMessageSchema = z.object({
+	Message: z.string().optional(),
+	message: z.string().optional()
+});
+
+/** One row of POST /staged-submissions/commit-high-confidence. */
+export const stagedSubmissionBulkItemSchema = z.object({
+	stagedSubmissionId: z.string().uuid(),
+	outcome: z.string().optional(),
+	committed: z.boolean(),
+	skipped: z.boolean(),
+	reason: z.string().optional()
+});
+
+export const stagedSubmissionBulkResponseSchema = z.array(stagedSubmissionBulkItemSchema);
