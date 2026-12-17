@@ -102,7 +102,11 @@ describe("Sessions API read path", () => {
 			status: 200,
 			durationMs: expect.any(Number),
 			attempts: 1,
-			retryCount: 0
+			retryCount: 0,
+			// Api #392: additive timing fields; every field above is unchanged. No colo here: tests carry no request.cf.
+			phase: "respond",
+			batchMs: expect.any(Number),
+			subjectsMs: expect.any(Number)
 		});
 	});
 

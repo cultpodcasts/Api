@@ -102,6 +102,11 @@ export type SearchReadLogContext = {
 	durationMs?: number;
 	attempts?: number;
 	retryCount?: number;
+	/** Api #392: where the request arrived and how long each D1 round trip took (request-trace.ts). */
+	colo?: string;
+	phase?: string;
+	batchMs?: number;
+	subjectsMs?: number;
 };
 
 /**
@@ -128,5 +133,9 @@ export function logServedBy(
 	if (context.durationMs !== undefined) payload.durationMs = context.durationMs;
 	if (context.attempts !== undefined) payload.attempts = context.attempts;
 	if (context.retryCount !== undefined) payload.retryCount = context.retryCount;
+	if (context.colo !== undefined) payload.colo = context.colo;
+	if (context.phase !== undefined) payload.phase = context.phase;
+	if (context.batchMs !== undefined) payload.batchMs = context.batchMs;
+	if (context.subjectsMs !== undefined) payload.subjectsMs = context.subjectsMs;
 	console.log(D1_READ_LOG, payload);
 }

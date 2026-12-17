@@ -29,6 +29,11 @@ export type SearchWorkerErrorContext = {
 	durationMs?: number;
 	attempts?: number;
 	retryCount?: number;
+	/** Api #392: request-trace.ts fields, additive on `search: D1 failure`. */
+	colo?: string;
+	phase?: string;
+	batchMs?: number;
+	subjectsMs?: number;
 };
 
 /** Same cap as the api Worker's upstream error logging (UPSTREAM_ERROR_LOG_LIMIT, #268). */
@@ -94,7 +99,11 @@ export function d1Unavailable(e: unknown, context: SearchWorkerErrorContext = {}
 		errorMessage: message,
 		attempts: context.attempts ?? 1,
 		retryCount: context.retryCount ?? 0,
-		durationMs: context.durationMs
+		durationMs: context.durationMs,
+		colo: context.colo,
+		phase: context.phase,
+		batchMs: context.batchMs,
+		subjectsMs: context.subjectsMs
 	});
 	const headers =
 		errorClass === SearchWorkerErrorClass.D1Overloaded
