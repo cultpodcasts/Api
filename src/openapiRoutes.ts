@@ -249,6 +249,7 @@ import {
 	newsShowDtoSchema,
 	newsShowPatchRequestSchema,
 	newsShowReportsMoveRequestSchema,
+	newsShowReportsClearRequestSchema,
 	notFoundIdSchema,
 	discoverySubmitOutcomeResponseSchema,
 	discoverySessionSnapshotSchema,
@@ -316,6 +317,7 @@ import { moveNewsOrganisationReports } from "./moveNewsOrganisationReports";
 import { createNewsShow } from "./createNewsShow";
 import { getNewsShow } from "./getNewsShow";
 import { moveNewsShowReports } from "./moveNewsShowReports";
+import { clearNewsShowReports } from "./clearNewsShowReports";
 import { updateNewsShow } from "./updateNewsShow";
 import { OpenApiTags, type OpenApiTag } from "./openapiTags";
 import { getNewsReport } from "./getNewsReport";
@@ -715,6 +717,27 @@ export const MoveNewsShowReportsRoute = createOpenApiRoute(moveNewsShowReports, 
 			202: { description: "Moved (command outcome)" },
 			400: { description: "Empty or more than 500 reportIds; nothing written", ...contentJson(errorSchema) },
 			404: { description: "News show or reports not found; nothing written", ...contentJson(errorSchema) },
+			409: { description: "Conflicting reports; nothing written", ...contentJson(errorSchema) },
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const ClearNewsShowReportsRoute = createOpenApiRoute(clearNewsShowReports, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "Clear the news show on news reports (curator command, inverse of move)",
+		description:
+			"Curator command (RPP #1644). The inverse of POST /newsshow/:id/reports/move and the rollback for a move: reportIds (1-500) " +
+			"keep their guids, the news show is cleared and the reports return to the desk. Forwarded to Azure unchanged; returns 202 " +
+			"with the command outcome.",
+		request: { body: jsonBody(newsShowReportsClearRequestSchema) },
+		responses: {
+			202: { description: "Cleared (command outcome)" },
+			400: { description: "Empty or more than 500 reportIds; nothing written", ...contentJson(errorSchema) },
+			404: { description: "Reports not found; nothing written", ...contentJson(errorSchema) },
 			409: { description: "Conflicting reports; nothing written", ...contentJson(errorSchema) },
 			...serverErrorResponse,
 			...authResponses
