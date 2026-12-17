@@ -64,6 +64,11 @@ import { getBookmarks } from "./getBookmarks";
 import { getDiscoveryInfo } from "./getDiscoveryInfo";
 import { getDiscoveryReports } from "./getDiscoveryReports";
 import { banDiscoveryChannel } from "./banDiscoveryChannel";
+import {
+	dismissDiscoveryIdentityHold,
+	getDiscoveryIdentityHolds,
+	resolveDiscoveryIdentityHold
+} from "./discoveryIdentityHolds";
 import { submitDiscoveryOutcome } from "./submitDiscoveryOutcome";
 import {
 	getDiscoveryCurationSession,
@@ -103,6 +108,8 @@ import { indexNewsOrganisation, indexTvShow } from "./indexCatalogueParent";
 import {
 	bookmarksListResponseSchema,
 	discoveryCurationResponseSchema,
+	discoveryIdentityHoldResolveRequestSchema,
+	discoveryIdentityHoldsResponseSchema,
 	discoverySubmissionApplyRequestSchema,
 	discoverySubmissionCommandResponseSchema,
 	discoverySubmissionDetailResponseSchema,
@@ -1761,6 +1768,59 @@ export const BanDiscoveryChannelRoute = createOpenApiRoute(banDiscoveryChannel, 
             202: { description: "Accepted (empty body)" },
             400: { description: "The result has no channel id or show name", ...contentJson(errorSchema) },
             409: { description: "More than one podcast matches, or a news organisation or TV show already owns the channel", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+const discoveryHoldIdParam = z.object({ id: z.string().uuid().describe("The hold id: the discovery result id.") });
+
+export const GetDiscoveryIdentityHoldsRoute = createOpenApiRoute(getDiscoveryIdentityHolds, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "List open discovery identity holds",
+        description: "Requires `curate`. Query: open holds oldest first and `count` (the Discovery tab badge). A hold is an ambiguous shared-channel YouTube video waiting for a curator's podcast choice (RPP #1703). Not cached.",
+        responses: {
+            200: { description: "Open holds", ...contentJson(discoveryIdentityHoldsResponseSchema) },
+            400: { description: "Bad request", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const ResolveDiscoveryIdentityHoldRoute = createOpenApiRoute(resolveDiscoveryIdentityHold, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Resolve a discovery identity hold with a podcast choice",
+        description: "Requires `curate`. Re-submits the held result with the chosen candidate podcast, then closes the hold. Command: 202 with an empty body; the client GETs /discovery-curation/holds again (a resolved hold has left the list). Azure answers 403 to a caller who also holds `curate:supervised` (a supervisor must resolve); the Worker forwards it. 400 the podcast is not a candidate, 404 unknown hold, 409 the hold was closed the other way, a different podcast was already chosen, or the report is not processed, 500 the ingest failed (the hold stays open, retry). Repeating the same choice is 202.",
+        request: { params: discoveryHoldIdParam, body: jsonBody(discoveryIdentityHoldResolveRequestSchema) },
+        responses: {
+            202: { description: "Accepted (empty body)" },
+            400: { description: "The podcast is not one of the hold's candidates", ...contentJson(errorSchema) },
+            409: { description: "Hold closed the other way, a different podcast already chosen, or report not processed", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const DismissDiscoveryIdentityHoldRoute = createOpenApiRoute(dismissDiscoveryIdentityHold, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Dismiss a discovery identity hold",
+        description: "Requires `curate`. Closes the hold without ingesting. Command: 202 with an empty body; the client GETs /discovery-curation/holds again. 404 unknown hold, 409 already resolved. Repeating it is 202.",
+        request: { params: discoveryHoldIdParam },
+        responses: {
+            202: { description: "Accepted (empty body)" },
+            409: { description: "The hold was already resolved", ...contentJson(errorSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
