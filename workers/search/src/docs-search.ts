@@ -11,6 +11,16 @@ import { D1ReadRetryError, DEFAULT_D1_READ_RETRY, withD1ReadRetry, type D1ReadRe
 import type { SearchEnv } from "./env";
 import { badRequest, d1Unavailable, SearchRequestError } from "./errors";
 import { json } from "./health";
+import {
+	coloOf,
+	logArrival,
+	logSlowIfNeeded,
+	RequestOutcome,
+	RequestTrace,
+	RoundTrip,
+	SearchPhase,
+	watchCallerAbort
+} from "./request-trace";
 import { applyODataFilter, parseFacet } from "./odata";
 import { toMatch, type SearchMode } from "./query";
 import { DEFAULT_RANKING, rankingSql, relevanceScore, unwrapAzurePhraseBoost, type RankingConfig } from "./ranking";
@@ -65,10 +75,32 @@ export async function docsSearch(
 	request: Request,
 	env: SearchEnv,
 	ranking: RankingConfig = DEFAULT_RANKING,
-	retry: D1ReadRetryPolicy = DEFAULT_D1_READ_RETRY
+	retry: D1ReadRetryPolicy = DEFAULT_D1_READ_RETRY,
+	/** Clock for the Api #392 instrumentation only; the retry budget keeps using `started` and `retry.now`. */
+	clock: () => number = Date.now
 ): Promise<Response> {
 	const started = Date.now();
 	const requestId = requestIdFromRequest(request);
+	const trace = new RequestTrace(requestId, SearchWorkerRoute.DocsSearch, coloOf(request), clock(), clock);
+	// Written before any D1 work, so a request the caller aborts still leaves a line (Api #392).
+	logArrival(trace, { environment: env.searchEnvironment, method: request.method });
+	watchCallerAbort(request, trace);
+	try {
+		return await docsSearchTraced(request, env, ranking, retry, started, requestId, trace);
+	} finally {
+		trace.finished = true;
+	}
+}
+
+async function docsSearchTraced(
+	request: Request,
+	env: SearchEnv,
+	ranking: RankingConfig,
+	retry: D1ReadRetryPolicy,
+	started: number,
+	requestId: string | undefined,
+	trace: RequestTrace
+): Promise<Response> {
 	const logCtx = {
 		requestId,
 		route: SearchWorkerRoute.DocsSearch,
@@ -78,13 +110,14 @@ export async function docsSearch(
 	try {
 		req = parseRequest(await request.text());
 	} catch (e) {
+		logSlowIfNeeded(trace, RequestOutcome.BadRequest, { status: 400 });
 		return badRequest(e, { ...logCtx, durationMs: Date.now() - started });
 	}
 	try {
 		// One read session per attempt: a retry may reach a less busy replica, and each attempt
 		// still reads one consistent database (page, count, facets and subjects).
 		const { value } = await withD1ReadRetry(
-			(attempt) => runSearch(req, env, readSession(env), ranking, started, requestId, attempt),
+			(attempt) => runSearch(req, env, readSession(env), ranking, started, requestId, attempt, trace),
 			started,
 			retry
 		);
@@ -93,8 +126,12 @@ export async function docsSearch(
 		const durationMs = Date.now() - started;
 		const attempts = e instanceof D1ReadRetryError ? e.attempts : 1;
 		const cause = e instanceof D1ReadRetryError ? e.lastError : e;
-		if (cause instanceof SearchRequestError) return badRequest(cause, { ...logCtx, durationMs });
-		return d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1 });
+		if (cause instanceof SearchRequestError) {
+			logSlowIfNeeded(trace, RequestOutcome.BadRequest, { status: 400, attempts });
+			return badRequest(cause, { ...logCtx, durationMs });
+		}
+		logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503, attempts });
+		return d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1, ...trace.fields() });
 	}
 }
 
@@ -292,14 +329,15 @@ async function runSearch(
 	ranking: RankingConfig,
 	started: number,
 	requestId: string | undefined,
-	attempt: number
+	attempt: number,
+	trace: RequestTrace
 ): Promise<Response> {
 	const prepared = prepareSearch(req, ranking);
 	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
 	if (prepared.count) statements.push(db.prepare(prepared.count.sql).bind(...prepared.count.binds));
 	for (const facet of prepared.facets) statements.push(db.prepare(facet.statement.sql).bind(...facet.statement.binds));
 
-	const results = await db.batch(statements);
+	const results = await trace.timed(RoundTrip.Batch, attempt, () => db.batch(statements));
 	const reads: { meta?: D1Meta }[] = [...results];
 	const docs = results[0].results as unknown as (AzureSearchDocRow & { tier: number; bm: number })[];
 	const total = prepared.count ? (results[1].results[0] as { n: number }).n : undefined;
@@ -315,12 +353,12 @@ async function runSearch(
 		: null;
 	const subjectsByDoc = new Map<number, string[]>(); // pragma: allowlist secret
 	if (docs.length && (!want || want.has("subjects"))) { // pragma: allowlist secret
-		const subjectRows = await db.prepare(
+		const subjectRows = await trace.timed(RoundTrip.Subjects, attempt, () => db.prepare(
 			// One JSON bind: a page can hold up to MAX_TOP hits, far past D1's 100-parameter limit.
 			"SELECT rowid_ref, subject FROM doc_subjects WHERE rowid_ref IN (SELECT value FROM json_each(?))" // pragma: allowlist secret
 		)
 			.bind(JSON.stringify(docs.map((d) => d.rowid)))
-			.all<{ rowid_ref: number; subject: string }>();
+			.all<{ rowid_ref: number; subject: string }>());
 		reads.push(subjectRows);
 		for (const row of subjectRows.results) {
 			const list = subjectsByDoc.get(row.rowid_ref) ?? []; // pragma: allowlist secret
@@ -349,13 +387,16 @@ async function runSearch(
 		}
 	);
 	const summary = servedBy(reads);
+	trace.phase = SearchPhase.Respond;
 	logServedBy(SearchWorkerRoute.DocsSearch, env, reads, {
 		requestId,
 		status: 200,
 		durationMs: Date.now() - started,
 		attempts: attempt,
-		retryCount: attempt - 1
+		retryCount: attempt - 1,
+		...trace.fields()
 	});
+	logSlowIfNeeded(trace, RequestOutcome.Ok, { status: 200, attempts: attempt });
 	const headers: Record<string, string> = {
 		"x-search-session-constraint": READ_SESSION_CONSTRAINT
 	};

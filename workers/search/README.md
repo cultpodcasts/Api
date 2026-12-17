@@ -334,6 +334,39 @@ grouped by `servedByRegion`; the SP-3.2 soak dashboard charts it. The line is un
 ever matters, set `observability.head_sampling_rate` in `wrangler.search.jsonc`. Whether to keep it
 after cutover is for SP-3.2 to decide.
 
+### Request tracing for Worker-to-D1 stalls (Api #392)
+
+Logging only; no response, retry, query, header or cache change (`src/request-trace.ts`). Context:
+RPP #1863 found that failed shadow samples left no `search` Worker line, that the failing query is a
+trivial one-row lookup, and that slow requests lose their time outside SQL (1-2 ms of
+`sql_duration_ms`) in 1-3 minute bursts. `docs/search` now writes, all carrying the same `requestId`
+(the api Worker's `cf-ray`, sent as `x-request-id`, the same id its `search shadow` line logs):
+
+| Line | When | Fields |
+|------|------|--------|
+| `search: request arrival` (`console.info`) | The moment the handler starts, before any D1 work. Unsampled, one per `docs/search` request. | `requestId`, `route`, `environment`, `engine`, `method`, `colo` (`request.cf.colo`: the colo running this Worker), `handlerStartedAt` (ISO UTC, compare with the api Worker's `search shadow` timestamp for the gap between the caller sending and the handler starting) |
+| `search: caller aborted` (`console.warn`) | The caller aborted before the handler finished (the api Worker's shadow timeout). Best effort: the runtime may cancel the handler without running it. | `requestId`, `route`, `colo`, `phase`, `elapsedMs`, `roundTrips`, `handlerStartedAt` |
+| `search: slow request` (`console.warn`) | Once, when a request reaches **1000 ms** of handler time, whatever its outcome (`ok`, `d1-failure`, `bad-request`). | `requestId`, `route`, `outcome`, `status`, `colo`, `phase`, `durationMs`, `roundTripMs`, `outsideRoundTripsMs`, `attempts`, `roundTrips` (`[{ name: "batch" or "subjects", attempt, ms, ok }]`), `handlerStartedAt`, `slowThresholdMs` |
+| `search: d1 read` | Unchanged, plus new fields | `colo`, `phase`, `batchMs` (page + count + facets in one `db.batch`), `subjectsMs` (the page's subject lookup, a second sequential round trip; absent when no subject lookup ran) |
+| `search: D1 failure` | Unchanged, plus new fields | `colo`, `phase` (the round trip in flight when it failed: `batch` or `subjects`), `batchMs`, `subjectsMs` |
+
+How to find a failed shadow sample: take the `requestId` from the api Worker's `search shadow` line
+(`d1.error = "timeout"`) and search the search Worker for it. An arrival line with **no** `search: d1 read`,
+`search: D1 failure` or `search: bad request` line means the request never finished on this side: the
+handler was stuck (see `phase` on a `caller aborted` line, if present) or the request never reached it
+(no arrival line at all). `roundTripMs` far above `sqlDurationMs` on a `d1 read` or slow line is the time
+lost between this Worker and D1 rather than in SQL; `outsideRoundTripsMs` is handler time outside any
+D1 round trip (parsing, mapping, retry pauses). `colo` here is the Worker's; `servedByColo` is D1's.
+
+Volume and cost: the arrival line is the only unsampled addition (one `console.info` line per
+`docs/search` request, which today is shadow traffic: the api Worker samples 10% of production
+searches). It is deliberately not sampled, because a sampled arrival line cannot show a missing
+completion. The slow line is thresholded at 1000 ms (below the api Worker's 1.5 s first shadow
+attempt, above the soak's p99), so healthy traffic writes none. If volume ever matters, set
+`observability.head_sampling_rate` in `wrangler.search.jsonc`, as for `search: d1 read`. The
+constants are `ARRIVAL_LOG`, `SLOW_LOG`, `CALLER_ABORT_LOG` and `SLOW_REQUEST_MS` in `request-trace.ts`.
+Only `docs/search` is traced; the lookup, doc-by-id and admin routes are unchanged.
+
 ### `search shadow` log (SP-3.1)
 
 The api Worker can also sample a fraction of `POST /search` traffic and send the same rewritten
