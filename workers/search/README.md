@@ -474,6 +474,46 @@ over a service binding.
   then reports top-10 overlap with Azure and whether each exact title/AKA case ranks first, for
   the baseline, `DEFAULT_RANKING` and a weight grid. Output: `harness/out/ranking-report.md`
   (gitignored with the `harness/.cache/` corpus). Cases: `harness/cases.ts`.
+- **Live phrase-first proof (Api#394, cutover T1; evidence for RPP #1317 / SP-1.8):**
+  `npm run search:ranking:live` (`harness/live-proof.live.ts`, `harness/live/`) runs the real
+  `docsSearch` with `DEFAULT_RANKING` over the **production** search D1 through a read-only adapter
+  (`live/read-only-d1.ts`: one SELECT / EXPLAIN per statement, a SELECT-led `WITH` allowed, every write
+  keyword, `PRAGMA`, `;`-chained statement refused at `prepare()` and again in the transport; `run`,
+  `raw`, `exec` and `dump` do not exist). It is opt-in and never part of CI: `npm test` only includes
+  `tests/**`, `search:ranking` only `*.harness.ts`, and this entry point is `*.live.ts` under its own
+  config. CI covers the adapter, the gating and the report format with fakes only (`tests/search-ranking-live.spec.ts`).
+  It is harness tooling, not shipped Worker code, so no Worker version bump.
+
+  Cases: every Film title and every Film alternative title (read from D1: `SELECT ... WHERE kind = 'Film'`)
+  unquoted, plus the curated exact-title / exact-AKA / quoted cases in `harness/cases.ts`. Pass = the first
+  hit's title or AKA is the query (a different document sharing the exact title also passes); quoted cases
+  pass when every hit shows the quoted phrase, else `review` (guests and curator terms are not returned, so a
+  person looks).
+
+  Run it (needs an authenticated Cloudflare API token that can read D1; use a read-only D1 token, never commit
+  it, never paste it into a log). From the Api clone, with the token already in your shell:
+
+  ```
+  SEARCH_RANKING_LIVE=1
+  CLOUDFLARE_ACCOUNT_ID=<account id>
+  CLOUDFLARE_API_TOKEN=<token>                 # from your environment / secret store
+  SEARCH_LIVE_D1_ID=f3d9b5b2-7cfd-4194-8a85-e22d36aab42d   # cultpodcasts-search (production)
+  SEARCH_LIVE_CONFIRM=<same value as SEARCH_LIVE_D1_ID>   # refuses to run without it
+  SEARCH_LIVE_WORKER_VERSION=<version id>      # recorded in the report: `cf workers deployments list --worker search`
+  SEARCH_LIVE_FILM_LIMIT=5                     # optional, a quick first run
+  npm run search:ranking:live
+  ```
+
+  Output: `harness/out/live-proof.md` (attach to #1317 / Api#225) and `harness/out/live-proof.json`
+  (gitignored). The report states the database, Worker version label, `search_meta.schema_version`
+  and document counts by kind, a pass/fail/review count per group, and one row per case (query,
+  expected title, status, rank of the expected title in the top 10, hit count, top 3). `Verdict: no
+  failing case` means every exact-title and AKA query ranked its document first and every quoted
+  query kept phrase semantics (or is marked `review`). Caveat to record on #1317: this proves the engine
+  **code in this commit** over production data through a read-only adapter, not the deployed Worker's
+  bytes (production still runs the 3 Dec Worker until the search stack is applied), so repeat after that
+  apply and through the D1-primary preview. The run issues roughly three read queries per case against
+  the Cloudflare API, sequentially and spaced.
 - **Load test (SP-3.3):** `npm run search:load-test` (`harness/load-test.mjs`) posts browse
   (subject/series filter families) and free-text bodies concurrently at the public `POST /search`
   surface. It refuses to run against any non-local host unless `SEARCH_LOAD_CONFIRM=<host>` is set,
