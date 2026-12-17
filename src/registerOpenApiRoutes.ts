@@ -6,6 +6,9 @@ import {
 	AttachEpisodeAsTvShowTrailerRoute,
 	AttachEpisodeYouTubeAlternateRoute,
 	BanDiscoveryChannelRoute,
+	DismissDiscoveryIdentityHoldRoute,
+	GetDiscoveryIdentityHoldsRoute,
+	ResolveDiscoveryIdentityHoldRoute,
 	CatalogueIdentityLookupRoute,
 	CreatePersonRoute,
 	CreateSubjectRoute,
@@ -274,6 +277,9 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/discovery-curation", GetDiscoveryReportsRoute);
 	add("post", "/discovery-curation", SubmitDiscoveryRoute);
 	add("post", "/discovery-curation/submit-outcome", SubmitDiscoveryOutcomeRoute);
+	add("get", "/discovery-curation/holds", GetDiscoveryIdentityHoldsRoute);
+	add("post", "/discovery-curation/holds/:id/resolve", ResolveDiscoveryIdentityHoldRoute);
+	add("post", "/discovery-curation/holds/:id/dismiss", DismissDiscoveryIdentityHoldRoute);
 	add("post", "/discovery-curation/:resultId/ban", BanDiscoveryChannelRoute);
 	add("get", "/discovery-curation/session", GetDiscoveryCurationSessionRoute);
 	add("post", "/discovery-curation/session/vote", PostDiscoverySessionVoteRoute);
