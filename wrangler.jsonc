@@ -80,9 +80,9 @@
     "apiEnvironment": "production",
     // SP-3.1: shadow D1 queries (Azure stays the served result).
     // Kill switch: set searchShadowEnabled to "false" (or omit). Rate is a 0–1 fraction.
-    // SP-3.2 soak (RPP #1323): on in production at 10%; preview and local stay off.
+    // SP-3.2 soak (RPP #1323): on in production at 30% (raised from 10% for the D1 cutover, Q-B option 3, RPP #1863); preview and local stay off.
     "searchShadowEnabled": "true",
-    "searchShadowSampleRate": "0.1",
+    "searchShadowSampleRate": "0.3",
     "searchShadowTopN": "10",
     "searchShadowTimeoutMs": "1500",
     "searchShadowRetryTimeoutMs": "5000",

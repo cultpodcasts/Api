@@ -14,9 +14,9 @@ flowchart TD
   U["User POST /search"] --> API["api Worker"]
   API --> AZ["Azure AI Search"]
   AZ --> R["Results returned to user, Azure only, latency unchanged"]
-  API --> S{"searchShadowEnabled = true and random draw under searchShadowSampleRate 0.1?"}
-  S -- "no, 90%" --> X["Nothing else happens"]
-  S -- "yes, 10%" --> W["ctx.waitUntil: send the same query to the D1 search Worker via SEARCH binding"]
+  API --> S{"searchShadowEnabled = true and random draw under searchShadowSampleRate 0.3?"}
+  S -- "no, 70%" --> X["Nothing else happens"]
+  S -- "yes, 30%" --> W["ctx.waitUntil: send the same query to the D1 search Worker via SEARCH binding"]
   W --> T1{"D1 answers 200 within searchShadowTimeoutMs 1500 ms?"}
   T1 -- yes --> C["Compare first searchShadowTopN 10 result ids, Azure vs D1; attempts = 1"]
   T1 -- "no: timeout" --> R1["Abort attempt 1; retry at once"]
@@ -36,12 +36,12 @@ flowchart TD
 | Setting | Production | Meaning |
 |---------|------------|---------|
 | `searchShadowEnabled` | `"true"` | On/off kill switch. `"false"` (or a rate of `"0"`) stops the sampler. |
-| `searchShadowSampleRate` | `"0.1"` | 1 in 10 production searches is also sent to D1. Preview and local use `"0.01"` with the switch off. |
+| `searchShadowSampleRate` | `"0.3"` | About 3 in 10 production searches (raised from 1 in 10 for the D1 cutover, Q-B option 3, RPP #1863; raised before the re-soak clock starts so the soak runs on the final config) is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
 | `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Evidence, 29 Nov – 6 Dec 2026 first attempts that answered (6,490, all browse): p95 550 ms, p99 804 ms, max 1,133 ms, **0** over 1.5 s (40, 0.62%, over 1 s); see #346. Revisit if the share over 1.5 s nears 0.1%. Allowed range: 100–30000. |
 | `searchShadowRetryTimeoutMs` | `"5000"` | Abort for the **one** retry, after 5 seconds (raised from 3 s on 11 Dec 2026: retries that answered took 1.1 to 1.8 s, and 4 unavailable samples since 7 Dec were retries that ran past 3 s); never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 5 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
-These settings, including the kill switch, only take effect after Jon's manual production `api` deploy (`npm run deploy`). Merging to `main` alone does not deploy `api` (`docs/workers-builds-deploy.md`).
+These settings, including the kill switch, take effect when production `api` deploys, and a merge to `main` deploys it within minutes via Workers Builds (`docs/workers-builds-deploy.md`, evidence Api#362), so merging a change to them IS the deploy.
 
 - The api Worker samples production `POST /search` requests when the switch is on (see the table). Preview and local stay off.
 - Each sampled request sends the same rewritten body to the D1 search Worker over the `SEARCH`
@@ -131,8 +131,8 @@ carried was a string named `query`. Every `/search` request also logs a `searchL
 type per key. No shadow line with a string `query` exists in the 7-day window, which fits the typed
 lines being the ones that were lost. The shadow line now names the text `queryText`.
 
-After this deploys, expect about `sampleRate × typed searches` text lines a day (about 7 a day at
-the production 10%) in Workers Observability (`queryKind = "text"`, with the text on `queryText`).
+After this deploys, expect about `sampleRate × typed searches` text lines a day (about 21 a day at
+the production 30%) in Workers Observability (`queryKind = "text"`, with the text on `queryText`).
 This change refs Api #348 and does not close it. #348 stays open until that check shows text
 lines at roughly that rate. If `queryKind = "text"` is still empty after a day, the cause is
 something else.
