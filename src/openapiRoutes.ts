@@ -315,6 +315,7 @@ import { updateNewsOrganisation } from "./updateNewsOrganisation";
 import { deleteNewsOrganisation } from "./deleteNewsOrganisation";
 import { moveNewsOrganisationReports } from "./moveNewsOrganisationReports";
 import { createNewsShow } from "./createNewsShow";
+import { getNewsOrganisationShows } from "./getNewsOrganisationShows";
 import { getNewsShow } from "./getNewsShow";
 import { moveNewsShowReports } from "./moveNewsShowReports";
 import { clearNewsShowReports } from "./clearNewsShowReports";
@@ -658,6 +659,23 @@ export const GetNewsShowRoute = createOpenApiRoute(getNewsShow, {
 		request: { params: idParam },
 		responses: {
 			200: { description: "News show", ...contentJson(newsShowDtoSchema) },
+			...newsNotFoundIdResponse,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const GetNewsOrganisationShowsRoute = createOpenApiRoute(getNewsOrganisationShows, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.NewsOrganisations],
+		summary: "List the news shows of a news organisation (curator read model)",
+		description:
+			"`id` is the news organisation guid. A bare array of news shows (the `GET /newsshow/{id}` shape), empty when the organisation has none. Registered before the identifier route `GET /newsorganisation/{identifier}` so `<guid>/shows` is not read as an organisation name (Api #411).",
+		request: { params: idParam },
+		responses: {
+			200: { description: "News shows of the organisation", ...contentJson(z.array(newsShowDtoSchema)) },
 			...newsNotFoundIdResponse,
 			...serverErrorResponse,
 			...authResponses
