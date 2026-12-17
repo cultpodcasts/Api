@@ -519,6 +519,55 @@ over a service binding.
   bytes (production still runs the 3 Dec Worker until the search stack is applied), so repeat after that
   apply and through the D1-primary preview. The run issues roughly three read queries per case against
   the Cloudflare API, sequentially and spaced.
+- **Typed-search replay (Api#396, cutover T3; evidence for RPP #1317, covers the thin text-sample caveat of the soak):**
+  `npm run search:replay:live` (`harness/live-replay.live.ts`, `harness/live/replay.ts`) replays captured real
+  typed queries through the real `docsSearch` (`DEFAULT_RANKING`) over the **production** search D1, reusing the
+  read-only adapter and the opt-in gate of the live proof above unchanged (`SEARCH_RANKING_LIVE=1`, the D1 id
+  confirm, the token from the environment). It **never calls Azure and never handles an Azure key**: the Azure side is
+  a snapshot carried in the input file. It also needs `SEARCH_REPLAY_INPUT`, so it is skipped (note on stderr, exit 0:
+  a zero exit is not evidence, read the report) without it, and CI runs it with fakes only
+  (`tests/search-replay-live.spec.ts`). A refused write stops the whole run (it is never recorded as a failed query).
+  Harness tooling only, no Worker version bump.
+
+  **Input** (JSONL, one object per line; strict, the whole file is refused on any bad line):
+  `{"query": "...", "filter": "<OData filter, optional>", "expectedTopIds": ["id", ...]}`. `expectedTopIds` is Azure's
+  ordered top ids for that query; absent = no Azure baseline (the query runs on D1 only), `[]` = Azure returned nothing.
+  The field is `filter` (the OData string the API already sends), not a `filters` object. A synthetic sample for tests
+  lives in `harness/fixtures/replay-sample.jsonl` (no real queries are committed).
+
+  **Producing the input from the soak:** no captured set is committed. The shadow sampler logs one `search shadow` line
+  per sampled production search with `queryKind = "text"`, `queryText`, `filter` and `azure.topIds` (see
+  `docs/search-shadow-soak.md`, "Text and browse samples"). In Workers Observability on the `api` Worker, filter
+  `message = "search shadow"` and `queryKind = "text"` over the soak window, export the lines, and map each to
+  `{query: queryText, filter, expectedTopIds: azure.topIds}` (skip lines where `azure.status` is not 200 or `azure.error` is set;
+  keep a line with an empty `azure.topIds` as `[]`). The shadow rate is 10%, so this is a sample, not every search.
+  Captured queries are user-typed text: keep the file and the report out of git and public threads.
+
+  **Run** (an authenticated agent or Jon; read-only token, as for the live proof):
+
+  ```
+  SEARCH_RANKING_LIVE=1
+  CLOUDFLARE_ACCOUNT_ID=<account id>
+  CLOUDFLARE_API_TOKEN=<token>                 # from your environment / secret store
+  SEARCH_LIVE_D1_ID=f3d9b5b2-7cfd-4194-8a85-e22d36aab42d   # cultpodcasts-search (production)
+  SEARCH_LIVE_CONFIRM=<same value as SEARCH_LIVE_D1_ID>
+  SEARCH_LIVE_WORKER_VERSION=<version id>      # recorded in the report
+  SEARCH_REPLAY_INPUT=<path to the JSONL>
+  SEARCH_REPLAY_K=10                           # optional, 1..50, default 10
+  SEARCH_REPLAY_LIMIT=20                       # optional, a quick first run
+  npm run search:replay:live
+  ```
+
+  **Output:** `harness/out/replay-report.md` and `replay-report.json` (gitignored): per query D1 top ids, Azure top ids,
+  matched count, overlap@k, top-hit agreement and a status (`agree`, `diverge`, `no-baseline`, `error`), then metrics
+  (agreement rate, mean overlap@k over non-empty Azure pages, top-hit agreement, identical order). `agree` is the soak's
+  overlap rule (at least `min(max(k-1,1), Azure ids)` of Azure's top k are in D1's top k; both empty also agrees); it is
+  deliberately not a ranking-equality test. Verdict, strongest first: `INCONCLUSIVE` (no queries, any query failed to
+  read, or nothing had an Azure snapshot), `DIVERGENCES PRESENT`, `PARTIAL` (`SEARCH_REPLAY_LIMIT` truncated the run, or some
+  queries had no snapshot), else `no divergence`. Only the last is a pass, and it speaks only for the captured queries.
+  Live Azure comparison (running the queries against Azure now, for a fresher snapshot) is a **manual follow-up**: do it
+  outside this tool with the existing public ranking harness (`npm run search:ranking`) or by exporting fresh shadow
+  lines, and feed the ids in as `expectedTopIds`.
 - **Load test (SP-3.3):** `npm run search:load-test` (`harness/load-test.mjs`) posts browse
   (subject/series filter families) and free-text bodies concurrently at the public `POST /search`
   surface. It refuses to run against any non-local host unless `SEARCH_LOAD_CONFIRM=<host>` is set,
