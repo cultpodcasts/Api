@@ -2713,7 +2713,9 @@ export const PostStagedSubmissionCommitRoute = createOpenApiRoute(postStagedSubm
 		description:
 			`Command. ${stagedSubmissionFlagNote} Needs \`If-Match\` (428 without it, 412 when stale). A caller with only \`curate:supervised\` does not commit: the outcome is \`AwaitingSupervisorReview\`. ` +
 			"The answer is a **command outcome, not the staged document**: GET the item to rebind. `urls` carries one outcome per stored URL other than the submitted one, and a URL that is not attached never undoes the commit. " +
-			"A parent created from the draft never indexes all episodes (the server forces it off).",
+			"A parent created from the draft never indexes all episodes (the server forces it off). " +
+			"The body carries `kind` and, for Episode, TvShowEpisode and NewsReport, a `parent` (existing id or new draft name); a Film sends no `parent` (a Film with one is refused with 400 InvalidDecision, as is a missing parent for the other kinds). " +
+			"A 422 Rejected outcome for a claimed owner may carry `claimantId` and `claimantKind` so the client can link to the holder.",
 		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader, body: jsonBody(stagedSubmissionCommitRequestSchema) },
 		responses: {
 			202: { description: "Committed, AlreadyCommitted or AwaitingSupervisorReview", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
