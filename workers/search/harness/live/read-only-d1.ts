@@ -89,13 +89,40 @@ export function assertReadOnlySql(sql: string): void {
 	const bare = stripLiteralsAndComments(sql).trim().replace(/;+\s*$/, "").trim();
 	if (bare === "") throw new ReadOnlyViolationError("empty statement", sql);
 	if (bare.includes(";")) throw new ReadOnlyViolationError("multiple statements", sql);
-	const first = /^[A-Za-z]+/.exec(bare)?.[0].toUpperCase();
-	if (first !== "SELECT" && first !== "EXPLAIN" && first !== "WITH") {
+	const body = bare.replace(/^EXPLAIN(\s+QUERY\s+PLAN)?\s+/i, "");
+	const first = /^[A-Za-z]+/.exec(body)?.[0].toUpperCase();
+	if (first !== "SELECT" && first !== "WITH" && !(first === "EXPLAIN" && body === bare)) {
 		throw new ReadOnlyViolationError(`only SELECT or EXPLAIN may run (got ${first ?? "unknown"})`, sql);
 	}
-	const words = new Set(bare.toUpperCase().match(/[A-Z_]+/g) ?? []);
+	if (first === "EXPLAIN") return; // bare EXPLAIN of nothing is harmless but meaningless; nothing follows
+	const words = new Set(body.toUpperCase().match(/[A-Z_]+/g) ?? []);
 	const hit = WRITE_KEYWORDS.find((k) => words.has(k));
 	if (hit) throw new ReadOnlyViolationError(`write keyword ${hit}`, sql);
+	// REPLACE is a scalar function (`replace(x, a, b)`) and a write verb (`REPLACE INTO`): only the call form is a read.
+	if (/\bREPLACE\b(?!\s*\()/i.test(body)) throw new ReadOnlyViolationError("write keyword REPLACE", sql);
+	if (first === "WITH") assertCteLeadsToSelect(body, sql);
+}
+
+/** Allow-list: after the CTE list (depth 0), the verb must be SELECT, never a write. */
+function assertCteLeadsToSelect(body: string, sql: string): void {
+	let depth = 0;
+	let sawCte = false;
+	for (let i = 0; i < body.length; i++) {
+		const c = body[i];
+		if (c === "(") depth++;
+		else if (c === ")") {
+			depth--;
+			if (depth === 0) {
+				sawCte = true;
+				const rest = body.slice(i + 1).trimStart();
+				if (rest.startsWith(",")) continue;
+				if (!/^SELECT\b/i.test(rest)) throw new ReadOnlyViolationError("a WITH must lead to SELECT", sql);
+				return;
+			}
+			if (depth < 0) break;
+		}
+	}
+	throw new ReadOnlyViolationError(sawCte ? "malformed WITH" : "WITH without a CTE", sql);
 }
 
 export type TransportResult = { results: Record<string, unknown>[]; meta?: Record<string, unknown> };

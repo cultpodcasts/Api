@@ -46,9 +46,18 @@ export type CaseResult = {
 export type ProofReport = {
 	schemaVersion: number;
 	generatedAt: string;
-	environment: { database: string; workerVersion: string; searchSchemaVersion: string | null; documentsByKind: Record<string, number> };
+	environment: {
+		database: string;
+		workerVersion: string;
+		searchSchemaVersion: string | null;
+		documentsByKind: Record<string, number>;
+		/** SEARCH_LIVE_FILM_LIMIT, or null for every film. */
+		filmLimit: number | null;
+		filmsFound: number;
+		filmsRun: number;
+	};
 	summary: Record<CaseGroup, { total: number; pass: number; fail: number; review: number }>;
-	/** True when no case failed (reviews are for a person to look at). */
+	/** True only for a full run (no film limit truncation, at least one film) with no failing case; reviews are for a person to look at. */
 	accepted: boolean;
 	cases: CaseResult[];
 };
@@ -80,7 +89,14 @@ export const isTitleOrAka = (doc: Doc | undefined, query: string): boolean =>
 /** Quoted segments of the query: `"sea org" miscavige` -> [`sea org`]. */
 export const quotedSegments = (query: string): string[] => [...query.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 
-const textOf = (doc: Doc): string => norm(Object.values(doc).flatMap((v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.filter((x) => typeof x === "string") : [])).join("\n"));
+/** Fields a quoted phrase may be found in; each is checked on its own so a phrase never spans two fields, and ids/urls never count. */
+const PHRASE_FIELDS = ["title", "seriesName", "description", "alternativeTitles", "subjects", "guests"];
+const phraseFields = (doc: Doc): string[] =>
+	PHRASE_FIELDS.flatMap((f) => {
+		const v = doc[f];
+		return (Array.isArray(v) ? v : [v]).filter((x): x is string => typeof x === "string").map(norm);
+	});
+const showsPhrase = (doc: Doc, segment: string): boolean => phraseFields(doc).some((t) => t.includes(segment));
 
 export function filmCases(rows: { title: string | null; alternative_titles: string | null }[], limit: number | null = null): ProofCase[] {
 	const cases: ProofCase[] = [];
@@ -112,7 +128,7 @@ export async function runCase(db: D1Database, c: ProofCase): Promise<CaseResult>
 	const base = { group: c.group, query: c.query, expectedTitle: c.expectedTitle, hits: docs.length, top };
 	if (c.group === CaseGroup.Quoted) {
 		const segments = quotedSegments(c.query).map(norm);
-		const allShow = docs.length > 0 && docs.every((d) => segments.every((s) => textOf(d).includes(s)));
+		const allShow = docs.length > 0 && docs.every((d) => segments.every((s) => showsPhrase(d, s)));
 		return { ...base, status: allShow ? CaseStatus.Pass : docs.length === 0 ? CaseStatus.Fail : CaseStatus.Review, expectedRank: null };
 	}
 	const idx = c.expectedTitle ? docs.findIndex((d) => d.title === c.expectedTitle) : -1;
@@ -126,7 +142,11 @@ export async function runProof(options: { db: D1Database; database: string; work
 	const films = await db
 		.prepare("SELECT title, alternative_titles FROM search_docs WHERE kind = 'Film' ORDER BY title, id")
 		.all<{ title: string | null; alternative_titles: string | null }>();
-	const cases = [...filmCases(films.results, options.filmLimit ?? null), ...curatedCases()];
+	const filmLimit = options.filmLimit ?? null;
+	const runFilmCases = filmCases(films.results, filmLimit);
+	const filmsFound = films.results.filter((f) => f.title).length;
+	const filmsRun = Math.min(filmsFound, filmLimit ?? filmsFound);
+	const cases = [...runFilmCases, ...curatedCases()];
 	const results: CaseResult[] = [];
 	for (const c of cases) results.push(await runCase(db, c));
 	const summary = Object.fromEntries(Object.values(CaseGroup).map((g) => [g, { total: 0, pass: 0, fail: 0, review: 0 }])) as ProofReport["summary"];
@@ -141,12 +161,26 @@ export async function runProof(options: { db: D1Database; database: string; work
 			database: options.database,
 			workerVersion: options.workerVersion,
 			searchSchemaVersion: schema?.value ?? null,
-			documentsByKind: Object.fromEntries(kinds.results.map((k) => [k.kind, k.n]))
+			documentsByKind: Object.fromEntries(kinds.results.map((k) => [k.kind, k.n])),
+			filmLimit,
+			filmsFound,
+			filmsRun
 		},
 		summary,
-		accepted: results.every((r) => r.status !== CaseStatus.Fail),
+		accepted: results.every((r) => r.status !== CaseStatus.Fail) && filmsFound > 0 && filmsRun === filmsFound,
 		cases: results
 	};
+}
+
+/** INCONCLUSIVE beats FAILING beats PARTIAL beats a pass; reviews are always counted. */
+export function verdict(r: ProofReport): string {
+	const e = r.environment;
+	const reviews = r.cases.filter((c) => c.status === CaseStatus.Review).length;
+	const fails = r.cases.filter((c) => c.status === CaseStatus.Fail).length;
+	if (e.filmsFound === 0) return `INCONCLUSIVE (no Film rows found; ${fails} failing, ${reviews} to review)`;
+	if (fails > 0) return `FAILING CASES PRESENT (${fails} failing, ${reviews} to review)`;
+	if (e.filmsRun < e.filmsFound) return `PARTIAL (SEARCH_LIVE_FILM_LIMIT=${e.filmLimit}, ${e.filmsRun} of ${e.filmsFound} films run; ${reviews} to review)`;
+	return `no failing case (${reviews} to review)`;
 }
 
 const cell = (s: string | null) => (s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ");
@@ -162,7 +196,8 @@ export function renderMarkdown(r: ProofReport): string {
 		`Search schema_version: ${r.environment.searchSchemaVersion ?? "unknown"}`,
 		`Documents: ${Object.entries(r.environment.documentsByKind).map(([k, n]) => `${k} ${n}`).join(", ") || "none"}`,
 		"",
-		`Verdict: ${r.accepted ? "no failing case" : "FAILING CASES PRESENT"}`,
+		`Verdict: ${verdict(r)}`,
+		`Film cases: ${r.environment.filmsRun} of ${r.environment.filmsFound} films run${r.environment.filmLimit === null ? "" : ` (SEARCH_LIVE_FILM_LIMIT=${r.environment.filmLimit})`}`,
 		"",
 		"| Group | Total | Pass | Fail | Review |",
 		"|---|---|---|---|---|",

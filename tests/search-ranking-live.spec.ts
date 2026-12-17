@@ -33,6 +33,15 @@ const WRITES = [
 	"ATTACH DATABASE 'x' AS y",
 	"BEGIN",
 	"WITH x AS (SELECT 1) DELETE FROM search_docs",
+	"WITH x AS (SELECT 1) REPLACE INTO search_docs (id) VALUES ('x')",
+	"WITH x AS (SELECT 1) INSERT OR REPLACE INTO search_docs (id) VALUES ('x')",
+	"WITH x AS (SELECT 1), y AS (SELECT 2) UPDATE search_docs SET title = 'x'",
+	"WITH x AS (SELECT 1) VALUES (1)",
+	"WITH x AS (SELECT 1)",
+	"WITH RECURSIVE x(n) AS (SELECT 1) CREATE TABLE t (a)",
+	"INSERT OR REPLACE INTO search_docs (id) VALUES ('x')",
+	"EXPLAIN DELETE FROM search_docs",
+	"EXPLAIN QUERY PLAN WITH x AS (SELECT 1) REPLACE INTO search_docs (id) VALUES ('x')",
 	"SELECT 1; DELETE FROM search_docs",
 	"SELECT 1;DROP TABLE search_docs",
 	"/* hi */ DELETE FROM search_docs",
@@ -48,6 +57,8 @@ describe("search live proof: the read-only adapter refuses anything that is not 
 
 	it.each([
 		"SELECT 1",
+		"WITH a AS (SELECT 1), b AS NOT MATERIALIZED (SELECT (2)) SELECT replace('abc', 'a', 'b') FROM a",
+		"select replace (title, 'a', 'b') from search_docs",
 		"select title from search_docs where id = ?;",
 		"EXPLAIN QUERY PLAN SELECT * FROM search_docs",
 		"WITH a AS MATERIALIZED (SELECT rowid FROM search_docs) SELECT * FROM a",
@@ -188,6 +199,53 @@ describe("search live proof: the report format is stable (Api#394)", () => {
 			expect(c.status).toBe(CaseStatus.Pass);
 			expect(c.expectedRank).toBe(1);
 		}
+	});
+
+	it("a film limit that truncates the cases is recorded and the verdict is PARTIAL, never a full pass", async () => {
+		const db = migratedSearchDb();
+		for (const n of [1, 2, 3]) upsertSearchDoc(db, { id: `f${n}`, kind: "Film", title: `Film number ${n}` });
+		const r = await runProof({ db: readOnlyD1(fakeTransport(db).transport), database: "d", workerVersion: "v", now: new Date(0), filmLimit: 2 });
+		expect(r.environment.filmLimit).toBe(2);
+		expect(r.environment.filmsFound).toBe(3);
+		expect(r.environment.filmsRun).toBe(2);
+		// the tiny corpus fails the curated cases; judge the truncation on the passing rows only
+		const passing = renderMarkdown({ ...r, cases: r.cases.filter((c) => c.status !== CaseStatus.Fail) });
+		expect(passing).toContain("Verdict: PARTIAL (SEARCH_LIVE_FILM_LIMIT=2, 2 of 3 films run; 0 to review)");
+		expect(r.accepted).toBe(false);
+		expect(passing).not.toContain("Verdict: no failing case");
+	});
+
+	it("zero Film rows is INCONCLUSIVE, not a pass", async () => {
+		const db = migratedSearchDb();
+		upsertSearchDoc(db, { id: "e1", kind: "Episode", title: "x" });
+		const r = await runProof({ db: readOnlyD1(fakeTransport(db).transport), database: "d", workerVersion: "v", now: new Date(0) });
+		expect(renderMarkdown(r)).toContain("Verdict: INCONCLUSIVE (no Film rows found");
+		expect(r.accepted).toBe(false);
+	});
+
+	it("a failed database read rejects the run instead of reporting a verdict", async () => {
+		const transport: D1Transport = async () => {
+			throw new Error("D1 REST query failed (500)");
+		};
+		await expect(runProof({ db: readOnlyD1(transport), database: "d", workerVersion: "v", now: new Date(0) })).rejects.toThrow("D1 REST query failed");
+	});
+
+	it("a quoted phrase is not satisfied by text spanning two fields, nor by an id or url", async () => {
+		const db = migratedSearchDb();
+		upsertSearchDoc(db, { id: "twin-flames", kind: "Episode", title: "twin", series_name: "flames", image: "https://x/twin flames.jpg" });
+		const r = await runProof({ db: readOnlyD1(fakeTransport(db).transport), database: "d", workerVersion: "v", now: new Date(0), filmLimit: 0 });
+		const c = r.cases.find((x) => x.query === '"twin flames"')!;
+		expect(c.status).not.toBe(CaseStatus.Pass);
+	});
+
+	it("review rows are counted in the verdict line", async () => {
+		const db = migratedSearchDb();
+		upsertSearchDoc(db, { id: "f1", kind: "Film", title: "Jesus Camp" });
+		upsertSearchDoc(db, { id: "e2", kind: "Episode", title: "Hannah", guests: "W. there" });
+		const r = await runProof({ db: readOnlyD1(fakeTransport(db).transport), database: "d", workerVersion: "v", now: new Date(0) });
+		const reviews = r.cases.filter((c) => c.status === CaseStatus.Review).length;
+		if (reviews > 0) expect(renderMarkdown(r)).toMatch(new RegExp(`${reviews} to review`));
+		else expect(renderMarkdown(r)).toContain("0 to review");
 	});
 
 	it("reports a failing exact-title case and does not accept the run", async () => {

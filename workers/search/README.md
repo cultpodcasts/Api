@@ -504,6 +504,11 @@ over a service binding.
   npm run search:ranking:live
   ```
 
+  With the live variables absent the suite is skipped (a note goes to stderr) and vitest exits 0, so a
+  zero exit is not evidence: read the report. The verdict line is `PARTIAL` when `SEARCH_LIVE_FILM_LIMIT`
+  truncated the films, `INCONCLUSIVE` when no Film rows were found, and always counts `review` rows; a
+  failed D1 read fails the run with no report.
+
   Output: `harness/out/live-proof.md` (attach to #1317 / Api#225) and `harness/out/live-proof.json`
   (gitignored). The report states the database, Worker version label, `search_meta.schema_version`
   and document counts by kind, a pass/fail/review count per group, and one row per case (query,
