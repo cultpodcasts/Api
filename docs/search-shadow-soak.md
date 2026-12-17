@@ -87,7 +87,7 @@ These settings, including the kill switch, only take effect after Jon's manual p
 | # | SLO | Measured on | Pass |
 |---|-----|-------------|------|
 | 1 | Latency | `slo.bothOk = true` samples | D1 p95 `d1.latencyMs` ≤ Azure p95 `azure.latencyMs` |
-| 2 | Availability | all samples, **rolling 7 days** (see below) | D1 unavailable rate over the rolling 7 days ≤ the limit. The limit is **OPEN** (RPP #1863 Q11/Q12): 0.1% is only the figure the soak has used so far and is not agreed for the cutover |
+| 2 | Availability | all samples, **rolling 7 days** (see below) | D1 unavailable rate over the rolling 7 days ≤ the limit. The limit is **0.1%** over the rolling 7 days (**DECIDED by Jon 17 Dec 2026**, RPP #1863 Q11/Q12 option 1); investigate beyond it. Post-flip hard rollback trigger (**DECIDED**, same date): more than 5% of searches unavailable for 15 minutes in a row, roll back immediately |
 | 3 | Result counts | samples with `slo.countWithin` present | `slo.countWithin = true` on ≥ 99% |
 | 4 | Browse overlap | `queryKind = "browse"` samples with `slo.overlapOk` present (both 200, Azure had at least one hit) | `slo.overlapOk = true` on ≥ 95% |
 | 5 | Drift | the week's full reconcile | drift ≤ 0.5% |
@@ -96,11 +96,11 @@ These settings, including the kill switch, only take effect after Jon's manual p
 decided on a single day. At about 1,000 browse lookups plus about 70 typed searches a day, sampled, one
 timeout is a large share of a thin day (at the old 10% rate, 1 of about 400 samples is 0.25%), whereas the 7-day
 total was 4 of 19,716. The gate is therefore: `slo.d1Unavailable = true` samples divided by all samples, summed over
-the 7 days ending at the day being judged, compared with the limit. The **limit is still OPEN** (Q11/Q12): do not
-read 0.1% (or the amber 0.05% in the RAG table) as agreed. Until Jon sets it, report the 7-day rate beside the
+the 7 days ending at the day being judged, compared with the limit. The **limit is 0.1%** (**DECIDED by Jon 17 Dec 2026**, Q11/Q12 option 1). The 0.05% amber in the RAG table is a
+historical dashboard heuristic, not part of the decision. Report the 7-day rate beside the
 number of unavailable samples and their `d1.error` classes. The per-day SLO 2 cell on the dashboard is
 not the gate: the rolling-7-day rate is. (This is a definition only: `src/searchShadowSoak.ts` and the
-dashboard still compute the per-day cell until a code change follows, tracked under #1863.) The sample rate was raised
+dashboard still compute the per-day cell, and the 15-minute hard-trigger alert does not exist yet: both are code follow-ups tracked under #1863.) The sample rate was raised
 from 0.1 to 0.3 in production (Api #408) and must land before the re-soak clock starts, so the whole soak runs on the final
 config; days before that deploy do not count toward the at-least-3-green-day re-soak.
 
@@ -378,7 +378,7 @@ Margins (named constants in `src/searchShadowSoak.ts`):
 | SLO | Red (breach) | Amber when | Constant |
 |-----|--------------|------------|----------|
 | 1. Latency | D1 p95 > Azure p95 | D1 p95 > 90% of Azure's p95 | `SOAK_RAG_LATENCY_RATIO = 0.9` |
-| 2. Availability | unavailable > 0.1% | unavailable > 0.05% | `SOAK_RAG_UNAVAILABLE_AMBER = 0.0005` |
+| 2. Availability | unavailable > 0.1% (per day here; the decided gate is the rolling 7 days) | unavailable > 0.05% (historical heuristic) | `SOAK_RAG_UNAVAILABLE_AMBER = 0.0005` |
 | 3. Counts | agree < 99% | agree < 99.5% | `SOAK_RAG_COUNT_WITHIN_AMBER = 0.995` |
 | 4. Browse overlap | ok < 95% | ok < 97% | `SOAK_RAG_OVERLAP_AMBER = 0.97` |
 

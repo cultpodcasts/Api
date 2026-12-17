@@ -5,9 +5,8 @@
 [RPP #1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317). Docs and queries only: this PR
 changes no Worker, config, binding or deploy, and nothing here has been run against production.
 
-**Status of the numbers.** Jon answered Q-B as option 3, both: availability is judged over a **rolling 7 days**, and the shadow sample rate goes from 0.1 to 0.3 (Api #408, before the re-soak clock starts). He has **not** answered the remaining parts: the limit itself, and Q11/Q12
-(post-flip availability limit and window) or Q-D (rollback speed and mechanism). Every threshold, window,
-checkpoint action and rollback trigger below is a **PROPOSED** value with the **decision pending**. None is agreed. Jon's
+**Status of the numbers.** Jon answered Q-B as option 3, both: availability is judged over a **rolling 7 days**, and the shadow sample rate goes from 0.1 to 0.3 (Api #408, before the re-soak clock starts). **DECIDED by Jon 17 Dec 2026 (Q11/Q12, option 1), two items only:** the post-flip availability limit is **0.1% unavailable over a rolling 7 days** (investigate beyond it), and the **hard rollback trigger** is a **sustained outage: more than 5% of searches unavailable for 15 minutes in a row, roll back immediately** (do not wait for the daily check). The dashboard and `src/searchShadowSoak.ts` still compute SLO 2 per day; the rolling-7-day cell and an alert for the 15-minute trigger are code follow-ups, not yet built. He has **not** answered Q-D (rollback speed and mechanism beyond that trigger). Every other threshold, window,
+checkpoint action and rollback trigger below remains a **PROPOSED** value with the **decision pending**. Jon's
 only agreed point that this doc relies on: a re-soak of at least 3 days on the new search Worker precedes the flip.
 
 **UNVERIFIED** marks anything this PR could not check from the repo (no production access was used).
@@ -275,7 +274,7 @@ Builder works only if the field is indexed or free-text search covers it (UNVERI
 
 ## Checkpoints
 
-All thresholds are **PROPOSED, decision pending (Q-B, Q11/Q12, Q-D)**. The rule below that applies to every one:
+All thresholds are **PROPOSED, decision pending (Q-B, Q-D)**, except the two **DECIDED by Jon 17 Dec 2026** items (0.1% unavailable over a rolling 7 days; more than 5% unavailable for 15 minutes in a row is the hard rollback trigger). The rule below that applies to every one:
 
 > **PROPOSED minimum-sample rule.** A window with fewer than 200 searches, or in which the failure count is
 > under 3, has no availability verdict from the rate alone: look at the events instead. At about 1,000 browse
@@ -302,13 +301,15 @@ Why these figures (all PROPOSED):
 - The p99 is watched, not gated: the api Worker's per-attempt budget under PR #318 (3000 ms, UNVERIFIED) is the
   worst a user waits before the retry.
 
-## Rollback trigger (PROPOSED, decision pending, Q-D)
+## Rollback trigger (hard trigger DECIDED; the rest PROPOSED, decision pending, Q-D)
 
-Nothing here triggers automatically and Jon decides. Proposed rollback consideration, measured from the flip
+**Hard rollback trigger, DECIDED by Jon 17 Dec 2026 (Q11/Q12 option 1):** more than 5% of searches unavailable for 15 minutes in a row means roll back immediately, without waiting for the daily check. The alert that detects it is a code follow-up (not yet built), so until it exists this is checked by hand from S6 and S7.
+
+Nothing else here triggers automatically and Jon decides. Proposed rollback consideration, measured from the flip
 (this is the RPP runbook draft's trigger list restated against the queries above, not a new list):
 
 1. V1, V2 or V3 fails on production: broken envelope, wrong `@search.engine`, or exact title / alternative title not first.
-2. The 5xx rate on `engine = d1` over 0.1% over the agreed window (S7 over S6), or a sustained burst of
+2. The 5xx rate on `engine = d1` over 0.1% over a rolling 7 days (DECIDED limit; investigate beyond it, S7 over S6), or a sustained burst of
    502 / 504, subject to the minimum-sample rule above.
 3. p95 above the recorded Azure baseline for the agreed window (S6), if Jon chooses to enforce SLO 1 after the flip.
 4. Drift above 0.5% that a reconcile cannot clear (S9), or a curator edit not reaching D1 (V9).
