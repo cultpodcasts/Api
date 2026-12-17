@@ -17,6 +17,7 @@ import {
 	discoverySuperviseAuth,
 	discoveryReportReleaseAuth,
 	stagedSubmissionCommitAuth,
+	stagedSubmissionDiscardAuth,
 	stagedSubmissionReadAuth,
 	stagedSubmissionSuperviseAuth,
 	signedInAuth,
@@ -2727,7 +2728,7 @@ export const PostStagedSubmissionCommitRoute = createOpenApiRoute(postStagedSubm
 });
 
 export const PostStagedSubmissionDiscardRoute = createOpenApiRoute(postStagedSubmissionDiscard, {
-	auth: stagedSubmissionReadAuth,
+	auth: stagedSubmissionDiscardAuth,
 	schema: {
 		tags: [OpenApiTags.Submission],
 		summary: "Discard a staged submission",
