@@ -431,5 +431,6 @@ Until the token is set the page answers 503 "Not configured" and names the missi
   fields on `search: d1 read` / `search: D1 failure` say where the time went. An arrival line with no
   completion line is itself the signal. See `workers/search/README.md`, "Request tracing for
   Worker-to-D1 stalls". These lines do not change any SLO, response or retry budget.
+- Once `searchPrimaryEngine` is `d1` the shadow sampler is skipped and this dashboard and queries 1 to 4 go blind. What replaces them (PROPOSED, decision pending) is in [`search-post-flip-monitoring.md`](./search-post-flip-monitoring.md).
 - Latency is measured from the api Worker, so both engines include their network path. D1's
   path includes the service binding.
