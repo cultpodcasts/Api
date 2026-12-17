@@ -13,7 +13,7 @@ import { proxyToAzure } from "./proxyToAzure";
  */
 
 /** RPP StagedSubmissionsController ReadScopes: list and GET by id (a submitter reads only their own). */
-export const stagedSubmissionReadPermissions = ["curate", "curate:supervised", "submit"] as const;
+export const stagedSubmissionReadPermissions = ["curate", "curate:supervised", "submit", "supervise"] as const;
 /** RPP CommitScopes. A `curate:supervised`-only commit becomes AwaitingSupervisorReview, decided by Azure. */
 export const stagedSubmissionCommitPermissions = ["curate", "curate:supervised"] as const;
 /** RPP DiscardScopes: a curator any item, a submitter their own. */

@@ -220,13 +220,13 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	},
 	"get /staged-submissions": {
 		kind: "authorised",
-		anyOf: ["curate", "curate:supervised", "submit"],
+		anyOf: ["curate", "curate:supervised", "submit", "supervise"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
 	"get /staged-submissions/{id}": {
 		kind: "authorised",
-		anyOf: ["curate", "curate:supervised", "submit"],
+		anyOf: ["curate", "curate:supervised", "submit", "supervise"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
