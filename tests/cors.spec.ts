@@ -10,6 +10,10 @@ describe("CORS allowHeaders", () => {
 		);
 		expect(corsOptions.allowHeaders).not.toContain("ngsw-bypass");
 	});
+
+	it("allows Prefer so the browser may send Prefer: respond-async on the backlog confirm (Api #388)", () => {
+		expect(corsOptions.allowHeaders).toContain("prefer");
+	});
 });
 
 describe("CORS allowlist (getOrigin)", () => {
