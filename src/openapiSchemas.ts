@@ -1404,6 +1404,38 @@ export const indexPodcastBacklogPreviewResponseSchema = z.object({
 		"Freshness note when previewExpiresUtc is set: confirm saves exactly these episodes.")
 });
 
+/**
+ * Backlog-confirm job DTOs (RPP #1668 / Api #388). Hand-written because `@cultpodcasts/contracts` 0.1.4 carries neither;
+ * shapes mirror RPP `Api.Dtos.IndexPodcastBacklogAcceptedResponse` and `IndexPodcastBacklogJobStatusResponse`.
+ */
+
+/** Api.Dtos.IndexPodcastBacklogAcceptedResponse: 202 on POST backlog confirm (CQRS: no indexed episodes). */
+export const indexPodcastBacklogAcceptedResponseSchema = z.object({
+	status: z.string().describe("Queued."),
+	jobId: z.string().uuid().optional().nullable(),
+	enqueuedUtc: isoDateTime.optional(),
+	resumedFromEpisode: z.number().int().nonnegative().optional().describe(
+		"Episodes an earlier job of the same preview already saved, which this job skips. Omitted when 0."),
+	statusPath: z.string().optional().nullable().describe(
+		"Relative path clients poll for progress (GET podcast/index/{name}/backlog/status).")
+});
+
+/** Api.Dtos.IndexPodcastBacklogJobStatusResponse: the read model of GET backlog/status. */
+export const indexPodcastBacklogJobStatusResponseSchema = z.object({
+	status: z.enum(["Idle", "Queued", "Running", "Completed", "Failed"]),
+	jobId: z.string().uuid().optional(),
+	totalEpisodes: z.number().int().nonnegative().describe(
+		"Episodes the job works through (the preview's set); 0 until the worker has taken it."),
+	processedEpisodes: z.number().int().nonnegative().describe("Leading episodes already enriched and saved (the resume point)."),
+	savedEpisodes: z.number().int().nonnegative(),
+	batchSize: z.number().int().nonnegative().optional(),
+	failureReason: z.string().optional(),
+	enqueuedUtc: isoDateTime.optional(),
+	startedUtc: isoDateTime.optional(),
+	lastProgressUtc: isoDateTime.optional(),
+	completedUtc: isoDateTime.optional()
+});
+
 /** Api.Dtos.CatalogueIndexRejection with `reason: "indexingInProgress"`: 409 when a curator index is already running. */
 export const podcastIndexBusySchema = z.object({
 	reason: z.literal("indexingInProgress"),

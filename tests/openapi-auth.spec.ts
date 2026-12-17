@@ -362,6 +362,7 @@ const adminPaths = [
 	"post /film/name/{identifier}{.+}",
 	"post /pushsubscription",
 	"get /podcast/index/{name}/backlog/preview",
+	"get /podcast/index/{name}/backlog/status",
 	"post /podcast/index/{name}/backlog",
 	"post /episode/{podcastId}/{episodeId}/podcast"
 ] as const;
