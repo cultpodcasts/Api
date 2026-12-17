@@ -97,7 +97,7 @@ import { getSubjects } from "./getSubjects";
 import { homepage } from "./homepage";
 import { homepageSsr } from "./homepageSsr";
 import { searchSuggestions } from "./searchSuggestions";
-import { indexPodcastBacklogByName, indexPodcastByName, previewPodcastBacklogByName } from "./indexPodcastByName";
+import { getPodcastBacklogStatusByName, indexPodcastBacklogByName, indexPodcastByName, previewPodcastBacklogByName } from "./indexPodcastByName";
 import { indexNewsOrganisation, indexTvShow } from "./indexCatalogueParent";
 import {
 	bookmarksListResponseSchema,
@@ -146,6 +146,8 @@ import {
 	homepageResponseSchema,
 	preProcessedHomepageResponseSchema,
 	searchSuggestionsResponseSchema,
+	indexPodcastBacklogAcceptedResponseSchema,
+	indexPodcastBacklogJobStatusResponseSchema,
 	indexPodcastBacklogPreviewResponseSchema,
 	indexPodcastBacklogRequestSchema,
 	indexPodcastResponseSchema,
@@ -1589,13 +1591,17 @@ export const IndexPodcastBacklogByNameRoute = createOpenApiRoute(indexPodcastBac
             "Optional body `{ requirePreview: true }` confirms a kept preview hand-off (RPP #1660 / Api #341); empty/`{}` walks without requiring a preview. " +
             "Default short lookback remains `POST /podcast/index/{name}`. " +
             "409 is either `indexingInProgress` (lease held) or `previewExpired` (requirePreview confirm with no live hand-off — count again); " +
-            "504 means the on-demand time budget cut the walk off (TimedOut).",
+            "504 means the on-demand time budget cut the walk off (TimedOut). " +
+            "RPP #1668: the confirm is a durable background job. Send `Prefer: respond-async` (forwarded to Azure; the Worker never adds it) " +
+            "to get 202 `{ jobId, statusPath }` and poll `GET /podcast/index/{name}/backlog/status`. Without that header, RPP's temporary sync shim " +
+            "(RPP #1842 / #1858) may still answer 200 with the old body for a small previewed backlog.",
         request: {
             params: nameParam,
             body: optionalJsonBody(indexPodcastBacklogRequestSchema)
         },
         responses: {
-            200: { description: "Indexed", ...contentJson(indexPodcastResponseSchema) },
+            200: { description: "Indexed synchronously (RPP's temporary shim only, no `Prefer: respond-async`)", ...contentJson(indexPodcastResponseSchema) },
+            202: { description: "Accepted: a durable backlog-confirm job was queued; poll `statusPath`", ...contentJson(indexPodcastBacklogAcceptedResponseSchema) },
             400: { description: "Bad request", ...contentJson(indexPodcastResponseSchema) },
             409: {
                 description:
@@ -1606,6 +1612,26 @@ export const IndexPodcastBacklogByNameRoute = createOpenApiRoute(indexPodcastBac
                 description: "The on-demand time budget cut the index off (`TimedOut`). Not a fault: try again later",
                 ...contentJson(catalogueIndexTimedOutSchema)
             },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetPodcastBacklogStatusByNameRoute = createOpenApiRoute(getPodcastBacklogStatusByName, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Podcasts],
+        summary: "Poll the backlog confirm job status",
+        description:
+            "Admin only (same gate as the confirm). A query: proxies to Azure `GET /api/podcast/index/{name}/backlog/status` and returns the " +
+            "job read model unchanged (`Idle`, `Queued`, `Running`, `Completed`, `Failed` with progress counts). Never cached (RPP #1668 / Api #388).",
+        request: {
+            params: nameParam
+        },
+        responses: {
+            200: { description: "Job status", ...contentJson(indexPodcastBacklogJobStatusResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses

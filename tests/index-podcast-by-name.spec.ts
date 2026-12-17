@@ -1,7 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
-import { indexPodcastBacklogByName, indexPodcastByName, previewPodcastBacklogByName } from "../src/indexPodcastByName";
+import {
+	getPodcastBacklogStatusByName,
+	indexPodcastBacklogByName,
+	indexPodcastByName,
+	previewPodcastBacklogByName
+} from "../src/indexPodcastByName";
 import {
 	IndexPodcastBacklogByNameRoute,
 	IndexPodcastByNameRoute,
@@ -9,6 +14,8 @@ import {
 } from "../src/openapiRoutes";
 import {
 	catalogueIndexTimedOutSchema,
+	indexPodcastBacklogAcceptedResponseSchema,
+	indexPodcastBacklogJobStatusResponseSchema,
 	indexPodcastBacklogPreviewResponseSchema,
 	indexPodcastBacklogRequestSchema,
 	indexPodcastResponseSchema,
@@ -411,5 +418,154 @@ describe("indexPodcastByName OpenAPI contract", () => {
 		expect(schema.responses?.[404]).toBeDefined();
 		const timedOut = schema.responses?.[504] as { content?: { "application/json"?: { schema?: unknown } } };
 		expect(timedOut?.content?.["application/json"]?.schema).toBe(catalogueIndexTimedOutSchema);
+	});
+});
+describe("backlog confirm durable job proxy (RPP #1668 / Api #388)", () => {
+	const confirmPath = `/podcast/index/${encodeURIComponent(name)}/backlog`;
+	const statusPath = `${confirmPath}/status`;
+	const jobId = "3f2b8f0e-1a7c-4c55-9a1d-0e6f4d6a9b11";
+	const acceptedBody = {
+		status: "Queued",
+		jobId,
+		enqueuedUtc: "2026-12-17T10:00:00Z",
+		statusPath: `podcast/index/${encodeURIComponent(name)}/backlog/status`
+	};
+	const statusBody = {
+		status: "Running",
+		jobId,
+		totalEpisodes: 300,
+		processedEpisodes: 120,
+		savedEpisodes: 118,
+		batchSize: 40,
+		enqueuedUtc: "2026-12-17T10:00:00Z",
+		startedUtc: "2026-12-17T10:00:05Z",
+		lastProgressUtc: "2026-12-17T10:03:00Z"
+	};
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	function confirmApp(permissions: string[]) {
+		return appWithPermissions("/podcast/index/:name/backlog", "post", indexPodcastBacklogByName, permissions);
+	}
+	function statusApp(permissions: string[]) {
+		return appWithPermissions("/podcast/index/:name/backlog/status", "get", getPodcastBacklogStatusByName, permissions);
+	}
+	function sentHeaders(fetchMock: ReturnType<typeof stubFetch>): Headers {
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		return new Headers(init.headers);
+	}
+
+	it("passes a 202 acceptance through with status 202 and its body unchanged instead of a Worker 500", async () => {
+		stubFetch(202, acceptedBody);
+		const resp = await confirmApp(["admin"]).request(
+			confirmPath,
+			{ method: "POST", headers: { ...authJsonHeaders, Prefer: "respond-async" }, body: JSON.stringify({ requirePreview: true }) },
+			testEnv()
+		);
+		expect(resp.status).toBe(202);
+		const body = await resp.json();
+		expect(body).toEqual(acceptedBody);
+		expect(indexPodcastBacklogAcceptedResponseSchema.safeParse(body).success).toBe(true);
+	});
+
+	it("keeps passing RPP's temporary sync-shim 200 body through during the transition (RPP #1858)", async () => {
+		stubFetch(200, okBody);
+		const resp = await confirmApp(["admin"]).request(
+			confirmPath,
+			{ method: "POST", headers: authJsonHeaders, body: "{}" },
+			testEnv()
+		);
+		expect(resp.status).toBe(200);
+		expect(await resp.json()).toEqual(okBody);
+	});
+
+	it("forwards the client's Prefer: respond-async header to Azure on the confirm", async () => {
+		const fetchMock = stubFetch(202, acceptedBody);
+		await confirmApp(["admin"]).request(
+			confirmPath,
+			{ method: "POST", headers: { ...authJsonHeaders, Prefer: "respond-async" }, body: "{}" },
+			testEnv()
+		);
+		expect(sentHeaders(fetchMock).get("Prefer")).toBe("respond-async");
+	});
+
+	it("never adds Prefer itself when the client did not send it", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		await confirmApp(["admin"]).request(
+			confirmPath,
+			{ method: "POST", headers: authJsonHeaders, body: "{}" },
+			testEnv()
+		);
+		expect(sentHeaders(fetchMock).has("Prefer")).toBe(false);
+	});
+
+	it("does not forward Prefer on the default hub index", async () => {
+		const fetchMock = stubFetch(200, okBody);
+		await appWithPermissions("/podcast/index/:name", "post", indexPodcastByName, ["curate"]).request(
+			`/podcast/index/${encodeURIComponent(name)}`,
+			{ method: "POST", headers: { ...authJsonHeaders, Prefer: "respond-async" }, body: "{}" },
+			testEnv()
+		);
+		expect(sentHeaders(fetchMock).has("Prefer")).toBe(false);
+	});
+
+	it("still forwards both 409 bodies and maps an unexpected upstream status to 500 on the confirm", async () => {
+		const app = confirmApp(["admin"]);
+		for (const [status, body] of [
+			[409, busyBody],
+			[409, previewExpiredBody]
+		] as const) {
+			stubFetch(status, body);
+			const resp = await app.request(confirmPath, { method: "POST", headers: authJsonHeaders, body: "{}" }, testEnv());
+			expect(resp.status).toBe(status);
+			expect(await resp.json()).toEqual(body);
+			vi.unstubAllGlobals();
+		}
+		stubFetch(201, acceptedBody);
+		const odd = await app.request(confirmPath, { method: "POST", headers: authJsonHeaders, body: "{}" }, testEnv());
+		expect(odd.status).toBe(500);
+	});
+
+	it("proxies GET backlog/status to Azure for an admin and returns the job status unchanged", async () => {
+		const fetchMock = stubFetch(200, statusBody);
+		const resp = await statusApp(["admin"]).request(statusPath, { method: "GET", headers: authJsonHeaders }, testEnv());
+		expect(resp.status).toBe(200);
+		const body = await resp.json();
+		expect(body).toEqual(statusBody);
+		expect(indexPodcastBacklogJobStatusResponseSchema.safeParse(body).success).toBe(true);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(String(url)).toBe(`${azureBase}${encodeURIComponent(name)}/backlog/status`);
+		expect(init.method).toBe("GET");
+	});
+
+	it("never caches the status poll", async () => {
+		stubFetch(200, statusBody);
+		const resp = await statusApp(["admin"]).request(statusPath, { method: "GET", headers: authJsonHeaders }, testEnv());
+		expect(resp.headers.get("Cache-Control")).toBe("no-store");
+	});
+
+	it("gives the status route the same admin gate as the confirm: curate-only is 403 and Azure is not called", async () => {
+		const fetchMock = stubFetch(200, statusBody);
+		const status = await statusApp(["curate"]).request(statusPath, { method: "GET", headers: authJsonHeaders }, testEnv());
+		const confirm = await confirmApp(["curate"]).request(confirmPath, { method: "POST", headers: authJsonHeaders, body: "{}" }, testEnv());
+		expect(status.status).toBe(403);
+		expect(confirm.status).toBe(403);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("forwards 404 and 400 on the status poll; maps other upstream statuses to 500", async () => {
+		const app = statusApp(["admin"]);
+		for (const status of [404, 400]) {
+			stubFetch(status, { indexStatus: "NotFound" });
+			const resp = await app.request(statusPath, { method: "GET", headers: authJsonHeaders }, testEnv());
+			expect(resp.status).toBe(status);
+			vi.unstubAllGlobals();
+		}
+		stubFetch(502, { error: "Bad gateway" });
+		const gateway = await app.request(statusPath, { method: "GET", headers: authJsonHeaders }, testEnv());
+		expect(gateway.status).toBe(500);
 	});
 });

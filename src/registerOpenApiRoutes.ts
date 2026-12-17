@@ -58,6 +58,7 @@ import {
 	HomepageRoute,
 	HomepageSsrRoute,
 	IndexNewsOrganisationRoute,
+	GetPodcastBacklogStatusByNameRoute,
 	IndexPodcastBacklogByNameRoute,
 	IndexPodcastByNameRoute,
 	PreviewPodcastBacklogByNameRoute,
@@ -262,6 +263,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/newsreport/:id/tvshow", MoveNewsReportToTvShowRoute);
 	add("post", "/newsreport/:id/film", MoveNewsReportToFilmRoute);
 	add("get", "/podcast/index/:name/backlog/preview", PreviewPodcastBacklogByNameRoute);
+	add("get", "/podcast/index/:name/backlog/status", GetPodcastBacklogStatusByNameRoute);
 	add("post", "/podcast/index/:name/backlog", IndexPodcastBacklogByNameRoute);
 	add("post", "/podcast/index/:name", IndexPodcastByNameRoute);
 	add("get", "/subject/:name", GetSubjectByNameRoute);
