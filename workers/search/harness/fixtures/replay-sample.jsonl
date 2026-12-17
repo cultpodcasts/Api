@@ -1,0 +1,5 @@
+{"query":"synthetic alpha cult","expectedTopIds":["s1","s2"]}
+{"query":"beta ritual documentary","expectedTopIds":["s3"]}
+{"query":"gamma compound","filter":"contentKind eq 'Film'","expectedTopIds":["s4"]}
+{"query":"unseen delta query"}
+{"query":"zzz nothing matches","expectedTopIds":[]}

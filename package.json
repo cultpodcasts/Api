@@ -12,6 +12,7 @@
     "search:dev": "wrangler dev -c ./wrangler.search.jsonc --env local --ip 127.0.0.1 --port 8789",
     "search:ranking": "vitest run --config workers/search/harness/vitest.config.ts",
     "search:ranking:live": "vitest run --config workers/search/harness/vitest.live.config.ts",
+    "search:replay:live": "vitest run --config workers/search/harness/vitest.live.config.ts workers/search/harness/live-replay.live.ts",
     "search:load-test": "node ./workers/search/harness/load-test.mjs",
     "publish:contract:production": "node ./scripts/publish-streaming-submit-contract.mjs production",
     "publish:contract:staging": "node ./scripts/publish-streaming-submit-contract.mjs staging",
