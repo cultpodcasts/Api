@@ -302,6 +302,7 @@ const curatePaths = [
 	"get /film/{identifier}{.+}",
 	"patch /film/{id}",
 	"post /catalogue/identity/lookup",
+	"get /newsorganisation/{id}/shows",
 	"get /newsorganisation/{identifier}{.+}",
 	"patch /newsorganisation/{id}",
 	"post /newsorganisation/{id}/reports/move",
