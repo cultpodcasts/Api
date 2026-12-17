@@ -58,6 +58,7 @@ on:
       # not redeploy search-preview or queue a cloudflare-production search approval.
       - "!infra/terraform/auth0/**"
       - "!infra/terraform/modules/auth0-search-index-writer/**"
+      - "!infra/terraform/modules/auth0-mcp-read/**"
       - "workers/search/**"
       - "wrangler.search.jsonc"
       - ".github/workflows/search-stack.yml"
@@ -84,6 +85,7 @@ on:
       # not redeploy search-preview or queue a cloudflare-production search approval.
       - "!infra/terraform/auth0/**"
       - "!infra/terraform/modules/auth0-search-index-writer/**"
+      - "!infra/terraform/modules/auth0-mcp-read/**"
       - "workers/search/**"
       - "wrangler.search.jsonc"
       - ".github/workflows/search-stack.yml"
