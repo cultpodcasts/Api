@@ -2864,6 +2864,12 @@ export const stagedSubmissionReturnSchema = z.object({
 	reason: z.string()
 });
 
+/** Api.Dtos.StagedSubmissionSubmittedByDto (RPP #1867): subject and permission only; no name or email is stored. */
+export const stagedSubmissionSubmittedBySchema = z.object({
+	subject: z.string().describe("Opaque Auth0 subject of the submitter (a stable identifier, not a name or email)."),
+	permission: z.string().describe("The permission the submit was made under: `curate`, `curate:supervised` or `submit`.")
+});
+
 /** Api.Dtos.StagedSubmissionDto: the read model of GET /staged-submissions and /{id}. */
 export const stagedSubmissionSchema = z.object({
 	id: z.string().uuid(),
@@ -2879,6 +2885,9 @@ export const stagedSubmissionSchema = z.object({
 	updatedAt: isoDateTime,
 	expiresAt: isoDateTime,
 	discardReason: z.string().optional(),
+	submittedBy: stagedSubmissionSubmittedBySchema.optional().describe(
+		"RPP #1867: who submitted the item. Sent only to a caller who reads any subject's items (`curate`, `curate:supervised` or `supervise`); omitted (never null) for a `submit`-only caller, even on their own item. The Worker forwards it verbatim."
+	),
 	returns: z.array(stagedSubmissionReturnSchema)
 });
 

@@ -45,11 +45,11 @@ const commitBody = { kind: "Episode", parent: { mode: "existing", id: parentId }
 const routes: Route[] = [
 	{
 		label: "list", method: "get", path: "/staged-submissions", url: "/staged-submissions", azureUrl: azureBase,
-		handler: getStagedSubmissions, allowed: ["curate", "curate:supervised", "submit"], denied: ["supervise", "admin", "read:mcp"], success: 200
+		handler: getStagedSubmissions, allowed: ["curate", "curate:supervised", "submit", "supervise"], denied: ["admin", "read:mcp"], success: 200
 	},
 	{
 		label: "get", method: "get", path: "/staged-submissions/:id", url: `/staged-submissions/${id}`, azureUrl: `${azureBase}/${id}`,
-		handler: getStagedSubmission, allowed: ["curate", "curate:supervised", "submit"], denied: ["supervise", "admin"], success: 200
+		handler: getStagedSubmission, allowed: ["curate", "curate:supervised", "submit", "supervise"], denied: ["admin"], success: 200
 	},
 	{
 		label: "commit", method: "post", path: "/staged-submissions/:id/commit", url: `/staged-submissions/${id}/commit`, azureUrl: `${azureBase}/${id}/commit`,
@@ -442,6 +442,46 @@ describe("staged-submissions proxy", () => {
 	});
 });
 
+describe("staged-submissions submittedBy pass-through (RPP #1867)", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+	const stamp = "2026-12-01T00:00:00Z";
+	const base = { id, state: "Staged", source: "Website", submittedUrl: "https://x", normalisedUrls: ["https://x"], createdAt: stamp, updatedAt: stamp, expiresAt: stamp, returns: [] };
+	const withBy = { ...base, submittedBy: { subject: "auth0|abc", permission: "submit" } };
+
+	it.each(["curate", "curate:supervised", "supervise"])("list forwards submittedBy verbatim for [%s]", async (permission) => {
+		stubAzure(200, [withBy, base]);
+		const app = appWithPermissions("/staged-submissions", "get", getStagedSubmissions, [permission]);
+
+		const resp = await app.request("/staged-submissions", { headers: authJsonHeaders }, testEnv());
+
+		expect(resp.status).toBe(200);
+		expect(await resp.json()).toEqual([withBy, base]);
+	});
+
+	it("GET forwards a body without submittedBy untouched (a submit-only caller gets none, and the Worker adds none)", async () => {
+		stubAzure(200, base);
+		const app = appWithPermissions("/staged-submissions/:id", "get", getStagedSubmission, ["submit"]);
+
+		const resp = await app.request(`/staged-submissions/${id}`, { headers: authJsonHeaders }, testEnv());
+
+		const body = await resp.json() as Record<string, unknown>;
+		expect(body).toEqual(base);
+		expect("submittedBy" in body).toBe(false);
+	});
+
+	it("GET forwards submittedBy verbatim for a supervise-only caller", async () => {
+		stubAzure(200, withBy);
+		const app = appWithPermissions("/staged-submissions/:id", "get", getStagedSubmission, ["supervise"]);
+
+		const resp = await app.request(`/staged-submissions/${id}`, { headers: authJsonHeaders }, testEnv());
+
+		expect(await resp.json()).toEqual(withBy);
+	});
+});
+
 describe("staged-submissions CORS", () => {
 	it("allows If-Match in preflight and exposes ETag to browsers", () => {
 		expect(corsOptions.allowHeaders).toContain("if-match");
@@ -457,6 +497,16 @@ describe("staged-submissions schemas", () => {
 		expect(stagedSubmissionSchema.safeParse(item).success).toBe(true);
 		const { etag: _etag, ...withoutEtag } = item;
 		expect(stagedSubmissionSchema.safeParse(withoutEtag).success).toBe(true);
+	});
+
+	it("documents submittedBy as optional {subject, permission}: omitted for a submitter, present for a curator", () => {
+		const submittedBy = { subject: "auth0|abc", permission: "curate:supervised" };
+		const parsed = stagedSubmissionSchema.safeParse({ ...item, submittedBy });
+		expect(parsed.success).toBe(true);
+		expect(parsed.success && parsed.data.submittedBy).toEqual(submittedBy);
+		expect(stagedSubmissionSchema.safeParse(item).success).toBe(true);
+		expect(stagedSubmissionSchema.safeParse({ ...item, submittedBy: { subject: "auth0|abc" } }).success).toBe(false);
+		expect(stagedSubmissionSchema.safeParse({ ...item, submittedBy: null }).success).toBe(false);
 	});
 
 	it("parses an outcome with and without urls and rejects an unknown url outcome", () => {
