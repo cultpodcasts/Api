@@ -359,7 +359,7 @@ lost between this Worker and D1 rather than in SQL; `outsideRoundTripsMs` is han
 D1 round trip (parsing, mapping, retry pauses). `colo` here is the Worker's; `servedByColo` is D1's.
 
 Volume and cost: the arrival line is the only unsampled addition (one `console.info` line per
-`docs/search` request, which today is shadow traffic: the api Worker samples 10% of production
+`docs/search` request, which today is shadow traffic: the api Worker samples 30% of production
 searches). It is deliberately not sampled, because a sampled arrival line cannot show a missing
 completion. The slow line is thresholded at 1000 ms (below the api Worker's 1.5 s first shadow
 attempt, above the soak's p99), so healthy traffic writes none. If volume ever matters, set
@@ -382,7 +382,7 @@ Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.j
 | Var | Meaning | Default |
 |-----|---------|---------|
 | `searchShadowEnabled` | `"true"` / `"false"` kill switch | production `"true"` (SP-3.2 soak); preview and local `"false"` |
-| `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.1"`; preview and local `"0.01"` |
+| `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.3"`; preview and local `"0.01"` |
 | `searchShadowTopN` | Leading hit ids compared | `"10"` |
 | `searchShadowTimeoutMs` | Abort the first shadow D1 attempt after this many ms (100–30000) | `"1500"` |
 | `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"5000"` |
@@ -540,7 +540,7 @@ over a service binding.
   `docs/search-shadow-soak.md`, "Text and browse samples"). In Workers Observability on the `api` Worker, filter
   `message = "search shadow"` and `queryKind = "text"` over the soak window, export the lines, and map each to
   `{query: queryText, filter, expectedTopIds: azure.topIds}` (skip lines where `azure.status` is not 200 or `azure.error` is set;
-  keep a line with an empty `azure.topIds` as `[]`). The shadow rate is 10%, so this is a sample, not every search.
+  keep a line with an empty `azure.topIds` as `[]`). The shadow rate is 30%, so this is a sample, not every search.
   Captured queries are user-typed text: keep the file and the report out of git and public threads.
 
   **Run** (an authenticated agent or Jon; read-only token, as for the live proof):
