@@ -40,6 +40,7 @@ import {
 	GetLanguagesRoute,
 	GetNeutralCulturesRoute,
 	GetNewsOrganisationRoute,
+	GetNewsOrganisationShowsRoute,
 	GetNewsReportRoute,
 	GetOgShareImageRoute,
 	GetOutgoingRoute,
@@ -248,6 +249,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("patch", "/film/:id", UpdateFilmRoute);
 	add("delete", "/film/:id", DeleteFilmRoute);
 	add("post", "/catalogue/identity/lookup", CatalogueIdentityLookupRoute);
+	// Before the greedy identifier route, or `<guid>/shows` is read as an organisation name (Api #411).
+	add("get", "/newsorganisation/:id/shows", GetNewsOrganisationShowsRoute);
 	add("get", "/newsorganisation/:identifier{.+}", GetNewsOrganisationRoute);
 	add("patch", "/newsorganisation/:id", UpdateNewsOrganisationRoute);
 	add("delete", "/newsorganisation/:id", DeleteNewsOrganisationRoute);
