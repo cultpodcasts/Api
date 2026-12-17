@@ -13,6 +13,9 @@ import {
 } from "./submitAccess";
 import { getStreamMeta, toPrefetchedMeta } from "./submitPrepareMeta";
 
+/** RPP SubmitStagingHeader.Name: the request header that opts a submit in to staging (RPP #1813). */
+export const SUBMIT_STAGING_HEADER = "X-Submit-Staging";
+
 function nonBlank(value: unknown): boolean {
 	return value != null && String(value).trim() !== "";
 }
@@ -83,7 +86,13 @@ export async function submit(c: Auth0ActionContext): Promise<Response> {
 				logCollector.addMessage("submit.prefetched_meta skipped (invalid url)");
 			}
 		}
-		const resp = await proxySubmitToAzure(c, auth0Payload, azureBody, logCollector);
+		// Staging is strictly opt-in (#352): the header is forwarded only when the client sent exactly `1`, and
+		// never from the body, so every other request reaches Azure exactly as before.
+		const stageRequested = c.req.header(SUBMIT_STAGING_HEADER)?.trim() === "1";
+		if (stageRequested) {
+			logCollector.addMessage("submit.staging_requested");
+		}
+		const resp = await proxySubmitToAzure(c, auth0Payload, azureBody, logCollector, stageRequested);
 		if (resp.status === 200) {
 			// proxyToAzure already terminal-logs; this collector records KV inject trail only.
 			logCollector.emit({
@@ -186,7 +195,8 @@ async function proxySubmitToAzure(
 	c: Auth0ActionContext,
 	auth0Payload: Auth0JwtPayload,
 	azureBody: unknown,
-	logCollector: LogCollector
+	logCollector: LogCollector,
+	stageRequested: boolean
 ): Promise<Response> {
 	const opts = {
 		permission: azureSubmitProxyPermission(auth0Payload),
@@ -196,6 +206,7 @@ async function proxySubmitToAzure(
 		successStatuses: [200],
 		forwardStatuses: [400, 404, 409, 422],
 		forwardRetryableJsonStatuses: [503],
+		...(stageRequested ? { forwardRequestHeaders: [SUBMIT_STAGING_HEADER] } : {}),
 		logName: "secure-submit-endpoint"
 	};
 	let attempt: AzureProxyAttempt | undefined;

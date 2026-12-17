@@ -168,7 +168,30 @@ const submitUrlLookupContentFields = {
 		.boolean()
 		.optional()
 		.describe("True when Azure would reject this URL on submit (e.g. a BBC News page with `submitContentTypes` on); a POST /submit returns 400."),
-	message: z.string().optional().describe("Why the URL is rejected, for the submitter (with `rejected: true`).")
+	message: z.string().optional().describe("Why the URL is rejected, for the submitter (with `rejected: true`)."),
+	staged: z
+		.object({
+			id: z.string().uuid(),
+			kind: z.string().optional().describe("The staged guess's content kind (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`); omitted when the item has no guess.")
+		})
+		.optional()
+		.describe(
+			"RPP #1813, only with `submitStaging:Enabled`: the active staged item for this URL, shown only to its own submitter or a curator. " +
+			"Per caller, so the response is `Cache-Control: private, no-store`. GET `/staged-submissions/{id}` for the item."
+		),
+	owner: z
+		.object({
+			title: z.string().nullable().optional().describe("The YouTube channel title; null or omitted for Spotify and Apple owners."),
+			ids: z.object({
+				spotifyShowId: z.string().optional(),
+				applePodcastId: z.number().int().optional(),
+				youTubeChannelId: z.string().optional()
+			})
+		})
+		.optional()
+		.describe(
+			"RPP #1813, only with `submitStaging:Enabled`: the server-derived channel / show owner of an unknown Spotify, Apple or YouTube link that no podcast, news organisation or TV show claims, so the client can offer to create one."
+		)
 };
 
 /**
@@ -1821,6 +1844,21 @@ export const submitUrlResponseSchema = z.object({
 	cancelled: z.boolean().optional()
 		.describe("True when the curator chose `cancel` on a service-link conflict; nothing was written.")
 });
+
+/**
+ * POST /submit 200 when the client sent `X-Submit-Staging: 1` and `submitStaging:Enabled` is on (RPP #1813): a command
+ * acknowledgement naming the staged item and nothing else (CQRS). The old `success` body is never mixed in.
+ */
+export const submitUrlStagedResponseSchema = z.object({
+	staged: z.object({
+		id: z.string().uuid(),
+		kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]),
+		confidence: z.enum(["Low", "Medium", "High"])
+	})
+}).strict();
+
+/** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
+export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 
 /** Delete episode 400 body when a tweeted episode blocks delete. */
 export const episodeDeleteBlockedSchema = z.object({
