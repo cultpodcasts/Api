@@ -425,5 +425,11 @@ Until the token is set the page answers 503 "Not configured" and names the missi
   `console.log(name, object)`. Workers Observability indexes only the name of such a line
   (`$metadata.message`), not the object's fields, so per-region D1 timings (`servedByRegion`,
   `sqlDurationMs`) cannot be charted today. None of the SLOs above need them.
+- A shadow sample that fails on timeout can be traced into the search Worker by its `requestId`
+  (Api #392): `search: request arrival` is logged when the handler starts, and `search: slow request`
+  (at 1000 ms), `search: caller aborted` (best effort) and the extra `colo`, `batchMs` and `subjectsMs`
+  fields on `search: d1 read` / `search: D1 failure` say where the time went. An arrival line with no
+  completion line is itself the signal. See `workers/search/README.md`, "Request tracing for
+  Worker-to-D1 stalls". These lines do not change any SLO, response or retry budget.
 - Latency is measured from the api Worker, so both engines include their network path. D1's
   path includes the service binding.
