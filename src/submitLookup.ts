@@ -13,6 +13,8 @@ export async function submitLookup(c: Auth0ActionContext): Promise<Response> {
 		omitCacheControlHeader: true,
 		methods: ["GET", "OPTIONS"]
 	});
+	// A flag-on lookup carries the caller's own staged item (RPP #1813): never share it across users.
+	c.header("Cache-Control", "private, no-store");
 	const auth0Payload = c.var.auth0("payload");
 	if (!canCallAzureSubmitBackend(auth0Payload)) {
 		const status = azureSubmitBackendDenialStatus(auth0Payload);
