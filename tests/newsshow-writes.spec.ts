@@ -4,8 +4,9 @@ vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 import worker from "../src/index";
 import { createNewsShow } from "../src/createNewsShow";
 import { getNewsShow } from "../src/getNewsShow";
+import { clearNewsShowReports } from "../src/clearNewsShowReports";
 import { moveNewsShowReports } from "../src/moveNewsShowReports";
-import { CreateNewsShowRoute, GetNewsShowRoute, MoveNewsShowReportsRoute, UpdateNewsShowRoute } from "../src/openapiRoutes";
+import { ClearNewsShowReportsRoute, CreateNewsShowRoute, GetNewsShowRoute, MoveNewsShowReportsRoute, UpdateNewsShowRoute } from "../src/openapiRoutes";
 import {
 	newsShowCreateRequestSchema,
 	newsShowCreateResponseSchema,
@@ -21,6 +22,7 @@ const showId = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
 const reportId = "9e8f7a6b-5c4d-4e3f-8a1b-0c9d8e7f6a5b";
 const createPath = "/newsshow";
 const showPath = `/newsshow/${showId}`;
+const clearPath = "/newsshow/reports/clear";
 const movePath = `/newsshow/${showId}/reports/move`;
 
 type Handler = Parameters<typeof appWithPermissions>[2];
@@ -240,6 +242,67 @@ describe("news show write proxies", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	it("POST /newsshow/reports/clear forwards the body verbatim to Azure /api/newsshow/reports/clear and returns the 202 outcome unchanged", async () => {
+		const outcome = { clearedReportIds: [reportId] };
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(outcome), { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const resp = await curateApp("/newsshow/reports/clear", "post", clearNewsShowReports).request(
+			clearPath,
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ reportIds: [reportId] }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(202);
+		expect(await resp.json()).toEqual(outcome);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [URL | string, RequestInit];
+		expect(String(url).endsWith("/api/newsshow/reports/clear")).toBe(true);
+		expect(init.method).toBe("POST");
+		expect(JSON.parse(String(init.body))).toEqual({ reportIds: [reportId] });
+	});
+
+	it.each([
+		[400, { error: "reportIds must not be empty" }],
+		[404, { notFoundReportIds: [reportId], error: "Some report ids were not found" }],
+		[409, { conflictReportIds: [reportId], error: "Some report ids conflict" }]
+	] as const)("POST /newsshow/reports/clear passes Azure %s and its body through unchanged", async (status, body) => {
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+		const resp = await curateApp("/newsshow/reports/clear", "post", clearNewsShowReports).request(
+			clearPath,
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ reportIds: [reportId] }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(status);
+		expect(await resp.json()).toEqual(body);
+	});
+
+	it("POST /newsshow/reports/clear does not reject a well-formed body in the Worker (Azure owns the 1-500 limit)", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify({ error: "reportIds must not be empty" }), { status: 400 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const resp = await curateApp("/newsshow/reports/clear", "post", clearNewsShowReports).request(
+			clearPath,
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ reportIds: [] }) },
+			testEnv()
+		);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(resp.status).toBe(400);
+	});
+
+	it("POST /newsshow/reports/clear returns 403 without curate and does not call Azure", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/newsshow/reports/clear", "post", clearNewsShowReports, ["submit"]);
+
+		const resp = await app.request(clearPath, { method: "POST", headers: authJsonHeaders, body: JSON.stringify({ reportIds: [reportId] }) }, testEnv());
+
+		expect(resp.status).toBe(403);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("GET /newsshow/:id forwards the read model to Azure and returns 200", async () => {
 		const show = { newsOrganisationId: orgId, youTubeChannelId: "UCsyntheticchannel000000" };
 		const fetchMock = vi.fn(async () => new Response(JSON.stringify(show), { status: 200 }));
@@ -323,6 +386,7 @@ describe("news show write OpenAPI contract", () => {
 		expect(CreateNewsShowRoute.requiresAuth).toBe(true);
 		expect(UpdateNewsShowRoute.requiresAuth).toBe(true);
 		expect(MoveNewsShowReportsRoute.requiresAuth).toBe(true);
+		expect(ClearNewsShowReportsRoute.requiresAuth).toBe(true);
 	});
 
 	it("documents the PATCH field set (publisher, service ids and additional YouTube channels)", () => {

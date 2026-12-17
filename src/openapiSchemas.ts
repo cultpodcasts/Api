@@ -2784,6 +2784,9 @@ export const newsShowReportsMoveRequestSchema = z.object({
 	reportIds: z.array(z.string().uuid()).min(1).max(500)
 });
 
+/** POST /newsshow/reports/clear body (inverse of move): 1-500 report guids. */
+export const newsShowReportsClearRequestSchema = newsShowReportsMoveRequestSchema;
+
 /** `GET /search/lookup/episode/{service}/{id}` path (cultpodcasts/Api#359, read:mcp). */
 export const searchLookupServiceParam = z.object({
 	service: z.enum(["spotify", "apple", "youtube"]).describe("Which service id `id` is."),
