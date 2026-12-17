@@ -1,4 +1,5 @@
 import { contentJson } from "chanfana";
+import { z } from "zod";
 import { getPodcastByName } from "./getPodcastByName";
 import { getPodcastByNameAndEpisodeId } from "./getPodcastByNameAndEpisodeId";
 import {
@@ -20,6 +21,7 @@ import {
 	submitUrlBadRequestSchema,
 	submitUrlRequestSchema,
 	submitUrlResponseSchema,
+	submitUrlStagedResponseSchema,
 	submitUrlRetryableRefusalSchema,
 	submitUrlLookupQuerySchema,
 	submitUrlLookupResponseSchema,
@@ -31,14 +33,28 @@ import { submit } from "./submit";
 import { submitLookup } from "./submitLookup";
 import { submitPrepare } from "./submitPrepare";
 
+const submitStagingHeader = z.object({
+	"X-Submit-Staging": z.literal("1").optional().describe(
+		"Opt in to staging (RPP #1813). Exactly `1`; any other value, or no header, is the immediate submit. Only takes effect with a `submit` or `curate` token and the Functions setting `submitStaging:Enabled`; with the setting off the response is the pre-staging one."
+	)
+});
+
 export const SubmitRoute = createOpenApiRoute(submit, {
 	auth: optionalSubmitAuth,
 	schema: {
 		tags: [OpenApiTags.Submission],
 		summary: "Submit episode URL",
-		request: { body: jsonBody(submitUrlRequestSchema) },
+		description:
+			"With `X-Submit-Staging: 1` (RPP #1813, `submitStaging:Enabled`) a `submit` or `curate` caller stages the link and gets `200 { staged: { id, kind, confidence } }`. " +
+			"A `submit`-only caller whose link another submitter has staged gets 409 `{ message }` (no id) in place of the ambiguous-name id array; every 409 body is forwarded unchanged. " +
+			"Without the header the Worker behaves exactly as before.",
+		request: { headers: submitStagingHeader, body: jsonBody(submitUrlRequestSchema) },
 		responses: {
-			200: { description: "Submission accepted", ...contentJson(submitUrlResponseSchema) },
+			200: {
+				description:
+					"Submission accepted. With `X-Submit-Staging: 1` and staging on, a command acknowledgement `{ staged: { id, kind, confidence } }` and nothing else (CQRS; GET `/staged-submissions/{id}` for the item). Otherwise the `success` body, never `staged`.",
+				...contentJson(z.union([submitUrlResponseSchema, submitUrlStagedResponseSchema]))
+			},
 			400: {
 				description:
 					"Bad request — missing or invalid Url, Azure SubmitUrl binding failure, or missing url on D1 fallback. " +
@@ -108,7 +124,9 @@ export const SubmitLookupRoute = createOpenApiRoute(submitLookup, {
 			"`service` (ServiceKeys wire value). Lookup does not scrape HTML — membership returns kind and service only. " +
 			"Show name (`podcastName`) comes from POST /submit/prepare. " +
 			"When the same URL is stored on more than one podcast, 200 with known false, ambiguous true, and podcastIds " +
-			"(not 409) so the client can still show Series.",
+			"(not 409) so the client can still show Series. " +
+			"With `submitStaging:Enabled` (RPP #1813) 200 may also carry `staged { id, kind }` (the caller's own active staged item, or any for a curator) and, for an unknown Spotify, Apple or YouTube link nobody claims, `owner { title, ids }`. " +
+			"The response is per caller: `Cache-Control: private, no-store`.",
 		request: {
 			query: submitUrlLookupQuerySchema
 		},

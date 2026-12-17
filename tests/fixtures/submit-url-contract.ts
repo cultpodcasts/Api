@@ -29,8 +29,15 @@ export const submitUrlUrls = {
 	general: "https://open.spotify.com/episode/0exampleepisode00",
 	known: "https://open.spotify.com/episode/knownunique0001",
 	netflix: "https://www.netflix.com/watch/80057281",
-	vimeo: "https://vimeo.com/999000111"
+	vimeo: "https://vimeo.com/999000111",
+	/** Staged submissions (Api #352, RPP #1211): a YouTube video whose channel no podcast or parent claims. */
+	youTubeUnknownOwner: "https://www.youtube.com/watch?v=stagedownr01",
+	/** Staged submissions: a link already awaiting review. */
+	alreadyStaged: "https://open.spotify.com/episode/stagedalready01"
 } as const;
+
+/** The request header that opts a `POST /submit` in to staging (RPP #1813). Exactly `1`; the Worker forwards it only then. */
+export const SUBMIT_STAGING_HEADER = "X-Submit-Staging" as const;
 
 export type SubmitUrlActor = "anonymous" | "member-submit" | "curator";
 
@@ -47,6 +54,13 @@ export type SubmitUrlHttpStep = {
 	backend: SubmitUrlBackend;
 	workerRoute: SubmitUrlWorkerRoute;
 	xOrigin?: "true";
+	/**
+	 * Extra client request headers (staged cases only). Absent on every pre-staging step, which is what keeps them
+	 * byte-for-byte as before: the Worker never adds `X-Submit-Staging` itself.
+	 */
+	requestHeaders?: Record<string, string>;
+	/** Whether the Worker forwards `X-Submit-Staging: 1` to Azure for this step (staged cases only; default false). */
+	forwardsStagingHeader?: boolean;
 };
 
 export type SubmitUrlClientExpect = {
@@ -175,6 +189,40 @@ function lookupPath(url: string): string {
 function podcastPath(key: string): string {
 	return `/podcast/${encodeURIComponent(key)}`;
 }
+
+/** Azure 200 for `POST /submit` with `X-Submit-Staging: 1` and staging on: a command acknowledgement, no resource (CQRS). */
+export function azureSubmitStaged(id: string, kind = "Episode", confidence = "High") {
+	return { staged: { id, kind, confidence } };
+}
+
+export const stagedIds = {
+	stagedId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+} as const;
+
+/** Lookup 200 with a staged item and no owner (the link is already staged). */
+export const lookupStaged = {
+	known: false,
+	kind: "podcast-service",
+	staged: { id: stagedIds.stagedId, kind: "Episode" }
+} as const;
+
+/** Lookup 200 for an unknown YouTube link: the server-derived owner (title only for YouTube). */
+export const lookupUnknownYouTubeOwner = {
+	known: false,
+	kind: "podcast-service",
+	owner: { title: "Stage Channel", ids: { youTubeChannelId: "UCstagechannel0001" } }
+} as const;
+
+/** Lookup 200 for an unknown Spotify link: ids only, `title` is null (Jon, 2026-12-16). */
+export const lookupUnknownSpotifyOwner = {
+	known: false,
+	kind: "podcast-service",
+	owner: { title: null, ids: { spotifyShowId: "stagespotifyshow01" } }
+} as const;
+
+export const stagedConflictMessage = {
+	message: "This link is already awaiting review."
+} as const;
 
 export const submitUrlCases: SubmitUrlCase[] = [
 	{
@@ -524,6 +572,203 @@ export const submitUrlCases: SubmitUrlCase[] = [
 				},
 				responseStatus: 200,
 				responseBody: azureSubmitCreated(submitUrlIds.pickId),
+				backend: "azure",
+				workerRoute: "submit",
+				xOrigin: "true"
+			}
+		]
+	}
+];
+
+/**
+ * Staged submissions (Api #352, RPP #1211 S11). Kept apart from `submitUrlCases` so the seven pre-staging cases, and
+ * the website consumers that iterate them, are unchanged: everything here is inert unless the client sends
+ * `X-Submit-Staging: 1`.
+ */
+export type SubmitUrlStagedCase = Omit<SubmitUrlCase, "id"> & { id: 8 | 9 | 10 | 11 | 12 | 13 };
+
+export const submitUrlStagedCases: SubmitUrlStagedCase[] = [
+	{
+		id: 8,
+		rule: "Case 8 of 13 — Curator: X-Submit-Staging: 1 is forwarded to Azure and the staged acknowledgement { staged } comes back unchanged",
+		actor: "curator",
+		url: submitUrlUrls.general,
+		client: {
+			shouldCallLookup: false,
+			lookup: null,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: [{ url: submitUrlUrls.general }]
+		},
+		http: [
+			{
+				method: "POST",
+				path: "/submit",
+				requestBody: { url: submitUrlUrls.general },
+				requestHeaders: { [SUBMIT_STAGING_HEADER]: "1" },
+				forwardsStagingHeader: true,
+				responseStatus: 200,
+				responseBody: azureSubmitStaged(stagedIds.stagedId, "Episode", "Medium"),
+				backend: "azure",
+				workerRoute: "submit",
+				xOrigin: "true"
+			}
+		]
+	},
+	{
+		id: 9,
+		rule: "Case 9 of 13 — Submitter: staged link looks up with staged { id, kind } (a query), then a repeat staged POST answers the same acknowledgement",
+		actor: "member-submit",
+		url: submitUrlUrls.alreadyStaged,
+		client: {
+			shouldCallLookup: true,
+			lookup: lookupStaged,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: [{ url: submitUrlUrls.alreadyStaged }]
+		},
+		http: [
+			{
+				method: "GET",
+				path: lookupPath(submitUrlUrls.alreadyStaged),
+				requestBody: null,
+				responseStatus: 200,
+				responseBody: lookupStaged,
+				backend: "azure",
+				workerRoute: "lookup"
+			},
+			{
+				method: "POST",
+				path: "/submit",
+				requestBody: { url: submitUrlUrls.alreadyStaged },
+				requestHeaders: { [SUBMIT_STAGING_HEADER]: "1" },
+				forwardsStagingHeader: true,
+				responseStatus: 200,
+				responseBody: azureSubmitStaged(stagedIds.stagedId, "Episode", "Medium"),
+				backend: "azure",
+				workerRoute: "submit",
+				xOrigin: "true"
+			}
+		]
+	},
+	{
+		id: 10,
+		rule: "Case 10 of 13 — Curator: unknown YouTube link looks up with owner { title, ids } so the Add dialog can steer a new podcast or parent",
+		actor: "curator",
+		url: submitUrlUrls.youTubeUnknownOwner,
+		client: {
+			shouldCallLookup: true,
+			lookup: lookupUnknownYouTubeOwner,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: []
+		},
+		http: [
+			{
+				method: "GET",
+				path: lookupPath(submitUrlUrls.youTubeUnknownOwner),
+				requestBody: null,
+				responseStatus: 200,
+				responseBody: lookupUnknownYouTubeOwner,
+				backend: "azure",
+				workerRoute: "lookup"
+			}
+		]
+	},
+	{
+		id: 11,
+		rule: "Case 11 of 13 — Submitter: unknown Spotify link looks up with owner { title: null, ids } (ids only, no title)",
+		actor: "member-submit",
+		url: submitUrlUrls.general,
+		client: {
+			shouldCallLookup: true,
+			lookup: lookupUnknownSpotifyOwner,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: []
+		},
+		http: [
+			{
+				method: "GET",
+				path: lookupPath(submitUrlUrls.general),
+				requestBody: null,
+				responseStatus: 200,
+				responseBody: lookupUnknownSpotifyOwner,
+				backend: "azure",
+				workerRoute: "lookup"
+			}
+		]
+	},
+	{
+		id: 12,
+		rule: "Case 12 of 13 — Submitter: staged POST on a link another submitter has staged is a 409 { message } with no id, forwarded unchanged",
+		actor: "member-submit",
+		url: submitUrlUrls.alreadyStaged,
+		client: {
+			shouldCallLookup: false,
+			lookup: null,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: [{ url: submitUrlUrls.alreadyStaged }]
+		},
+		http: [
+			{
+				method: "POST",
+				path: "/submit",
+				requestBody: { url: submitUrlUrls.alreadyStaged },
+				requestHeaders: { [SUBMIT_STAGING_HEADER]: "1" },
+				forwardsStagingHeader: true,
+				responseStatus: 409,
+				responseBody: stagedConflictMessage,
+				backend: "azure",
+				workerRoute: "submit"
+			}
+		]
+	},
+	{
+		id: 13,
+		rule: "Case 13 of 13 — Curator: with staging off at Azure, X-Submit-Staging: 1 still gets the pre-staging success body, never staged",
+		actor: "curator",
+		url: submitUrlUrls.netflix,
+		client: {
+			shouldCallLookup: false,
+			lookup: null,
+			seriesForm: null,
+			pagePodcastId: null,
+			pagePodcastName: null,
+			pageDropPlanKind: null,
+			confirmAccepted: null,
+			persistBodies: [
+				{ url: submitUrlUrls.netflix, podcastName: submitUrlNames.extractedShow }
+			]
+		},
+		http: [
+			{
+				method: "POST",
+				path: "/submit",
+				requestBody: {
+					url: submitUrlUrls.netflix,
+					podcastName: submitUrlNames.extractedShow
+				},
+				requestHeaders: { [SUBMIT_STAGING_HEADER]: "1" },
+				forwardsStagingHeader: true,
+				responseStatus: 200,
+				responseBody: azureSubmitCreated(submitUrlIds.pageId),
 				backend: "azure",
 				workerRoute: "submit",
 				xOrigin: "true"
