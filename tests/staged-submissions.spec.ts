@@ -40,7 +40,7 @@ type Route = {
 	success: number;
 };
 
-const commitBody = { kind: "Film", parent: { mode: "existing", id: parentId }, edits: { title: "T" } };
+const commitBody = { kind: "Episode", parent: { mode: "existing", id: parentId }, edits: { title: "T" } };
 
 const routes: Route[] = [
 	{
@@ -283,6 +283,58 @@ describe("staged-submissions proxy", () => {
 		});
 	});
 
+	describe("Film and claimant passthrough (cultpodcasts/Api#398)", () => {
+		const commit = (body: unknown, permissions = ["curate"]) =>
+			appWithPermissions("/staged-submissions/:id/commit", "post", postStagedSubmissionCommit, permissions)
+				.request(`/staged-submissions/${id}/commit`, { method: "POST", headers: { ...authJsonHeaders, "If-Match": etag }, body: JSON.stringify(body) }, testEnv());
+
+		it("forwards a Film commit with no parent exactly, adding none", async () => {
+			const fetchMock = stubAzure(202, { outcome: "Committed", kind: "Film", childId: id, parentCreated: false });
+			const body = { kind: "Film", edits: { title: "T" }, identityDecision: "continue" };
+
+			const resp = await commit(body);
+
+			expect(resp.status).toBe(202);
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(body);
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).not.toHaveProperty("parent");
+		});
+
+		it("forwards a Film that carries a parent and passes RPP's 400 InvalidDecision refusal through unchanged", async () => {
+			const refusal = { outcome: "InvalidDecision", message: "A film has no parent.", parentCreated: false };
+			const fetchMock = stubAzure(400, refusal);
+			const body = { kind: "Film", parent: { mode: "existing", id: parentId } };
+
+			const resp = await commit(body);
+
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(body);
+			expect(resp.status).toBe(400);
+			expect(await resp.json()).toEqual(refusal);
+		});
+
+		it("forwards a non-Film commit with no parent and passes RPP's 400 InvalidDecision refusal through unchanged", async () => {
+			const refusal = { outcome: "InvalidDecision", message: "A parent is required: an existing id or a new draft name.", parentCreated: false };
+			const fetchMock = stubAzure(400, refusal);
+
+			const resp = await commit({ kind: "TvShowEpisode" });
+
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({ kind: "TvShowEpisode" });
+			expect(resp.status).toBe(400);
+			expect(await resp.json()).toEqual(refusal);
+			expect(stagedSubmissionCommitOutcomeSchema.safeParse(refusal).success).toBe(true);
+		});
+
+		it.each(["Podcast", "TvShow", "NewsOrganisation", "NewsShow"])("passes the 422 Rejected outcome with claimantId and claimantKind %s through unchanged", async (claimantKind) => {
+			const rejected = { outcome: "Rejected", parentCreated: false, message: "That owner already belongs to a show.", claimantId: parentId, claimantKind };
+			stubAzure(422, rejected);
+
+			const resp = await commit({ kind: "TvShowEpisode", parent: { mode: "new", draft: { name: "Show" } } });
+
+			expect(resp.status).toBe(422);
+			expect(await resp.json()).toEqual(rejected);
+			expect(stagedSubmissionCommitOutcomeSchema.safeParse(rejected).success).toBe(true);
+		});
+	});
+
 	describe("responses", () => {
 		it("passes a commit outcome with all four per-URL outcomes through unchanged", async () => {
 			const outcome = {
@@ -420,11 +472,46 @@ describe("staged-submissions schemas", () => {
 		}
 	});
 
+	it("accepts a Film commit with no parent (a Film takes no parent, RPP #1861)", () => {
+		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film" }).success).toBe(true);
+		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film", edits: { title: "T" }, languageDecision: "continue", identityDecision: "continue" }).success).toBe(true);
+	});
+
+	it("keeps parent optional for every kind on the wire, as RPP does (RPP refuses a missing parent with 400 InvalidDecision)", () => {
+		for (const kind of ["Episode", "TvShowEpisode", "NewsReport"]) {
+			expect(stagedSubmissionCommitRequestSchema.safeParse({ kind }).success).toBe(true);
+		}
+		expect(stagedSubmissionCommitRequestSchema.shape.parent.isOptional()).toBe(true);
+	});
+
+	it("accepts a Film that carries a parent so RPP's refusal reaches the client (the Worker does not pre-judge it)", () => {
+		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film", parent: { mode: "existing", id: parentId } }).success).toBe(true);
+	});
+
+	it("takes identityDecision values exactly as RPP defines: select, continue, cancel", () => {
+		for (const identityDecision of ["select", "continue", "cancel"]) {
+			expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film", identityDecision }).success).toBe(true);
+		}
+		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film", identityDecision: "maybe" }).success).toBe(false);
+	});
+
+	it("does not accept selectedIdentityKey on commit (deferred in RPP #1861)", () => {
+		expect(Object.keys(stagedSubmissionCommitRequestSchema.shape)).not.toContain("selectedIdentityKey");
+	});
+
+	it("parses the claimed-owner Rejected outcome with claimantId and claimantKind, and keeps them in the schema", () => {
+		for (const claimantKind of ["Podcast", "TvShow", "NewsOrganisation", "NewsShow"]) {
+			expect(stagedSubmissionCommitOutcomeSchema.safeParse({ outcome: "Rejected", parentCreated: false, message: "owned", claimantId: parentId, claimantKind }).success).toBe(true);
+		}
+		expect(stagedSubmissionCommitOutcomeSchema.safeParse({ outcome: "Rejected", parentCreated: false, claimantId: "nope" }).success).toBe(false);
+		expect(Object.keys(stagedSubmissionCommitOutcomeSchema.shape)).toEqual(expect.arrayContaining(["claimantId", "claimantKind"]));
+	});
+
 	it("validates commit requests: existing needs an id, new needs a draft name, no auto-index field", () => {
-		const ok = { kind: "Film", parent: { mode: "existing", id: parentId } };
+		const ok = { kind: "TvShowEpisode", parent: { mode: "existing", id: parentId } };
 		expect(stagedSubmissionCommitRequestSchema.safeParse(ok).success).toBe(true);
 		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "NewsReport", parent: { mode: "new", draft: { name: "BBC" } } }).success).toBe(true);
-		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Film", parent: { mode: "existing" } }).success).toBe(false);
+		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Episode", parent: { mode: "existing" } }).success).toBe(false);
 		expect(stagedSubmissionCommitRequestSchema.safeParse({ kind: "Movie", parent: ok.parent }).success).toBe(false);
 		expect(Object.keys(stagedSubmissionCommitRequestSchema.shape)).not.toContain("indexAllEpisodes");
 		expect(stagedSubmissionReasonRequestSchema.safeParse({ reason: "" }).success).toBe(false);

@@ -75,7 +75,7 @@ export async function postStagedSubmissionCommit(c: Auth0ActionContext): Promise
 			forwardRequestHeaders: ifMatch,
 			logName
 		},
-		"kind, parent, edits?, languageDecision?, identityDecision?"
+		"kind, parent? (omit for a Film), edits?, languageDecision?, identityDecision?"
 	);
 }
 

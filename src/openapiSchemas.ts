@@ -2852,16 +2852,26 @@ export const stagedSubmissionCommitParentSchema = z.discriminatedUnion("mode", [
 	z.object({ mode: z.literal("new"), draft: z.object({ name: z.string().min(1) }) })
 ]);
 
-/** Api.Dtos.StagedSubmissionCommitRequest. No auto-index field: a parent created by steering never indexes all episodes (server rule). */
+/**
+ * Api.Dtos.StagedSubmissionCommitRequest (RPP #1861). No auto-index field: a parent created by steering never indexes all episodes (server rule).
+ * `parent` is optional on the wire. The server derives the parent kind from `kind` (Episode: podcast, TvShowEpisode: TV show,
+ * NewsReport: news organisation), so `parent` is required for those three kinds and a missing one is refused with 400 `InvalidDecision`.
+ * A Film takes no parent: sending one is refused with 400 `InvalidDecision` ("A film has no parent."). The Worker forwards the body as sent
+ * and passes the refusal through. The identity candidate key (`selectedIdentityKey`) is not accepted on commit yet (deferred in RPP).
+ */
 export const stagedSubmissionCommitRequestSchema = z.object({
 	kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]).describe("The content kind, by RPP `ContentKind` name."),
-	parent: stagedSubmissionCommitParentSchema,
+	parent: stagedSubmissionCommitParentSchema.optional().describe(
+		"Required for Episode, TvShowEpisode and NewsReport (existing by id, or new by draft name). Omit for a Film: a Film has no parent and a parent on a Film is refused with 400 InvalidDecision."
+	),
 	edits: z.object({
 		title: z.string().optional(),
 		description: z.string().optional()
 	}).optional(),
 	languageDecision: z.enum(["add", "continue", "cancel"]).optional().describe("Answer to the language gate."),
-	identityDecision: z.enum(["select", "continue", "cancel"]).optional().describe("Answer to the identity gate.")
+	identityDecision: z.enum(["select", "continue", "cancel"]).optional().describe(
+		"Answer to the identity gate, as RPP defines: select, continue or cancel. The candidate key (selectedIdentityKey) is not accepted on commit yet, so the website offers only continue."
+	)
 });
 
 /** Api.Dtos.StagedSubmissionDiscardRequest: also the body of return. The reason is required and non-blank. */
@@ -2887,6 +2897,10 @@ export const stagedSubmissionCommitOutcomeSchema = z.object({
 	kind: z.string().optional(),
 	parentId: z.string().uuid().optional(),
 	childId: z.string().uuid().optional(),
+	claimantId: z.string().uuid().optional().describe(
+		"On the 422 Rejected outcome for a claimed owner (RPP #1861): the id of the one podcast or parent that already holds the new parent's Spotify, Apple or YouTube owner, so the client can link to it. Absent otherwise, and when several hold the owner."
+	),
+	claimantKind: z.enum(["Podcast", "TvShow", "NewsOrganisation", "NewsShow"]).optional().describe("What claimantId is. Absent with no claimantId."),
 	parentCreated: z.boolean(),
 	message: z.string().optional(),
 	urls: z.array(stagedSubmissionCommitUrlSchema).optional().describe(
