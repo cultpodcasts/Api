@@ -67,7 +67,7 @@ These settings, including the kill switch, only take effect after Jon's manual p
 ## The soak
 
 - **Length:** 7 consecutive days with every SLO met. Day 1 is the first full day after the production
-  `api` deploy that carries this config (merging does not deploy `api`; see the kill switch above), and
+  `api` deploy that carries this config (a merge to `main` deploys `api` within minutes via Workers Builds; see the kill switch above), and
   only once the prerequisites below hold.
 - **Daily check:** evaluate each SLO once a day over the previous 24 hours, plus once over the
   whole 7 days at the end.
@@ -87,10 +87,22 @@ These settings, including the kill switch, only take effect after Jon's manual p
 | # | SLO | Measured on | Pass |
 |---|-----|-------------|------|
 | 1 | Latency | `slo.bothOk = true` samples | D1 p95 `d1.latencyMs` ≤ Azure p95 `azure.latencyMs` |
-| 2 | Availability | all samples | `slo.d1Unavailable = true` on ≤ 0.1% of samples |
+| 2 | Availability | all samples, **rolling 7 days** (see below) | D1 unavailable rate over the rolling 7 days ≤ the limit. The limit is **OPEN** (RPP #1863 Q11/Q12): 0.1% is only the figure the soak has used so far and is not agreed for the cutover |
 | 3 | Result counts | samples with `slo.countWithin` present | `slo.countWithin = true` on ≥ 99% |
 | 4 | Browse overlap | `queryKind = "browse"` samples with `slo.overlapOk` present (both 200, Azure had at least one hit) | `slo.overlapOk = true` on ≥ 95% |
 | 5 | Drift | the week's full reconcile | drift ≤ 0.5% |
+
+**Availability is judged over a rolling 7 days (Jon, Q-B option 3, RPP #1863).** SLO 2 is no longer
+decided on a single day. At about 1,000 browse lookups plus about 70 typed searches a day, sampled, one
+timeout is a large share of a thin day (at the old 10% rate, 1 of about 400 samples is 0.25%), whereas the 7-day
+total was 4 of 19,716. The gate is therefore: `slo.d1Unavailable = true` samples divided by all samples, summed over
+the 7 days ending at the day being judged, compared with the limit. The **limit is still OPEN** (Q11/Q12): do not
+read 0.1% (or the amber 0.05% in the RAG table) as agreed. Until Jon sets it, report the 7-day rate beside the
+number of unavailable samples and their `d1.error` classes. The per-day SLO 2 cell on the dashboard is
+not the gate: the rolling-7-day rate is. (This is a definition only: `src/searchShadowSoak.ts` and the
+dashboard still compute the per-day cell until a code change follows, tracked under #1863.) The sample rate was raised
+from 0.1 to 0.3 in production (Api #408) and must land before the re-soak clock starts, so the whole soak runs on the final
+config; days before that deploy do not count toward the at-least-3-green-day re-soak.
 
 **Per-sample verdicts.** Workers Observability can only compare a field with a constant, never
 two fields with each other. So the sampler computes every Azure-vs-D1 comparison itself

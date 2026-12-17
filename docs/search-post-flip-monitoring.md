@@ -5,7 +5,7 @@
 [RPP #1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317). Docs and queries only: this PR
 changes no Worker, config, binding or deploy, and nothing here has been run against production.
 
-**Status of the numbers.** Jon has **not** answered Q-B (sample rate / 7-day availability window), Q11/Q12
+**Status of the numbers.** Jon answered Q-B as option 3, both: availability is judged over a **rolling 7 days**, and the shadow sample rate goes from 0.1 to 0.3 (Api #408, before the re-soak clock starts). He has **not** answered the remaining parts: the limit itself, and Q11/Q12
 (post-flip availability limit and window) or Q-D (rollback speed and mechanism). Every threshold, window,
 checkpoint action and rollback trigger below is a **PROPOSED** value with the **decision pending**. None is agreed. Jon's
 only agreed point that this doc relies on: a re-soak of at least 3 days on the new search Worker precedes the flip.
@@ -265,7 +265,7 @@ Builder works only if the field is indexed or free-text search covers it (UNVERI
 
 1. Run S1 to S8 once during the re-soak on the new Worker (Jon: at least 3 days) so the first read after the flip
    is not the first time the queries are used, and so the field-indexing question above is answered while it is cheap.
-   During the re-soak, search Worker volume is shadow traffic only (about 10% of searches, or the Q-B rate), so
+   During the re-soak, search Worker volume is shadow traffic only (about 30% of searches once Api #408 is deployed; 10% before), so
    S1 counts are a sample; after the flip they are every search.
 2. Record the Azure p95 and p99 for production `/search` from S6 (`engine = azure`) over the last 7 days, and from the
    soak dashboard's Azure p95. This is the latency baseline.
