@@ -449,6 +449,41 @@ const discoveryCurationItemSchema = z.object({
 	guests: z.array(z.string()).optional().nullable()
 });
 
+/**
+ * Api.Dtos.DiscoveryIdentityHoldCandidateDto (RPP #1703). Hand-written until the contracts package that exports the hold
+ * DTOs is installed here; swap for the generated schemas then.
+ */
+export const discoveryIdentityHoldCandidateSchema = z.object({
+	podcastId: z.string().uuid(),
+	name: z.string().optional()
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldDto: one ambiguous shared-channel video waiting for a podcast choice. `id` is the discovery result id. */
+export const discoveryIdentityHoldSchema = z.object({
+	id: z.string().uuid().describe("The discovery result id; use it in the resolve and dismiss routes."),
+	discoveryResultsDocumentId: z.string().uuid().describe("The discovery report that holds the result."),
+	createdUtc: isoDateTime,
+	videoId: z.string().optional(),
+	videoUrl: z.string().url().optional(),
+	title: z.string().optional(),
+	thumbnailUrl: z.string().url().optional(),
+	channelId: z.string().optional(),
+	channelTitle: z.string().optional(),
+	candidates: z.array(discoveryIdentityHoldCandidateSchema).describe("The podcasts that share the channel; the curator's choice is one of these."),
+	preselectedPodcastId: z.string().uuid().optional().describe("The candidate to select by default; omitted when none is obvious.")
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldsResponse: open holds oldest first; `count` is the Discovery tab badge. */
+export const discoveryIdentityHoldsResponseSchema = z.object({
+	count: z.number().int(),
+	holds: z.array(discoveryIdentityHoldSchema)
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldResolveRequest: the chosen candidate podcast. */
+export const discoveryIdentityHoldResolveRequestSchema = z.object({
+	podcastId: z.string().uuid()
+});
+
 /** Api.Dtos.DiscoveryAwaitingReviewDto — a report held for supervisor review. */
 export const discoveryAwaitingReviewSchema = z.object({
 	id: z.string().uuid(),
