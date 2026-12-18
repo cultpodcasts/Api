@@ -54,6 +54,22 @@ Source: Auth0 MCP server docs, <https://auth0.com/docs/get-started/auth0-mcp-ser
   `audience` parameter; a client sending only `resource` may need that profile or a tenant default audience.
   This is why question 3 below cannot be settled yet.
 
+## Reviewer findings (PR #418)
+
+**Reviewer finding (open): metadata `resource`.** For the path-suffixed document RFC 9728 s3.3 expects
+`resource` = `<origin>/mcp`, while the Worker validates the bare Api audience. So an Auth0 resource-to-audience mapping
+or a change of the served `resource` is needed once Claude's real behaviour is known. Left as is on purpose.
+
+- **Gate depends on Auth0 RBAC.** `hasPermission` accepts the `scope` claim as well as `permissions`, so the person
+  gate is only as tight as Auth0 RBAC on the API. Confirm RBAC is enabled (and that scopes are only granted through
+  roles) before any DCR or open signup.
+- **Wider shared gate.** The same gate also opens `/search/lookup/*` and `/search/docs/*` to a `use:mcp` person,
+  not only `/mcp`.
+- **CI applies to staging.** The preview job applies the three Terraform creates (scope, role, role permission) to the
+  STAGING tenant on the PR; production applies only after merge, on Jon's approval.
+- The metadata `authorization_servers` entry is the issuer with exactly one trailing slash, matching Auth0's
+  `/.well-known/openid-configuration` `issuer` (pinned by a test).
+
 ## Open questions for Jon (verbatim from Api#416)
 
 1. **Who may connect:** only Jon, or any curator?

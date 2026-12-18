@@ -109,3 +109,38 @@ describe("GET /.well-known/oauth-protected-resource", () => {
 		});
 	}
 });
+
+describe("POST /mcp tools/call with a person's token (Api#416)", () => {
+	function call(token: string) {
+		return new Request("https://api.test/mcp", {
+			method: "POST",
+			headers: { "content-type": "application/json", Authorization: `Bearer ${token}` },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "lookup_episode_by_service_id", arguments: { service: "spotify", id: "abc" } } })
+		});
+	}
+	const search = () => ({ fetch: vi.fn(async () => new Response(JSON.stringify({ id: "e1", kind: "episode", podcastAppleId: 1 }), { status: 200, headers: { "content-type": "application/json" } })) });
+
+	it("a person with use:mcp runs a read-only tool through the same gate", async () => {
+		const s = search();
+		const resp = await worker.fetch(call("person-use"), testEnv({ SEARCH: s as unknown as Fetcher }));
+		expect(resp.status).toBe(200);
+		const body = (await resp.json()) as any;
+		expect(body.result.isError).toBeFalsy();
+		expect(s.fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("a person without use:mcp is refused on tools/call and nothing is read", async () => {
+		const s = search();
+		const resp = await worker.fetch(call("person-none"), testEnv({ SEARCH: s as unknown as Fetcher }));
+		expect(resp.status).toBe(403);
+		expect(s.fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("metadata authorization server matches the Auth0 issuer exactly", () => {
+	it("keeps exactly one trailing slash (Auth0's openid-configuration issuer ends with a slash) whether or not the config has it", async () => {
+		const { mcpProtectedResourceMetadata } = await import("../src/mcpProtectedResource");
+		expect(mcpProtectedResourceMetadata("https://t.auth0.com/", "a").authorization_servers).toEqual(["https://t.auth0.com/"]);
+		expect(mcpProtectedResourceMetadata("https://t.auth0.com", "a").authorization_servers).toEqual(["https://t.auth0.com/"]);
+	});
+});

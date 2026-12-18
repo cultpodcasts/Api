@@ -315,7 +315,7 @@ app.get('/docs/forbidden', (c) => {
 // Admin-only via requireOpenApiAuth on /docs/* (cultpodcasts/Api#304).
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 
-// Read-only MCP tools (cultpodcasts/Api#359). Only the read:mcp M2M client may call it (mcpReadAccess.ts).
+// Read-only MCP tools (cultpodcasts/Api#359). The read:mcp M2M client or a person with use:mcp may call it (mcpReadAccess.ts).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
 // RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.

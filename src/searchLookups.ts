@@ -4,7 +4,7 @@ import { mcpReadRefusal } from "./mcpReadAccess";
 
 /**
  * Read-only search Worker lookups for the MCP read tools (cultpodcasts/Api#359). Each route refuses
- * unless the caller is the read:mcp M2M client (see mcpReadAccess.ts), then relays the search
+ * unless the caller is the read:mcp M2M client or a person with use:mcp (see mcpReadAccess.ts), then relays the search
  * Worker's answer over the `SEARCH` service binding (status and JSON body, never cached).
  */
 

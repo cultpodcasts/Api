@@ -8,6 +8,10 @@ export const MCP_PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resourc
 /** RFC 9728 s3.1 path-suffixed form for the resource at /mcp. */
 export const MCP_PROTECTED_RESOURCE_MCP_PATH = `${MCP_PROTECTED_RESOURCE_PATH}/mcp`;
 
+/**
+ * Auth0's openid-configuration `issuer` ends with a slash, and the JWT `iss` matches it; the config value may or
+ * may not, so normalise to exactly one slash (never a double slash) so discovery clients get the identical string.
+ */
 function withTrailingSlash(issuer: string | undefined): string {
 	const t = (issuer ?? "").trim();
 	return t && !t.endsWith("/") ? `${t}/` : t;
