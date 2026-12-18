@@ -10,6 +10,8 @@
 
 locals {
   permission = "read:mcp"
+  # A PERSON's permission for the connector sign-in path (cultpodcasts/Api#416). Written, not applied by an agent.
+  use_permission = "use:mcp"
 }
 
 resource "auth0_resource_server_scope" "read_mcp" {
@@ -35,6 +37,43 @@ resource "auth0_role_permission" "mcp_reader_read_mcp" {
   role_id                    = auth0_role.mcp_reader.id
   resource_server_identifier = var.api_identifier
   permission                 = auth0_resource_server_scope.read_mcp.scope
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- Connector sign-in (cultpodcasts/Api#416): a person's token carrying use:mcp may call /mcp. ---
+# Deliberately NOT here until Jon answers the open questions on Api#416: the Auth0 application the connector
+# signs in with (fixed pre-registered client with Claude's callback URL vs tenant-wide Dynamic Client
+# Registration, which is a tenant security setting), any role assignment (who may connect), and whether the
+# M2M client above is kept. The role below is assigned to nobody.
+resource "auth0_resource_server_scope" "use_mcp" {
+  resource_server_identifier = var.api_identifier
+  scope                      = local.use_permission
+  description                = "A person may use the read-only MCP tools on the Api Worker via the connector sign-in (POST /mcp, cultpodcasts/Api#416)"
+
+  # Same API as read:mcp: serialise the scope writes.
+  depends_on = [auth0_resource_server_scope.read_mcp]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role" "mcp_connector" {
+  name        = "MCP Connector"
+  description = "Holds use:mcp: a person may sign in to the Api MCP connector (read-only tools). Managed by Terraform (cultpodcasts/Api infra/terraform/modules/auth0-mcp-read). Assigned by hand; not assigned by Terraform."
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "mcp_connector_use_mcp" {
+  role_id                    = auth0_role.mcp_connector.id
+  resource_server_identifier = var.api_identifier
+  permission                 = auth0_resource_server_scope.use_mcp.scope
 
   lifecycle {
     prevent_destroy = true

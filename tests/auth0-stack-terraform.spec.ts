@@ -336,6 +336,9 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		["auth0_resource_server_scope", "read_mcp"],
 		["auth0_role", "mcp_reader"],
 		["auth0_role_permission", "mcp_reader_read_mcp"],
+		["auth0_resource_server_scope", "use_mcp"],
+		["auth0_role", "mcp_connector"],
+		["auth0_role_permission", "mcp_connector_use_mcp"],
 		["auth0_client", "mcp_read"],
 		["auth0_client_credentials", "mcp_read"],
 		["auth0_client_grant", "mcp_read"]
@@ -347,7 +350,7 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		return mcpReadTf.slice(start, next === -1 ? undefined : next);
 	};
 
-	it("declares exactly six resources, all prevent_destroy, and no auth0_resource_server", () => {
+	it("declares exactly nine resources, all prevent_destroy, and no auth0_resource_server", () => {
 		const declared = [...mcpReadTf.matchAll(/^resource "([a-z0-9_]+)" "([a-z0-9_]+)"/gm)].map((m) => [m[1], m[2]]);
 		expect(declared).toEqual(MCP_RESOURCES);
 		for (const [type, name] of MCP_RESOURCES) {
@@ -361,7 +364,7 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		// Pin the actual permission strings (comments stripped), not a substring over prose.
 		const code = mcpReadTf.replace(/^\s*#.*$/gm, "").replace(/^resource "[^"]+" "[^"]+"/gm, "resource");
 		const permissionLiterals = [...code.matchAll(/"((?:read|write|curate|admin)[a-z:_-]*)"/g)].map((m) => m[1]);
-		expect(permissionLiterals.every((v) => v === "read:mcp"), JSON.stringify(permissionLiterals)).toBe(true);
+		expect(permissionLiterals.every((v) => v === "read:mcp" || v === "use:mcp"), JSON.stringify(permissionLiterals)).toBe(true);
 		const client = block("auth0_client", "mcp_read");
 		expect(client).toMatch(/app_type\s*=\s*"non_interactive"/);
 		expect(client).toMatch(/grant_types\s*=\s*\["client_credentials"\]/);
@@ -369,6 +372,13 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		expect(grant).toMatch(/scopes\s*=\s*\[auth0_resource_server_scope\.read_mcp\.scope\]/);
 		expect(grant).toMatch(/subject_type\s*=\s*"client"/);
 		expect(grant).not.toMatch(/allow_all_scopes/);
+	});
+
+	it("use:mcp (a person's permission, Api#416) has its own scope and role, and the M2M grant still names only read:mcp", () => {
+		expect(block("auth0_resource_server_scope", "use_mcp")).toMatch(/scope\s*=\s*local\.use_permission/);
+		expect(mcpReadTf).toMatch(/use_permission\s*=\s*"use:mcp"/);
+		expect(block("auth0_role_permission", "mcp_connector_use_mcp")).toMatch(/permission\s*=\s*auth0_resource_server_scope\.use_mcp\.scope/);
+		expect(block("auth0_client_grant", "mcp_read").match(/scopes\s*=\s*\[[^\]]*\]/)![0]).not.toMatch(/use_mcp/);
 	});
 
 	it("the role is assigned to nobody and the secret is only a sensitive output (module and both roots)", () => {

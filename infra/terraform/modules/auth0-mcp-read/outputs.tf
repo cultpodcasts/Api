@@ -3,6 +3,15 @@ output "permission" {
   value       = auth0_resource_server_scope.read_mcp.scope
 }
 
+output "use_permission" {
+  description = "The permission a person's token needs for POST /mcp (connector sign-in, Api#416)."
+  value       = auth0_resource_server_scope.use_mcp.scope
+}
+
+output "connector_role_id" {
+  value = auth0_role.mcp_connector.id
+}
+
 output "role_id" {
   value = auth0_role.mcp_reader.id
 }
