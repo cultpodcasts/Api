@@ -5,6 +5,7 @@ import {
 	AttachEpisodeAsTrailerRoute,
 	AttachEpisodeAsTvShowTrailerRoute,
 	AttachEpisodeYouTubeAlternateRoute,
+	UndoEpisodeAttachRoute,
 	BanDiscoveryChannelRoute,
 	DismissDiscoveryIdentityHoldRoute,
 	GetDiscoveryIdentityHoldsRoute,
@@ -229,6 +230,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/episode/:podcastId/:episodeId/trailer", AttachEpisodeAsTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow-trailer", AttachEpisodeAsTvShowTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/youtube-alternate", AttachEpisodeYouTubeAlternateRoute);
+	add("post", "/episode/:podcastId/:episodeId/undo-attach", UndoEpisodeAttachRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow", MoveEpisodeToTvShowRoute);
 	add("post", "/episode/:podcastId/:episodeId/news", MoveEpisodeToNewsRoute);
 	add("get", "/episode/:id", GetEpisodeRoute);

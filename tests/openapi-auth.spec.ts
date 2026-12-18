@@ -342,6 +342,7 @@ const curatePaths = [
 
 const adminPaths = [
 	"delete /episode/{podcastId}/{episodeId}",
+	"post /episode/{podcastId}/{episodeId}/undo-attach",
 	"delete /tvshowepisode/{id}",
 	"delete /film/{id}",
 	"delete /newsorganisation/{id}",
