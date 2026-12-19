@@ -188,6 +188,8 @@ import {
 	episodeTvShowTrailerAttachResponseSchema,
 	episodeYouTubeAlternateAttachRequestSchema,
 	episodeYouTubeAlternateAttachResponseSchema,
+	episodeUndoAttachRequestSchema,
+	episodeUndoAttachResponseSchema,
 	episodeTvShowMoveRequestSchema,
 	episodeTvShowMoveResponseSchema,
 	episodePodcastMoveRequestSchema,
@@ -300,6 +302,7 @@ import { mergeEpisode } from "./mergeEpisode";
 import { attachEpisodeAsTrailer } from "./attachEpisodeAsTrailer";
 import { attachEpisodeAsTvShowTrailer } from "./attachEpisodeAsTvShowTrailer";
 import { attachEpisodeYouTubeAlternate } from "./attachEpisodeYouTubeAlternate";
+import { undoEpisodeAttach } from "./undoEpisodeAttach";
 import { moveEpisodeToTvShow } from "./moveEpisodeToTvShow";
 import { moveEpisodeToNews, movePodcastEpisodesToNews } from "./moveToNews";
 import { moveNewsReportToFilm, moveNewsReportToTvShow } from "./moveNewsReport";
@@ -1453,6 +1456,29 @@ export const AttachEpisodeYouTubeAlternateRoute = createOpenApiRoute(attachEpiso
             409: { description: "The target already has a different Spotify, Apple or other non-YouTube link for one of the episode's services", ...contentJson(episodeYouTubeAlternateAttachResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const UndoEpisodeAttachRoute = createOpenApiRoute(undoEpisodeAttach, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Episodes],
+        summary: "Undo one episode-to-catalogue attach (restore the podcast episode)",
+        description:
+            "Admin command (RPP #1876). Body `{ attachKind, targetKind, targetId, episode }` where `episode` is the " +
+            "episode's raw row from the pre-apply downloader dump (episode/<id>.json), forwarded to Azure untouched. " +
+            "Restores the row and removes that attach (alternate or trailer) from the target. Returns a 202 outcome, " +
+            "never the episode: GET it afterwards. 409 carries a `reason` (AlreadyRestored, NotAttached, Mismatch, " +
+            "IdentityInUse, HeldByAnother); a 500 with `failureIndexing` keeps the row and a re-send resumes.",
+        request: { params: podcastIdAndEpisodeParam, body: jsonBody(episodeUndoAttachRequestSchema) },
+        responses: {
+            202: { description: "Undone or resumed (command outcome)", ...contentJson(episodeUndoAttachResponseSchema) },
+            400: { description: "Invalid body, route ids differ from the row, or a removed row or target", ...contentJson(errorSchema) },
+            409: { description: "Refused with a reason: AlreadyRestored, NotAttached, Mismatch, IdentityInUse or HeldByAnother", ...contentJson(episodeUndoAttachResponseSchema) },
+            500: { description: "A step failed (failureIndexing when search failed); the row is kept and a re-send resumes", ...contentJson(episodeUndoAttachResponseSchema) },
+            ...notFoundResponse,
             ...authResponses
         }
     }

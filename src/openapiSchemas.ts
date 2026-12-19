@@ -2582,6 +2582,26 @@ export const episodeYouTubeAlternateAttachResponseSchema = z.object({
 	failureIndexing: z.boolean().optional()
 });
 
+/** RPP #1876 undo-attach. `episode` is the raw downloader-dump row, open on purpose: the Worker forwards it untouched. */
+export const episodeUndoAttachRequestSchema = z.object({
+	attachKind: z.enum(["YouTubeAlternate", "FilmTrailer", "TvShowTrailer"]),
+	targetKind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport", "TvShow"]),
+	targetId: z.string().uuid(),
+	episode: z.record(z.string(), z.unknown())
+});
+
+export const episodeUndoAttachResponseSchema = z.object({
+	episodeId: z.string().uuid().optional().nullable(),
+	targetId: z.string().uuid().optional().nullable(),
+	name: z.string().optional().nullable(),
+	failureIndexing: z.boolean().optional(),
+	targetReverted: z.boolean().optional(),
+	unrevertedTargetLinks: z.array(z.string()).optional().nullable(),
+	unrevertedTargetSubjects: z.array(z.string()).optional().nullable(),
+	reason: z.string().optional().nullable(),
+	error: z.string().optional().nullable()
+});
+
 /**
  * Api.Dtos.FilmDto: publisher fields + IMDb + the playable fields a film has (RPP #1053).
  * `release` is `yyyy` for a year-only release, otherwise `yyyy-MM-dd`. Films have no title (the name is the title).
