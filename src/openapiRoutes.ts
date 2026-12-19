@@ -1615,6 +1615,8 @@ export const UpdatePodcastRoute = createOpenApiRoute(updatePodcast, {
     schema: {
         tags: [OpenApiTags.Podcasts],
         summary: "Patch podcast by id",
+        description:
+            "Omitted or null fields are unchanged. `carriesFilms` (RPP #1872): `true` marks the podcast as carrying films, so discovery offers an existing film on an exact title match for results held by this podcast (suggestion only); `false` clears it. GET reports `carriesFilms` only while true.",
         request: { params: idParam, body: jsonBody(podcastChangeRequestSchema) },
         responses: {
             202: { description: "Accepted (empty or indexing failure fields)" },

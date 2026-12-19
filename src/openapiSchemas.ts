@@ -941,6 +941,13 @@ export const podcastChangeRequestSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	clearYouTubeIndexingHints: z
@@ -1085,6 +1092,13 @@ export const podcastDtoSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	youTubePlaylistIdHistory: z
