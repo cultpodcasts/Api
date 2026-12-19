@@ -2734,7 +2734,7 @@ export const SearchLookupEpisodeRoute = createOpenApiRoute(searchLookupEpisode, 
 		tags: [OpenApiTags.Search],
 		summary: "Look up an episode by its Spotify, Apple or YouTube id (read-only, read:mcp)",
 		description:
-			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`; a person's token is 403 even with it. " +
+			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`, or a person's token for the MCP audience (`<api>/mcp`) carrying `use:mcp` AND an allowed API role (`admin`; MCP_PERSON_ALLOWED_ROLES) (Api#416); an ordinary API token, a person's `read:mcp` alone, or an M2M token with only `use:mcp`, is 403. " +
 			"Reads the D1 search index by service id. 404 when no document has the id; 409 with `ids` when more than one does.",
 		request: { params: searchLookupServiceParam },
 		responses: {
@@ -2755,7 +2755,7 @@ export const SearchDocByIdRoute = createOpenApiRoute(searchDocById, {
 		tags: [OpenApiTags.Search],
 		summary: "Get one search document by id (read-only, read:mcp)",
 		description:
-			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`; a person's token is 403 even with it. " +
+			"Read-only (cultpodcasts/Api#359). Requires an Auth0 M2M (client_credentials) token with `read:mcp`, or a person's token for the MCP audience (`<api>/mcp`) carrying `use:mcp` AND an allowed API role (`admin`; MCP_PERSON_ALLOWED_ROLES) (Api#416); an ordinary API token, a person's `read:mcp` alone, or an M2M token with only `use:mcp`, is 403. " +
 			"Reads the D1 search index. Optional `series` must equal the document's series name (case-insensitive), or the answer is 404.",
 		request: { params: searchDocIdParam, query: z.object({ series: z.string().min(1).optional() }) },
 		responses: {

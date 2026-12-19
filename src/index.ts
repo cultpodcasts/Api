@@ -20,7 +20,8 @@ import { registerBearerAuthScheme } from './openapiRouteFactory';
 import { registerOpenApiRoutes } from './registerOpenApiRoutes';
 import { Auth0Middleware } from './Auth0Middleware';
 import type { AppContext } from './AppContext';
-import { mcpReadRefusal } from './mcpReadAccess';
+import { mcpAudience, mcpReadRefusal } from './mcpReadAccess';
+import { mcpProtectedResourceMetadata, mcpWwwAuthenticate } from './mcpProtectedResource';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 
 const MCP_PATH = '/mcp';
@@ -314,9 +315,14 @@ app.get('/docs/forbidden', (c) => {
 // Admin-only via requireOpenApiAuth on /docs/* (cultpodcasts/Api#304).
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 
-// Read-only MCP tools (cultpodcasts/Api#359). Only the read:mcp M2M client may call it (mcpReadAccess.ts).
+// Read-only MCP tools (cultpodcasts/Api#359). The read:mcp M2M client or a person with use:mcp may call it (mcpReadAccess.ts).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
+// RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.
+for (const wellKnownPath of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
+	app.get(wellKnownPath, (c) => c.json(mcpProtectedResourceMetadata(c.env.auth0Issuer, mcpAudience(c.env)), 200, { 'Cache-Control': 'public, max-age=300' }));
+}
+
 const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
 mcpApp.use('/', Auth0Middleware);
 // Streamable HTTP clients may probe for an SSE stream with GET; this server offers none.
@@ -325,7 +331,10 @@ mcpApp.post('/', async (c) => {
 	const payload = c.var.auth0("payload");
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
-		return c.json({ error: refusal.message }, refusal.status);
+		const headers: Record<string, string> = refusal.status === 401
+			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url, mcpAudience(c.env), !!c.req.header('Authorization')) }
+			: {};
+		return c.json({ error: refusal.message }, refusal.status, headers);
 	}
 	// Reject an oversized body before parsing it (the read tools take a few short strings).
 	const declaredLength = Number(c.req.header('Content-Length') ?? '0');

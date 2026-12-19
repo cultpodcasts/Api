@@ -12,6 +12,9 @@ applied, no token carries `read:mcp`, so every call is refused with `403`. Missi
 client without `read:mcp`: `403`. Admin and curate do not grant access. The endpoint never stores or
 mints credentials.
 
+Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND the admin role, protected-resource metadata, `WWW-Authenticate`, one fixed Auth0 client for Claude and Cursor) is described in
+[mcp-connector-signin.md](mcp-connector-signin.md) (Api#416); the paragraph above describes the M2M path.
+
 ## Methods
 
 | Method | Purpose |

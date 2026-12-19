@@ -22,6 +22,8 @@ export type Env = {
 	SEARCH?: Fetcher;
 	auth0Issuer: string;
 	auth0Audience: string;
+	/** Optional audience of a person's MCP token (Api#416); default `<auth0Audience>/mcp` (mcpAudience in mcpReadAccess.ts). */
+	auth0McpAudience?: string;
 	auth0ClientId: string;
 	apihost: string;
 	apikey: string;
