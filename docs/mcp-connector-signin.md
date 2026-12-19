@@ -21,14 +21,21 @@ himself, instead of the read tools being reachable only with an M2M client secre
   overridable by the optional `auth0McpAudience` setting), `authorization_servers` = `[auth0Issuer]` (exactly one
   trailing slash), `scopes_supported` = `["use:mcp", "admin"]` (`use:mcp` plus `MCP_PERSON_ALLOWED_ROLES`),
   `bearer_methods_supported` = `["header"]`. Claude requires `resource` to equal the URL the user enters, path included.
-- A `401` on `/mcp` (no or invalid token) carries
-  `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource/mcp"`. A `403` does not.
-- **Person gate** (`src/mcpReadAccess.ts`, `mcpReadRefusal`): a non-M2M token passes only with **all three**: audience = the
-  MCP audience, permission `use:mcp`, and at least one of `MCP_PERSON_ALLOWED_ROLES`. Otherwise `403`.
+- A `401` on `/mcp` carries `WWW-Authenticate: Bearer resource_metadata="<origin of the MCP audience>/.well-known/oauth-protected-resource/mcp"`
+  (built from the `resource`, so challenge and document agree on every host); when a token was presented but rejected it also
+  carries `error="invalid_token"` (RFC 6750 s3). A `403` does not. `WWW-Authenticate` is in the CORS `exposeHeaders`, but the
+  CORS origin allow-list still applies, so browser-based MCP clients (for example Inspector) on other origins cannot read either
+  response; Claude and Cursor are not browser clients.
+- **Person gate** (`src/mcpReadAccess.ts`, `mcpReadRefusal`): a non-M2M token passes only with **all three**: it was accepted on the
+  MCP audience (marked by the middleware; Auth0 issues `aud` as `[audience, userinfo]`, which is handled), permission `use:mcp`,
+  and at least one of `MCP_PERSON_ALLOWED_ROLES`, **read from the RBAC `permissions` array only** (no `scope` fallback: a person token
+  with the right `scope` but no `permissions` is `403`). Otherwise `403`.
 - **M2M gate is unchanged**: an M2M (`client_credentials`) token with `read:mcp`. An M2M token with only `use:mcp`/`admin` is `403`.
 - **Audience scoping** (`src/Auth0Middleware.ts`): the MCP audience is accepted **only** on `/mcp`, `/search/lookup/*` and
-  `/search/docs/*` (the read routes the tools call); every other route validates the Api audience alone. The MCP token
-  carries `admin` as a mirrored permission, so this is what stops it reaching admin routes.
+  `/search/docs/*` (the read routes the tools call); every other route validates the Api audience alone. Defence in depth, fail closed: a token accepted on the MCP audience
+  is handed to routes with `permissions` and `scope` **emptied** (its claims move to `mcpPermissions`, `mcpAudienceToken: true`),
+  so no admin/curate check on any route, present or future under those prefixes, can be satisfied by it; only `mcpReadRefusal`
+  reads `mcpPermissions`. On a miss the Worker makes a second `parseJwt` (a second JWKS lookup, cached) only on those paths.
 - **The single widening point**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). To let curators
   connect, add `"curate"` there **and** add a `curate` scope and role permission on the MCP resource server in the
   Terraform module `auth0-mcp-read` (see the comment on `auth0_resource_server_scope.mcp_admin`). A test pins the set.
@@ -43,11 +50,14 @@ Added in this PR (all `prevent_destroy`, so the `--stack=auth0` plan guard rules
 
 | Resource | Purpose |
 |----------|---------|
-| `auth0_resource_server.mcp` | A NEW Auth0 API, identifier `var.mcp_identifier` (default `https://api.cultpodcasts.com/mcp`), RBAC on, `access_token_authz` dialect, offline access on, 1 h tokens. It is not the Api. |
+| `auth0_resource_server.mcp` | A NEW Auth0 API, identifier derived from `api_identifier` as `<api_identifier without trailing slash>/mcp` (the same derivation as the Worker; `var.mcp_identifier` overrides only if `auth0McpAudience` is set), RBAC on, `access_token_authz` dialect, offline access on, 1 h tokens. It is not the Api. |
 | `auth0_resource_server_scope.mcp_use_mcp`, `.mcp_admin` | `use:mcp` and the mirrored `admin` on the MCP audience. |
 | `auth0_role_permission.mcp_connector_mcp_use_mcp`, `.mcp_connector_mcp_admin` | Both held by the existing role `MCP Connector` (assigned to nobody). |
-| `auth0_client.mcp_connector` | The ONE fixed client: `native`, public (native app, no secret, no credentials resource), PKCE, `authorization_code` + `refresh_token` (rotating, 30 d / 7 d idle), callbacks = `var.mcp_connector_callbacks`. |
+| `auth0_client.mcp_connector` + `auth0_client_credentials.mcp_connector` | The ONE fixed client: `native`, public (`authentication_method = "none"`, no secret), empty logout/origin lists, PKCE, `authorization_code` + `refresh_token` (rotating, 30 d / 7 d idle), callbacks = `var.mcp_connector_callbacks`. |
 | `auth0_client_grant.mcp_connector` | `subject_type = user`, audience = MCP, scopes exactly `use:mcp` and `admin`. |
+
+The residual of the Cursor desktop callback: `http://localhost:8787/callback` lets any local process on that port receive an authorization
+code; PKCE limits the harm.
 
 Outputs (not secrets): `mcp_connector_client_id`, `mcp_identifier`. No DCR/tenant setting is managed here.
 
@@ -56,9 +66,22 @@ Outputs (not secrets): `mcp_connector_client_id`, `mcp_identifier`. No DCR/tenan
 so they stay. The Worker refuses a person token whose audience is the Api, so that scope grants nothing. Retire it in the
 follow-up with a Jon-approved removal.
 
-**CI note**: the preview job applies this module to the STAGING tenant on the PR (creates the MCP API, scopes, client, grant).
-Production applies only after merge, on Jon's approval. **Merging deploys production api (Worker 2.31.9). Nothing in Auth0 is
-applied by an agent.**
+**CI note**: the preview job applies this module to the STAGING tenant from the PR head on every push. Production applies only after
+merge, on Jon's approval. **Merging deploys production api (Worker 2.31.9). Nothing in Auth0 is applied by an agent.**
+
+**Staging drift note**: staging has been applied from the PR head (MCP API, scopes, role permissions, client, user grant, and the
+legacy scope). Every resource is `prevent_destroy` and the plan guard forbids deletes, so if this PR is abandoned or reworked
+those resources **cannot be removed by the pipeline**; removing them needs a deliberate, Jon-run change.
+
+## Production hold (Jon)
+
+Production Auth0 is **ON HOLD** until all of:
+- (a) an end-to-end connector test on **staging**, including the UNVERIFIED items (Cursor callbacks, RFC 8707 `resource` as the audience
+  via the Resource Parameter Compatibility Profile or a default audience, `cursor://` on a native client);
+- (b) Jon grants `create:resource_servers` and `update:resource_servers` to the **production** tenant's Terraform management app by his
+  own hand **before any production apply** (the failed first staging run left a half-applied state, so do not let production start without them);
+- (c) the production plan and the plan-guard output have been reviewed;
+- (d) Jon approves the production apply himself.
 
 ## Callback URLs (variable `mcp_connector_callbacks`)
 
@@ -96,14 +119,11 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 
 ## Manual Auth0 steps Jon applies (nothing here is done by an agent)
 
-0. **Grant the Terraform management app more Management API scopes, on BOTH tenants.** The first CI apply to staging failed with
-   `403 Forbidden: Insufficient scope, expected any of: create:resource_servers`: creating the new MCP API needs
-   `create:resource_servers` (and, for later changes, `update:resource_servers`; `read:resource_servers` is likely already there).
-   Add them to the management M2M app (`TF_AUTH0_CLIENT_ID`) in the Auth0 dashboard, then re-run the PR's Auth0 job. The same
-   run also showed the `MCP Connector` role update refused with `400` while its description was over Auth0's length limit
-   (shortened since). The staging state is partial (client created, legacy scope description updated); the next apply resumes.
-1. Review and merge PR #418. CI applies the module to **staging** on the PR; approve the **production** apply after merge
-   (or apply the module in your own workflow). This creates the MCP API, its two scopes, role permissions, the `mcp-connector`
+0. **Done on staging; still to do on production.** The management app needed `create:resource_servers` (and `update:resource_servers`) on
+   the Management API. Jon granted them on **staging**, and the staging job now passes. On **production** Jon must grant them by hand
+   before any production apply (see "Production hold").
+1. Review and merge PR #418 (merging deploys the production api Worker). CI applies the module to **staging** on the PR; the **production**
+   apply waits for the prerequisites under "Production hold", then your approval. This creates the MCP API, its two scopes, role permissions, the `mcp-connector`
    client and its user grant. Check the plan guard output: only creates and the `MCP Connector` role description update.
 2. In the Auth0 dashboard confirm: Dynamic Client Registration is **off** (tenant setting, do not enable); the new API
    `Cult Podcasts MCP` shows RBAC enabled and "Add Permissions in the Access Token" on.
@@ -125,8 +145,8 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 
 ## Reviewer findings carried over (PR #418)
 
-- **Gate depends on Auth0 RBAC.** `hasPermission` accepts the `scope` claim as well as `permissions`, so the person gate is
-  only as tight as RBAC on the MCP API. The audience check does not depend on RBAC.
+- **Gate and RBAC.** The person path reads the `permissions` array only (no `scope` fallback), so it needs RBAC with permissions in the
+  access token on the MCP API (set in Terraform). The audience check does not depend on RBAC.
 - **Wider shared gate.** The same gate opens `/search/lookup/*` and `/search/docs/*` to a qualifying person, not only `/mcp`.
 - The metadata `authorization_servers` entry is the issuer with exactly one trailing slash, matching Auth0's
   `/.well-known/openid-configuration` `issuer` (pinned by a test).

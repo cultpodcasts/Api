@@ -346,6 +346,7 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		["auth0_role_permission", "mcp_connector_mcp_use_mcp"],
 		["auth0_role_permission", "mcp_connector_mcp_admin"],
 		["auth0_client", "mcp_connector"],
+		["auth0_client_credentials", "mcp_connector"],
 		["auth0_client_grant", "mcp_connector"],
 		["auth0_client", "mcp_read"],
 		["auth0_client_credentials", "mcp_read"],
@@ -365,8 +366,8 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 			expect(block(type, name), `${type}.${name}`).toMatch(/lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/);
 		}
 		expect([...mcpReadTf.matchAll(/(resource|data) "auth0_resource_server"\s+"([a-z_]+)"/g)].map((m) => m[2])).toEqual(["mcp"]);
-		expect(block("auth0_resource_server", "mcp")).toMatch(/identifier\s*=\s*var\.mcp_identifier/);
-		expect(mcpReadTf).toMatch(/default\s*=\s*"https:\/\/api\.cultpodcasts\.com\/mcp"/);
+		expect(block("auth0_resource_server", "mcp")).toMatch(/identifier\s*=\s*local\.mcp_identifier/);
+		expect(mcpReadTf).toMatch(/mcp_identifier\s*=\s*coalesce\(var\.mcp_identifier, "\$\{trimsuffix\(var\.api_identifier, "\/"\)\}\/mcp"\)/);
 	});
 
 	it("the permission is read:mcp, the client is M2M and the grant names exactly [read:mcp]", () => {
@@ -395,7 +396,10 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		const client = block("auth0_client", "mcp_connector");
 		expect(client).toMatch(/app_type\s*=\s*"native"/);
 		expect(client).toMatch(/grant_types\s*=\s*\["authorization_code", "refresh_token"\]/);
-		expect(mcpReadTf).not.toMatch(/auth0_client_credentials"\s+"mcp_connector"/);
+		expect(block("auth0_client_credentials", "mcp_connector")).toMatch(/authentication_method\s*=\s*"none"/);
+		expect(client).toMatch(/allowed_logout_urls\s*=\s*\[\]/);
+		expect(client).toMatch(/web_origins\s*=\s*\[\]/);
+		expect(client).toMatch(/allowed_origins\s*=\s*\[\]/);
 		expect(client).toMatch(/callbacks\s*=\s*var\.mcp_connector_callbacks/);
 		const grant = block("auth0_client_grant", "mcp_connector");
 		expect(grant).toMatch(/audience\s*=\s*auth0_resource_server\.mcp\.identifier/);

@@ -5,7 +5,7 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 /**
  * The read-only MCP tools' caller gate (cultpodcasts/Api#359, #416). Two paths:
  *  - an M2M client holding this scope (unchanged; a later, separate step drops it once the connector has worked a while);
- *  - a PERSON's token, which needs ALL of: the MCP audience, `use:mcp`, and one of the API roles in
+ *  - a PERSON's token, which needs ALL of: the MCP audience (marked by Auth0Middleware), `use:mcp` and one of the API roles in
  *    `MCP_PERSON_ALLOWED_ROLES`. An ordinary API token (audience = the Api) is refused even when it carries
  *    admin/curate, so it cannot be replayed on /mcp; a person's read:mcp alone is refused.
  */
@@ -44,23 +44,22 @@ export function isMcpAudiencePath(path: string): boolean {
 	return p === MCP_RESOURCE_PATH || p.startsWith("/search/lookup/") || p.startsWith("/search/docs/");
 }
 
-function hasAudience(payload: Auth0JwtPayload, audience: string): boolean {
-	const aud = payload.aud as string | string[] | undefined;
-	return !!audience && (Array.isArray(aud) ? aud.includes(audience) : aud === audience);
-}
-
 export type McpReadRefusal = { status: 401 | 403; message: string };
 
 /** Null when the token may read; otherwise the status and message to return. */
-export function mcpReadRefusal(payload: Auth0JwtPayload | null | undefined, mcpAudienceValue?: string): McpReadRefusal | null {
+export function mcpReadRefusal(payload: Auth0JwtPayload | null | undefined): McpReadRefusal | null {
 	if (!payload) {
 		return { status: 401, message: "Unauthorised" };
 	}
 	if (!isAuth0M2mPayload(payload)) {
+		// Person path: Auth0Middleware accepted the token on the MCP audience (mcpAudienceToken) and only the RBAC
+		// `permissions` array counts (no `scope` fallback), so a person token without it fails closed.
+		const perms = payload.mcpPermissions;
 		if (
-			hasAudience(payload, mcpAudienceValue ?? "") &&
-			hasPermission(payload, MCP_USE_PERMISSION) &&
-			MCP_PERSON_ALLOWED_ROLES.some((role) => hasPermission(payload, role))
+			payload.mcpAudienceToken === true &&
+			Array.isArray(perms) &&
+			perms.includes(MCP_USE_PERMISSION) &&
+			MCP_PERSON_ALLOWED_ROLES.some((role) => perms.includes(role))
 		) {
 			return null;
 		}

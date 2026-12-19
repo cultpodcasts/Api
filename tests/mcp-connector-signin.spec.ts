@@ -16,12 +16,15 @@ import { testEnv } from "./support/honoRoute";
 
 const MCP_AUD = "https://api.cultpodcasts.com/mcp";
 const API_AUD = "https://api.cultpodcasts.com/";
-const PERSON_ADMIN_USE = { sub: "auth0|jon", azp: "claude", aud: MCP_AUD, scope: "openid use:mcp admin", permissions: ["use:mcp", "admin"] };
+// Auth0 issues aud as [audience, userinfo] when openid is requested: the real-world shape.
+const PERSON_ADMIN_USE = { sub: "auth0|jon", azp: "claude", aud: [MCP_AUD, "https://auth.example.com/userinfo"], scope: "openid use:mcp admin", permissions: ["use:mcp", "admin"] };
 const PERSON_USE_NO_ROLE = { sub: "auth0|jon", azp: "claude", aud: MCP_AUD, scope: "openid use:mcp", permissions: ["use:mcp"] };
 const PERSON_ROLE_NO_USE = { sub: "auth0|jon", azp: "claude", aud: MCP_AUD, scope: "openid admin", permissions: ["admin"] };
 const PERSON_CURATE_USE = { sub: "auth0|c", azp: "claude", aud: MCP_AUD, scope: "use:mcp curate", permissions: ["use:mcp", "curate"] };
 const PERSON_API_TOKEN = { sub: "auth0|jon", azp: "web", aud: API_AUD, scope: "admin curate read:mcp", permissions: ["admin", "curate", "read:mcp"] };
 const PERSON_API_AUD_WITH_USE = { sub: "auth0|jon", azp: "web", aud: API_AUD, scope: "admin use:mcp", permissions: ["admin", "use:mcp"] };
+const PERSON_SCOPE_ONLY = { sub: "auth0|jon", azp: "claude", aud: MCP_AUD, scope: "openid use:mcp admin" };
+const M2M_ON_MCP_AUD = { gty: "client_credentials", sub: "abc@clients", azp: "abc", aud: MCP_AUD, scope: "read:mcp", permissions: ["read:mcp"] };
 const M2M_READ = { gty: "client_credentials", sub: "abc@clients", azp: "abc", aud: API_AUD, scope: "read:mcp", permissions: ["read:mcp"] };
 const M2M_USE = { gty: "client_credentials", sub: "abc@clients", azp: "abc", aud: API_AUD, scope: "use:mcp admin", permissions: ["use:mcp", "admin"] };
 
@@ -32,6 +35,8 @@ const payloads: Record<string, Record<string, unknown>> = {
 	"person-curate-use": PERSON_CURATE_USE,
 	"person-api-token": PERSON_API_TOKEN,
 	"person-api-aud-with-use": PERSON_API_AUD_WITH_USE,
+	"person-scope-only": PERSON_SCOPE_ONLY,
+	"m2m-on-mcp-aud": M2M_ON_MCP_AUD,
 	"m2m-read": M2M_READ,
 	"m2m-use": M2M_USE
 };
@@ -42,13 +47,17 @@ function mcp(token: string | null) {
 	return new Request("https://api.test/mcp", { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
 }
 
+/** What Auth0Middleware hands the route for a token accepted on the MCP audience. */
+const marked = (p: Record<string, unknown>) => ({ ...p, mcpAudienceToken: true, mcpPermissions: p.permissions ?? [], permissions: [], scope: "" }) as never;
+
 beforeEach(() => {
 	vi.mocked(parseJwt).mockReset();
 	vi.mocked(parseJwt).mockImplementation(async (token: string, _issuer: unknown, audience: string) => {
 		const payload = payloads[token];
 		if (!payload) return { valid: false } as never;
 		// Like the real parseJwt: the token's aud must equal the audience asked for.
-		return (payload.aud === audience ? { valid: true, payload } : { valid: false }) as never;
+		const aud = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+		return (aud.includes(audience) ? { valid: true, payload: structuredClone(payload) } : { valid: false }) as never;
 	});
 	vi.spyOn(console, "log").mockImplementation(() => {});
 	vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -91,23 +100,49 @@ describe("POST /mcp person tokens (Api#416): MCP audience AND use:mcp AND an all
 		const other = await worker.fetch(new Request("https://api.test/search/admin/docs/inventory", { headers: { Authorization: "Bearer person-admin-use" } }), testEnv());
 		expect([401, 403]).toContain(other.status);
 		// Only the MCP paths fall back to the MCP audience; the other route asked for the Api audience alone.
+		const callsBefore = vi.mocked(parseJwt).mock.calls.length;
+		expect(callsBefore).toBeGreaterThan(0);
+		vi.mocked(parseJwt).mockClear();
+		await worker.fetch(new Request("https://api.test/search/admin/docs/inventory", { headers: { Authorization: "Bearer person-admin-use" } }), testEnv());
 		const calls = vi.mocked(parseJwt).mock.calls;
-		expect(calls.some((c) => c[2] === MCP_AUD)).toBe(true);
-		expect(calls[calls.length - 1]![2]).toBe(API_AUD);
+		expect(calls.length).toBeGreaterThan(0);
+		expect(calls.every((c) => c[2] === API_AUD)).toBe(true); // the MCP audience is never even requested here
+		// And a token accepted on the MCP audience shows no permissions to any other check.
+		expect(calls.some((c) => c[2] === MCP_AUD)).toBe(false);
 	});
 
 	it("the allowed-role set is one documented constant: widening it to curate admits a curate person, nothing else changes", () => {
 		expect(MCP_USE_PERMISSION).toBe("use:mcp");
 		expect([...MCP_PERSON_ALLOWED_ROLES]).toEqual(["admin"]);
-		expect(mcpReadRefusal(PERSON_CURATE_USE as never, MCP_AUD)?.status).toBe(403);
+		expect(mcpReadRefusal(marked(PERSON_CURATE_USE))?.status).toBe(403);
 		const original = [...MCP_PERSON_ALLOWED_ROLES];
 		(MCP_PERSON_ALLOWED_ROLES as string[]).push("curate");
 		try {
-			expect(mcpReadRefusal(PERSON_CURATE_USE as never, MCP_AUD)).toBeNull();
-			expect(mcpReadRefusal(PERSON_ROLE_NO_USE as never, MCP_AUD)?.status).toBe(403);
+			expect(mcpReadRefusal(marked(PERSON_CURATE_USE))).toBeNull();
+			expect(mcpReadRefusal(marked(PERSON_ROLE_NO_USE))?.status).toBe(403);
 		} finally {
 			(MCP_PERSON_ALLOWED_ROLES as string[]).splice(0, MCP_PERSON_ALLOWED_ROLES.length, ...original);
 		}
+	});
+
+	it("a person token with use:mcp and admin in `scope` only (no permissions array) is refused: the role half fails closed", async () => {
+		expect((await worker.fetch(mcp("person-scope-only"), testEnv())).status).toBe(403);
+	});
+
+	it("an M2M token on the MCP audience is refused: it never reaches the person path and the M2M path needs read:mcp from the Api audience", async () => {
+		expect((await worker.fetch(mcp("m2m-on-mcp-aud"), testEnv())).status).toBe(403);
+	});
+
+	it("accepts an MCP token on /mcp/ (trailing slash) as on /mcp, and on a direct GET /search/lookup/episode/...", async () => {
+		const { isMcpAudiencePath } = await import("../src/mcpReadAccess");
+		expect(isMcpAudiencePath("/mcp/")).toBe(true);
+		expect(isMcpAudiencePath("/mcp?x=1")).toBe(true);
+		expect(isMcpAudiencePath("/mcpx")).toBe(false);
+		const search = { fetch: vi.fn(async () => new Response(JSON.stringify({ id: "e1" }), { status: 200 })) } as unknown as Fetcher;
+		const direct = (token: string) => worker.fetch(new Request("https://api.test/search/lookup/episode/spotify/abc", { headers: { Authorization: `Bearer ${token}` } }), testEnv({ SEARCH: search }));
+		expect((await direct("person-admin-use")).status).toBe(200);
+		expect((await direct("person-use-no-role")).status).toBe(403);
+		expect((await direct("person-api-token")).status).toBe(403);
 	});
 
 	it("derives the MCP audience from the Api audience unless auth0McpAudience is set", () => {
@@ -121,13 +156,13 @@ describe("401 on /mcp points at the protected-resource metadata (RFC 9728 s5.1)"
 	it("a missing token carries WWW-Authenticate Bearer resource_metadata", async () => {
 		const resp = await worker.fetch(mcp(null), testEnv());
 		expect(resp.status).toBe(401);
-		expect(resp.headers.get("WWW-Authenticate")).toBe('Bearer resource_metadata="https://api.test/.well-known/oauth-protected-resource/mcp"');
+		expect(resp.headers.get("WWW-Authenticate")).toBe('Bearer resource_metadata="https://api.cultpodcasts.com/.well-known/oauth-protected-resource/mcp"');
 	});
 
 	it("an invalid token carries it too, and a 403 does not", async () => {
 		const bad = await worker.fetch(mcp("invalid"), testEnv());
 		expect(bad.status).toBe(401);
-		expect(bad.headers.get("WWW-Authenticate")).toContain("resource_metadata=");
+		expect(bad.headers.get("WWW-Authenticate")).toBe('Bearer error="invalid_token", resource_metadata="https://api.cultpodcasts.com/.well-known/oauth-protected-resource/mcp"');
 		const forbidden = await worker.fetch(mcp("person-use-no-role"), testEnv());
 		expect(forbidden.headers.get("WWW-Authenticate")).toBeNull();
 	});

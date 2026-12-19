@@ -329,10 +329,10 @@ mcpApp.use('/', Auth0Middleware);
 mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
 mcpApp.post('/', async (c) => {
 	const payload = c.var.auth0("payload");
-	const refusal = mcpReadRefusal(payload, mcpAudience(c.env));
+	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
 		const headers: Record<string, string> = refusal.status === 401
-			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url) }
+			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url, mcpAudience(c.env), !!c.req.header('Authorization')) }
 			: {};
 		return c.json({ error: refusal.message }, refusal.status, headers);
 	}

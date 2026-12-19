@@ -12,6 +12,8 @@ locals {
   permission = "read:mcp"
   # A PERSON's permission for the connector sign-in path (cultpodcasts/Api#416). Written, not applied by an agent.
   use_permission = "use:mcp"
+  # The MCP audience: derived from the Api identifier exactly as the Worker does (src/mcpReadAccess.ts mcpAudience), unless overridden.
+  mcp_identifier = coalesce(var.mcp_identifier, "${trimsuffix(var.api_identifier, "/")}/mcp")
 }
 
 resource "auth0_resource_server_scope" "read_mcp" {
@@ -72,7 +74,7 @@ resource "auth0_resource_server_scope" "use_mcp" {
 # this audience is accepted by the Worker only on /mcp and the read routes its tools call (src/Auth0Middleware.ts).
 resource "auth0_resource_server" "mcp" {
   name        = "Cult Podcasts MCP"
-  identifier  = var.mcp_identifier
+  identifier  = local.mcp_identifier
   signing_alg = "RS256"
 
   # RBAC: the token carries the permissions of the user's roles, filtered by the client grant below.
@@ -166,13 +168,18 @@ resource "auth0_role_permission" "mcp_connector_mcp_admin" {
 # custom-connector dialog takes a client id with the secret optional; Cursor's static `auth` block likewise.
 # NOT Dynamic Client Registration: DCR stays off tenant-wide. Callback URLs are variable.mcp_connector_callbacks.
 resource "auth0_client" "mcp_connector" {
-  name            = var.mcp_connector_client_name
-  description     = "MCP connector sign-in for Claude and Cursor (public PKCE client). Terraform: cultpodcasts/Api#416"
-  app_type        = "native"
-  grant_types     = ["authorization_code", "refresh_token"]
-  callbacks       = var.mcp_connector_callbacks
-  is_first_party  = true
-  oidc_conformant = true
+  name        = var.mcp_connector_client_name
+  description = "MCP connector sign-in for Claude and Cursor (public PKCE client). Terraform: cultpodcasts/Api#416"
+  app_type    = "native"
+  grant_types = ["authorization_code", "refresh_token"]
+  callbacks   = var.mcp_connector_callbacks
+
+  # Explicitly empty so a provider default change cannot widen a public client: no logout redirects, no web origins.
+  allowed_logout_urls = []
+  web_origins         = []
+  allowed_origins     = []
+  is_first_party      = true
+  oidc_conformant     = true
   # Public client: a native app has no client secret (no auth0_client_credentials resource is declared), PKCE only.
 
   jwt_configuration {
@@ -185,6 +192,16 @@ resource "auth0_client" "mcp_connector" {
     token_lifetime      = 2592000 # 30 days
     idle_token_lifetime = 604800  # 7 days
   }
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# Public client, stated explicitly: authentication_method "none" (no secret exists or is generated).
+resource "auth0_client_credentials" "mcp_connector" {
+  client_id             = auth0_client.mcp_connector.client_id
+  authentication_method = "none"
 
   lifecycle {
     prevent_destroy = true

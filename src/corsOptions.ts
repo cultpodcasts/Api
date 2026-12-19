@@ -11,5 +11,5 @@ export const corsOptions = {
 	allowMethods: ['GET', 'HEAD', 'POST', 'OPTIONS', 'PUT', 'PATCH', 'DELETE'],
 	maxAge: 86400,
 	credentials: true,
-	exposeHeaders: ['X-Origin', 'etag']
+	exposeHeaders: ['X-Origin', 'etag', 'WWW-Authenticate']
 };

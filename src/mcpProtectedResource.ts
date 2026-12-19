@@ -27,8 +27,18 @@ export function mcpProtectedResourceMetadata(auth0Issuer: string | undefined, mc
 	};
 }
 
-/** The 401 challenge: points the client at the metadata document (RFC 9728 s5.1). */
-export function mcpWwwAuthenticate(requestUrl: string): string {
-	const origin = new URL(requestUrl).origin;
-	return `Bearer resource_metadata="${origin}${MCP_PROTECTED_RESOURCE_MCP_PATH}"`;
+/**
+ * The 401 challenge (RFC 9728 s5.1; RFC 6750 s3). The metadata URL is built from the MCP audience (the `resource`), so the
+ * challenge and the document agree on every host; the request origin is only the fallback when no audience is configured.
+ * `error="invalid_token"` is added when a token was presented but rejected, so a client refreshes instead of re-discovering.
+ */
+export function mcpWwwAuthenticate(requestUrl: string, mcpResourceAudience?: string, tokenPresented = false): string {
+	let origin: string;
+	try {
+		origin = new URL((mcpResourceAudience ?? "").trim()).origin;
+	} catch {
+		origin = new URL(requestUrl).origin;
+	}
+	const error = tokenPresented ? `error="invalid_token", ` : "";
+	return `Bearer ${error}resource_metadata="${origin}${MCP_PROTECTED_RESOURCE_MCP_PATH}"`;
 }

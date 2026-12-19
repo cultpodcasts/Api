@@ -15,13 +15,13 @@ variable "client_name" {
 }
 
 variable "mcp_identifier" {
-  description = "Identifier (audience) of the MCP resource server this module creates: the MCP server's canonical URI, i.e. the Worker's auth0Audience (no trailing slash) plus /mcp. Must equal the Worker's mcpAudience() (src/mcpReadAccess.ts) and the `resource` in its protected-resource metadata."
+  description = "Override ONLY if the Worker's auth0McpAudience is set. Default (null): derived from api_identifier as \"<api_identifier without trailing slash>/mcp\", exactly what the Worker's mcpAudience() derives from auth0Audience, so TF_VAR_api_identifier cannot desync Terraform and Worker. Must equal the `resource` in the Worker's protected-resource metadata."
   type        = string
-  default     = "https://api.cultpodcasts.com/mcp"
+  default     = null
 
   validation {
-    condition     = can(regex("^https://.+/mcp$", var.mcp_identifier))
-    error_message = "mcp_identifier must be the MCP resource's https:// URI ending in /mcp, e.g. https://api.cultpodcasts.com/mcp."
+    condition     = var.mcp_identifier == null || can(regex("^https://.+/mcp$", var.mcp_identifier))
+    error_message = "mcp_identifier, when set, must be the MCP resource's https:// URI ending in /mcp, e.g. https://api.cultpodcasts.com/mcp."
   }
 }
 
