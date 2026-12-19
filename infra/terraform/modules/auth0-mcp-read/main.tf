@@ -119,7 +119,7 @@ resource "auth0_resource_server_scope" "mcp_admin" {
 
 resource "auth0_role" "mcp_connector" {
   name        = "MCP Connector"
-  description = "Holds use:mcp and admin on the MCP resource: a person may sign in to the Api MCP connector (read-only tools). Managed by Terraform (cultpodcasts/Api infra/terraform/modules/auth0-mcp-read). Assigned by hand, only to people who hold the admin role; not assigned by Terraform."
+  description = "MCP connector sign-in (Api#416): use:mcp and admin on the MCP API. Terraform-managed; assigned by hand to admins only."
 
   lifecycle {
     prevent_destroy = true

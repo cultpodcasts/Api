@@ -96,6 +96,12 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 
 ## Manual Auth0 steps Jon applies (nothing here is done by an agent)
 
+0. **Grant the Terraform management app more Management API scopes, on BOTH tenants.** The first CI apply to staging failed with
+   `403 Forbidden: Insufficient scope, expected any of: create:resource_servers`: creating the new MCP API needs
+   `create:resource_servers` (and, for later changes, `update:resource_servers`; `read:resource_servers` is likely already there).
+   Add them to the management M2M app (`TF_AUTH0_CLIENT_ID`) in the Auth0 dashboard, then re-run the PR's Auth0 job. The same
+   run also showed the `MCP Connector` role update refused with `400` while its description was over Auth0's length limit
+   (shortened since). The staging state is partial (client created, legacy scope description updated); the next apply resumes.
 1. Review and merge PR #418. CI applies the module to **staging** on the PR; approve the **production** apply after merge
    (or apply the module in your own workflow). This creates the MCP API, its two scopes, role permissions, the `mcp-connector`
    client and its user grant. Check the plan guard output: only creates and the `MCP Connector` role description update.
