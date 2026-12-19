@@ -138,6 +138,12 @@ Where the credentials go, once the stack has applied (same rules as the writer a
   runs `terraform output`. Read it from the HCP workspace and put it in the MCP caller's secret store.
 - **Permission name**: root output `mcp_read_permission`.
 
+The same module also holds the **connector sign-in** (Api#416, [docs/mcp-connector-signin.md](../../docs/mcp-connector-signin.md)):
+a new Auth0 API `Cult Podcasts MCP` (audience `https://api.cultpodcasts.com/mcp`) with `use:mcp` and a mirrored `admin`, held by the
+`MCP Connector` role (assigned to nobody), and ONE fixed public PKCE client `mcp-connector` for Claude and Cursor
+(`mcp_connector_callbacks`, some UNVERIFIED) with a user grant of exactly those two scopes. No Dynamic Client Registration.
+Root outputs `mcp_connector_client_id` and `mcp_identifier` are not secrets. Written only: Jon applies.
+
 The path filters of `auth0-stack.yml` include the module; `search-stack.yml` ignores it, so an
 Auth0-only change never redeploys search.
 

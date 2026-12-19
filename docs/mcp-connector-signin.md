@@ -1,77 +1,128 @@
 # MCP connector sign-in (Api#416, plan Api#412)
 
-Goal: `POST /mcp` works as a connector, so Jon clicks **Connect** in Claude and signs in himself, instead of the
-read tools being reachable only with an M2M client secret. Tools stay read-only ([mcp-read-tools.md](mcp-read-tools.md)).
+Goal: `POST /mcp` works as a connector, so Jon clicks **Connect** in Claude (or adds the server in Cursor) and signs in
+himself, instead of the read tools being reachable only with an M2M client secret. Tools stay read-only
+([mcp-read-tools.md](mcp-read-tools.md)).
 
-## What this change does (no Auth0 or Claude side effects)
+## Decisions (Jon, 19 Dec 2026, recorded on Api#416)
 
-- `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` (public, JSON):
-  `resource` = the Api audience (`auth0Audience`), `authorization_servers` = `[auth0Issuer]`,
-  `scopes_supported` = `["use:mcp"]`, `bearer_methods_supported` = `["header"]`.
+1. **Connector-style Auth0 sign-in**: protected-resource metadata, a `401` with `WWW-Authenticate`, then the OAuth flow.
+2. **`/mcp` needs BOTH** the API role (**admin** to start, **curate** later) **and** an MCP-specific permission (`use:mcp`)
+   on an MCP-specific audience, so an ordinary API token (admin / curate / `read:mcp`, audience = the Api) cannot be
+   replayed on `/mcp`, and an MCP token cannot reach the Api.
+3. **One fixed, pre-registered Auth0 client** with callback URLs for **both Claude and Cursor**. **No tenant-wide Dynamic
+   Client Registration.**
+4. **The M2M `read:mcp` path stays unchanged alongside.** Dropping it is a later, separate step (see "Follow-up").
+
+## What the Worker does (no Auth0 or Claude side effects)
+
+- `GET /.well-known/oauth-protected-resource` and `GET /.well-known/oauth-protected-resource/mcp` (public JSON):
+  `resource` = the MCP audience (`<Api audience without trailing slash>/mcp`, e.g. `https://api.cultpodcasts.com/mcp`,
+  overridable by the optional `auth0McpAudience` setting), `authorization_servers` = `[auth0Issuer]` (exactly one
+  trailing slash), `scopes_supported` = `["use:mcp", "admin"]` (`use:mcp` plus `MCP_PERSON_ALLOWED_ROLES`),
+  `bearer_methods_supported` = `["header"]`. Claude requires `resource` to equal the URL the user enters, path included.
 - A `401` on `/mcp` (no or invalid token) carries
   `WWW-Authenticate: Bearer resource_metadata="https://<host>/.well-known/oauth-protected-resource/mcp"`. A `403` does not.
-- `/mcp` accepts a **person's** token carrying `use:mcp` (permissions claim or `scope`), in addition to the unchanged
-  M2M `read:mcp` path. A person with only `read:mcp`, `admin` or `curate`, and an M2M token with only `use:mcp`, stay `403`.
-- Terraform `auth0-mcp-read` gains the `use:mcp` scope, a role `MCP Connector` and its permission. **Written, never
-  applied by an agent**; the role is assigned to nobody; no Auth0 client and no DCR setting are created.
+- **Person gate** (`src/mcpReadAccess.ts`, `mcpReadRefusal`): a non-M2M token passes only with **all three**: audience = the
+  MCP audience, permission `use:mcp`, and at least one of `MCP_PERSON_ALLOWED_ROLES`. Otherwise `403`.
+- **M2M gate is unchanged**: an M2M (`client_credentials`) token with `read:mcp`. An M2M token with only `use:mcp`/`admin` is `403`.
+- **Audience scoping** (`src/Auth0Middleware.ts`): the MCP audience is accepted **only** on `/mcp`, `/search/lookup/*` and
+  `/search/docs/*` (the read routes the tools call); every other route validates the Api audience alone. The MCP token
+  carries `admin` as a mirrored permission, so this is what stops it reaching admin routes.
+- **The single widening point**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). To let curators
+  connect, add `"curate"` there **and** add a `curate` scope and role permission on the MCP resource server in the
+  Terraform module `auth0-mcp-read` (see the comment on `auth0_resource_server_scope.mcp_admin`). A test pins the set.
 
-Not decided here: `resource` is the Api audience as briefed. RFC 9728 s3.3 says the returned `resource` must equal the
-resource identifier used to build the metadata URL, and the MCP spec says clients send `resource` = the MCP server's
-canonical URI. Those may differ from the audience (`https://api.cultpodcasts.com/` vs `https://api.cultpodcasts.com/mcp`);
-see "Unverified" below.
+An MCP-audience token cannot carry the Api's own permissions, so the API role is **mirrored** as a permission on the MCP
+resource server (`admin`), granted by the `MCP Connector` role. That role is assigned by hand to people who already hold
+the admin role on the Api; nothing in Terraform ties the two together, so the discipline is Jon's.
 
-## Findings from public docs
+## Terraform (`infra/terraform/modules/auth0-mcp-read`) - written only, never applied by an agent
 
-### Verified from docs
+Added in this PR (all `prevent_destroy`, so the `--stack=auth0` plan guard rules hold: creates and updates only):
 
-Source: MCP authorization spec 2025-06-18, <https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization>
-- MCP servers MUST implement RFC 9728 protected resource metadata, and the document MUST include `authorization_servers`
-  with at least one entry (RFC 9728 itself makes it optional).
-- MCP servers MUST use `WWW-Authenticate` on a 401 to give the metadata URL.
-- Clients MUST send the RFC 8707 `resource` parameter (canonical URI of the MCP server) in the authorization and token
-  requests, and servers MUST validate the token was issued for them as audience.
-- Authorization servers and clients SHOULD support RFC 7591 DCR; a server without DCR must offer another way to get a
-  client id (a hard-coded client id or a UI to enter one).
+| Resource | Purpose |
+|----------|---------|
+| `auth0_resource_server.mcp` | A NEW Auth0 API, identifier `var.mcp_identifier` (default `https://api.cultpodcasts.com/mcp`), RBAC on, `access_token_authz` dialect, offline access on, 1 h tokens. It is not the Api. |
+| `auth0_resource_server_scope.mcp_use_mcp`, `.mcp_admin` | `use:mcp` and the mirrored `admin` on the MCP audience. |
+| `auth0_role_permission.mcp_connector_mcp_use_mcp`, `.mcp_connector_mcp_admin` | Both held by the existing role `MCP Connector` (assigned to nobody). |
+| `auth0_client.mcp_connector` | The ONE fixed client: `native`, public (`token_endpoint_auth_method = none`), PKCE, `authorization_code` + `refresh_token` (rotating, 30 d / 7 d idle), callbacks = `var.mcp_connector_callbacks`. |
+| `auth0_client_grant.mcp_connector` | `subject_type = user`, audience = MCP, scopes exactly `use:mcp` and `admin`. |
 
-Source: RFC 9728, <https://www.rfc-editor.org/rfc/rfc9728>
-- s3: the well-known string is inserted between host and path, so resource `https://host/mcp` has metadata at
-  `https://host/.well-known/oauth-protected-resource/mcp`; the bare form is for a resource without a path. Both are served.
-- s2: `resource` REQUIRED. s5.1: `WWW-Authenticate: Bearer resource_metadata="<url>"` on a 401.
+Outputs (not secrets): `mcp_connector_client_id`, `mcp_identifier`. No DCR/tenant setting is managed here.
 
-Source: Auth0 MCP server docs, <https://auth0.com/docs/get-started/auth0-mcp-server> and
-<https://auth0.com/docs/get-started/auth0-mcp-server/configure-auth0-mcp.md>
-- Auth0's own hosted MCP server identifies clients by Client ID Metadata Document, not DCR, and lists Claude.ai and
-  Claude Code as supported. That page is about Auth0's server, not about our Worker as a resource server.
+**Legacy, inert, and kept on purpose**: the first iteration of this PR created `use:mcp` on the **Api** itself plus the role
+`MCP Connector` and its permission, and CI has already applied those to the **staging** tenant. The plan guard forbids deletes,
+so they stay. The Worker refuses a person token whose audience is the Api, so that scope grants nothing. Retire it in the
+follow-up with a Jon-approved removal.
 
-### Unverified (not found on the pages read; treat as open)
+**CI note**: the preview job applies this module to the STAGING tenant on the PR (creates the MCP API, scopes, client, grant).
+Production applies only after merge, on Jon's approval. **Merging deploys production api (Worker 2.31.9). Nothing in Auth0 is
+applied by an agent.**
 
-- The literal `resource_metadata="..."` header string in the MCP spec page itself (it is in RFC 9728 s5.1).
-- Which metadata URL Claude fetches (bare or path-suffixed): both are served to cover either.
-- Claude's connector OAuth callback URL(s), and whether Claude uses DCR or a fixed client: no page found (the
-  support article tried returned 404). Do not guess; confirm in Claude's connector docs or the first attempt.
-- Auth0 behaviour for DCR (enabling it, promoting clients to domain-level connections), the Resource Parameter
-  Compatibility Profile, and a default audience for MCP clients: not on the pages read. Auth0 normally needs the
-  `audience` parameter; a client sending only `resource` may need that profile or a tenant default audience.
-  This is why question 3 below cannot be settled yet.
+## Callback URLs (variable `mcp_connector_callbacks`)
 
-## Reviewer findings (PR #418)
+| URL | Client | Status | Source |
+|-----|--------|--------|--------|
+| `https://claude.ai/api/mcp/auth_callback` | Claude: claude.ai web, Desktop, mobile, Cowork | **Verified** | Claude docs, "Authentication for connectors", <https://claude.com/docs/connectors/building/authentication> |
+| `http://localhost:8787/callback` | Cursor desktop | **UNVERIFIED** | Page that `cursor.com/docs/mcp` 308-redirects to (<https://docs.grok.com/build/agents-window/mcp>, Grok Build Agents Window); not confirmed as Cursor's own current doc |
+| `https://www.cursor.com/agents/mcp/oauth/callback` | Cursor web / cloud agents | **UNVERIFIED** | same page |
+| `cursor://anysphere.cursor-mcp/oauth/callback` | older Cursor builds | **UNVERIFIED** | third-party guide (Splunk, "Connect Cursor to Splunk MCP Server"), not Cursor docs; Cursor forum reports newer builds use localhost |
 
-**Reviewer finding (open): metadata `resource`.** For the path-suffixed document RFC 9728 s3.3 expects
-`resource` = `<origin>/mcp`, while the Worker validates the bare Api audience. So an Auth0 resource-to-audience mapping
-or a change of the served `resource` is needed once Claude's real behaviour is known. Left as is on purpose.
+Not covered: **Claude Code**. It uses an ephemeral loopback port declared through a Client ID Metadata Document, and Auth0
+matches callbacks exactly, so it cannot be registered on this client. Use Claude (claude.ai / Desktop) or Cursor.
 
-- **Gate depends on Auth0 RBAC.** `hasPermission` accepts the `scope` claim as well as `permissions`, so the person
-  gate is only as tight as Auth0 RBAC on the API. Confirm RBAC is enabled (and that scopes are only granted through
-  roles) before any DCR or open signup.
-- **Wider shared gate.** The same gate also opens `/search/lookup/*` and `/search/docs/*` to a `use:mcp` person,
-  not only `/mcp`.
-- **CI applies to staging.** The preview job applies the three Terraform creates (scope, role, role permission) to the
-  STAGING tenant on the PR; production applies only after merge, on Jon's approval.
+Also verified from the Claude docs: Claude needs a `401` (it ignores `WWW-Authenticate` on a `200`); uses only the first
+`authorization_servers` entry; always sends PKCE S256; takes a client id with an optional secret in the custom-connector
+dialog (a public client works); requests `scopes_supported` unless the `401` names a `scope`; appends `offline_access`
+when the authorization server lists it.
+
+## Verified vs unverified
+
+Verified (docs read): the MCP authorization spec 2025-06-18 and RFC 9728 points in the earlier version of this document
+(metadata, `WWW-Authenticate`, RFC 8707 `resource`); Claude's callback URL, `401` requirement, PKCE, optional client secret
+and `resource` = entered URL ([source above](https://claude.com/docs/connectors/building/authentication)).
+
+**UNVERIFIED** (treat as open until the first real connect attempt):
+- Cursor's three callback URLs above, and that Cursor's static `auth` block (`CLIENT_ID`, optional `CLIENT_SECRET`, `scopes`)
+  works against Auth0 with a public client.
+- That Auth0 accepts `resource=https://api.cultpodcasts.com/mcp` (RFC 8707) as the audience. Auth0 normally wants an
+  `audience` parameter; if a client sends only `resource`, the tenant may need the Resource Parameter Compatibility Profile
+  or a default audience. Not confirmed on the Auth0 pages read. This is the likeliest first failure; the fix is an Auth0
+  tenant setting, which is Jon's apply.
+- Auth0's `custom scheme` callback (`cursor://`) acceptance for a `native` client (standard, but not tested here).
+- The `scope` Claude actually requests (it reads `scopes_supported`: `use:mcp admin`); Auth0 RBAC must grant both.
+- That Auth0 RBAC is on for the MCP API and permissions come only through roles (set in Terraform: `enforce_policies`).
+
+## Manual Auth0 steps Jon applies (nothing here is done by an agent)
+
+1. Review and merge PR #418. CI applies the module to **staging** on the PR; approve the **production** apply after merge
+   (or apply the module in your own workflow). This creates the MCP API, its two scopes, role permissions, the `mcp-connector`
+   client and its user grant. Check the plan guard output: only creates and the `MCP Connector` role description update.
+2. In the Auth0 dashboard confirm: Dynamic Client Registration is **off** (tenant setting, do not enable); the new API
+   `Cult Podcasts MCP` shows RBAC enabled and "Add Permissions in the Access Token" on.
+3. Assign the **MCP Connector** role to yourself (a user who also holds the Api `admin` role). Nobody else.
+4. If the connect attempt fails on the audience, enable the **Resource Parameter Compatibility Profile** (Tenant Settings,
+   Advanced) or set a tenant default audience of `https://api.cultpodcasts.com/mcp`. Only if needed.
+5. Read the client id from the Terraform output `mcp_connector_client_id` (not a secret). In Claude: Settings, Connectors, add a
+   custom connector with URL `https://api.cultpodcasts.com/mcp`, Advanced settings: OAuth client id = that value, secret blank.
+   In Cursor: `mcp.json` server entry with `url` and `auth: { "CLIENT_ID": "<id>", "scopes": ["use:mcp", "admin"] }`.
+6. After the first successful connect, correct any callback marked UNVERIFIED that Auth0 reports as mismatched
+   (variable `mcp_connector_callbacks`; Auth0 shows the exact redirect URI in its error).
+
+## Follow-up (not done here)
+
+- **Drop the M2M `read:mcp` client** (`auth0_client.mcp_read`, credentials, grant, role `MCP Reader`, the `read:mcp` path in
+  `mcpReadRefusal`) once the connector has worked for a while. Separate step with its own plan-guard approval.
+- Retire the legacy `use:mcp` scope and role permission on the **Api** at the same time.
+- Widen to curators via `MCP_PERSON_ALLOWED_ROLES` (see above).
+
+## Reviewer findings carried over (PR #418)
+
+- **Gate depends on Auth0 RBAC.** `hasPermission` accepts the `scope` claim as well as `permissions`, so the person gate is
+  only as tight as RBAC on the MCP API. The audience check does not depend on RBAC.
+- **Wider shared gate.** The same gate opens `/search/lookup/*` and `/search/docs/*` to a qualifying person, not only `/mcp`.
 - The metadata `authorization_servers` entry is the issuer with exactly one trailing slash, matching Auth0's
   `/.well-known/openid-configuration` `issuer` (pinned by a test).
-
-## Open questions for Jon (verbatim from Api#416)
-
-1. **Who may connect:** only Jon, or any curator?
-2. **M2M path:** keep the existing `read:mcp` M2M client alongside, or drop it once the connector works?
-3. **Client registration:** DCR enabled tenant-wide, or a fixed pre-registered client with Claude's connector callback URL(s)?
+- The earlier open item "metadata `resource`" is resolved: `resource` is now the MCP URI (`<origin>/mcp`), matching RFC 9728
+  s3.3 for the path-suffixed document and the URL a user enters in Claude. The bare well-known path serves the same document.

@@ -1,6 +1,6 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
-import { mcpReadRefusal } from "./mcpReadAccess";
+import { mcpAudience, mcpReadRefusal } from "./mcpReadAccess";
 
 /**
  * Read-only search Worker lookups for the MCP read tools (cultpodcasts/Api#359). Each route refuses
@@ -10,7 +10,7 @@ import { mcpReadRefusal } from "./mcpReadAccess";
 
 export function searchLookupRefusal(c: Auth0ActionContext): Response | null {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
-	const refusal = mcpReadRefusal(payload);
+	const refusal = mcpReadRefusal(payload, mcpAudience(c.env));
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
 	}

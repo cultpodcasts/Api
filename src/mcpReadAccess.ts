@@ -3,30 +3,71 @@ import { hasPermission } from "./hasPermission";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
- * The read-only MCP tools' caller gate (cultpodcasts/Api#359). An M2M client holding this
- * scope may call; a PERSON's token is allowed only with use:mcp (Api#416), and a person's read:mcp alone is
- * refused. The Terraform module `auth0-mcp-read` creates both. Admin and curate are not accepted.
+ * The read-only MCP tools' caller gate (cultpodcasts/Api#359, #416). Two paths:
+ *  - an M2M client holding this scope (unchanged; a later, separate step drops it once the connector has worked a while);
+ *  - a PERSON's token, which needs ALL of: the MCP audience, `use:mcp`, and one of the API roles in
+ *    `MCP_PERSON_ALLOWED_ROLES`. An ordinary API token (audience = the Api) is refused even when it carries
+ *    admin/curate, so it cannot be replayed on /mcp; a person's read:mcp alone is refused.
  */
 export const MCP_READ_PERMISSION = "read:mcp";
 
-/**
- * The permission a PERSON's token must carry to call the MCP tools (cultpodcasts/Api#416, connector sign-in).
- * M2M tokens still need read:mcp; a person's read:mcp, admin or curate do not grant access.
- */
+/** The MCP-specific permission a PERSON's token must carry (cultpodcasts/Api#416, connector sign-in). */
 export const MCP_USE_PERMISSION = "use:mcp";
+
+/**
+ * THE single widening point for who may connect as a person (Jon, 19 Dec 2026: admin to start, curate later).
+ * The token must carry at least one of these API roles (as a permission, the way `admin` / `curate` are checked
+ * everywhere else) IN ADDITION to `use:mcp`. To let curators connect: add "curate" here and add the `curate`
+ * permission to the Terraform role `MCP Connector` (module auth0-mcp-read). Nothing else changes.
+ */
+export const MCP_PERSON_ALLOWED_ROLES: readonly string[] = ["admin"];
+
+/** Path of the MCP resource under the Api origin: the canonical MCP resource URI is `<api origin>/mcp`. */
+export const MCP_RESOURCE_PATH = "/mcp";
+
+/**
+ * The audience of a person's MCP token (RFC 8707 resource = the MCP server's canonical URI): the explicit
+ * `auth0McpAudience` setting, else the Api audience plus `/mcp` (no double slash), e.g. https://api.cultpodcasts.com/mcp.
+ */
+export function mcpAudience(env: { auth0Audience?: string; auth0McpAudience?: string }): string {
+	const explicit = (env.auth0McpAudience ?? "").trim();
+	if (explicit) {
+		return explicit;
+	}
+	const api = (env.auth0Audience ?? "").trim().replace(/\/+$/, "");
+	return api ? `${api}${MCP_RESOURCE_PATH}` : "";
+}
+
+/** Paths on which a person's MCP-audience token is accepted: /mcp and the read routes its tools call. */
+export function isMcpAudiencePath(path: string): boolean {
+	const p = (path.split("?")[0] ?? path).replace(/\/+$/, "");
+	return p === MCP_RESOURCE_PATH || p.startsWith("/search/lookup/") || p.startsWith("/search/docs/");
+}
+
+function hasAudience(payload: Auth0JwtPayload, audience: string): boolean {
+	const aud = payload.aud as string | string[] | undefined;
+	return !!audience && (Array.isArray(aud) ? aud.includes(audience) : aud === audience);
+}
 
 export type McpReadRefusal = { status: 401 | 403; message: string };
 
 /** Null when the token may read; otherwise the status and message to return. */
-export function mcpReadRefusal(payload: Auth0JwtPayload | null | undefined): McpReadRefusal | null {
+export function mcpReadRefusal(payload: Auth0JwtPayload | null | undefined, mcpAudienceValue?: string): McpReadRefusal | null {
 	if (!payload) {
 		return { status: 401, message: "Unauthorised" };
 	}
 	if (!isAuth0M2mPayload(payload)) {
-		if (hasPermission(payload, MCP_USE_PERMISSION)) {
+		if (
+			hasAudience(payload, mcpAudienceValue ?? "") &&
+			hasPermission(payload, MCP_USE_PERMISSION) &&
+			MCP_PERSON_ALLOWED_ROLES.some((role) => hasPermission(payload, role))
+		) {
 			return null;
 		}
-		return { status: 403, message: `Forbidden: ${MCP_USE_PERMISSION} (person) or an M2M token with ${MCP_READ_PERMISSION} is required` };
+		return {
+			status: 403,
+			message: `Forbidden: a person needs an MCP-audience token with ${MCP_USE_PERMISSION} and one of ${MCP_PERSON_ALLOWED_ROLES.join(", ")}, or an M2M token with ${MCP_READ_PERMISSION}`
+		};
 	}
 	if (!hasPermission(payload, MCP_READ_PERMISSION)) {
 		return { status: 403, message: `Forbidden: an M2M token with ${MCP_READ_PERMISSION} is required` };

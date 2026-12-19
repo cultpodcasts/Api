@@ -30,3 +30,13 @@ output "client_secret" {
 output "api_identifier" {
   value = var.api_identifier
 }
+
+output "mcp_identifier" {
+  description = "The MCP resource's audience (not a secret)."
+  value       = auth0_resource_server.mcp.identifier
+}
+
+output "connector_client_id" {
+  description = "Client id of the fixed connector client (public PKCE client, not a secret): enter it in Claude's connector dialog and in Cursor's auth block."
+  value       = auth0_client.mcp_connector.client_id
+}

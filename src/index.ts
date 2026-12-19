@@ -20,7 +20,7 @@ import { registerBearerAuthScheme } from './openapiRouteFactory';
 import { registerOpenApiRoutes } from './registerOpenApiRoutes';
 import { Auth0Middleware } from './Auth0Middleware';
 import type { AppContext } from './AppContext';
-import { mcpReadRefusal } from './mcpReadAccess';
+import { mcpAudience, mcpReadRefusal } from './mcpReadAccess';
 import { mcpProtectedResourceMetadata, mcpWwwAuthenticate } from './mcpProtectedResource';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 
@@ -320,7 +320,7 @@ app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 // the same gate as a direct call.
 // RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.
 for (const wellKnownPath of ['/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp']) {
-	app.get(wellKnownPath, (c) => c.json(mcpProtectedResourceMetadata(c.env.auth0Issuer, c.env.auth0Audience), 200, { 'Cache-Control': 'public, max-age=300' }));
+	app.get(wellKnownPath, (c) => c.json(mcpProtectedResourceMetadata(c.env.auth0Issuer, mcpAudience(c.env)), 200, { 'Cache-Control': 'public, max-age=300' }));
 }
 
 const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
@@ -329,7 +329,7 @@ mcpApp.use('/', Auth0Middleware);
 mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
 mcpApp.post('/', async (c) => {
 	const payload = c.var.auth0("payload");
-	const refusal = mcpReadRefusal(payload);
+	const refusal = mcpReadRefusal(payload, mcpAudience(c.env));
 	if (refusal) {
 		const headers: Record<string, string> = refusal.status === 401
 			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url) }
