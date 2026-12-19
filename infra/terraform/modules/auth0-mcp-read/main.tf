@@ -88,8 +88,6 @@ resource "auth0_resource_server" "mcp" {
 
   lifecycle {
     prevent_destroy = true
-    # Scopes are managed by the auth0_resource_server_scope resources below, not inline.
-    ignore_changes = [scopes]
   }
 }
 
@@ -175,9 +173,7 @@ resource "auth0_client" "mcp_connector" {
   callbacks       = var.mcp_connector_callbacks
   is_first_party  = true
   oidc_conformant = true
-
-  # Public client: no client secret, PKCE only.
-  token_endpoint_auth_method = "none"
+  # Public client: a native app has no client secret (no auth0_client_credentials resource is declared), PKCE only.
 
   jwt_configuration {
     alg = "RS256"

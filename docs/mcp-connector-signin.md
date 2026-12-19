@@ -46,7 +46,7 @@ Added in this PR (all `prevent_destroy`, so the `--stack=auth0` plan guard rules
 | `auth0_resource_server.mcp` | A NEW Auth0 API, identifier `var.mcp_identifier` (default `https://api.cultpodcasts.com/mcp`), RBAC on, `access_token_authz` dialect, offline access on, 1 h tokens. It is not the Api. |
 | `auth0_resource_server_scope.mcp_use_mcp`, `.mcp_admin` | `use:mcp` and the mirrored `admin` on the MCP audience. |
 | `auth0_role_permission.mcp_connector_mcp_use_mcp`, `.mcp_connector_mcp_admin` | Both held by the existing role `MCP Connector` (assigned to nobody). |
-| `auth0_client.mcp_connector` | The ONE fixed client: `native`, public (`token_endpoint_auth_method = none`), PKCE, `authorization_code` + `refresh_token` (rotating, 30 d / 7 d idle), callbacks = `var.mcp_connector_callbacks`. |
+| `auth0_client.mcp_connector` | The ONE fixed client: `native`, public (native app, no secret, no credentials resource), PKCE, `authorization_code` + `refresh_token` (rotating, 30 d / 7 d idle), callbacks = `var.mcp_connector_callbacks`. |
 | `auth0_client_grant.mcp_connector` | `subject_type = user`, audience = MCP, scopes exactly `use:mcp` and `admin`. |
 
 Outputs (not secrets): `mcp_connector_client_id`, `mcp_identifier`. No DCR/tenant setting is managed here.

@@ -395,7 +395,7 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		const client = block("auth0_client", "mcp_connector");
 		expect(client).toMatch(/app_type\s*=\s*"native"/);
 		expect(client).toMatch(/grant_types\s*=\s*\["authorization_code", "refresh_token"\]/);
-		expect(client).toMatch(/token_endpoint_auth_method\s*=\s*"none"/);
+		expect(mcpReadTf).not.toMatch(/auth0_client_credentials"\s+"mcp_connector"/);
 		expect(client).toMatch(/callbacks\s*=\s*var\.mcp_connector_callbacks/);
 		const grant = block("auth0_client_grant", "mcp_connector");
 		expect(grant).toMatch(/audience\s*=\s*auth0_resource_server\.mcp\.identifier/);
