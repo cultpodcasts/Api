@@ -766,10 +766,8 @@ describe("openapi Zod schemas", () => {
 		expect(episodeUpdateResponseSchema).toBe(generated.episodeUpdateResponseSchema);
 		expect(personDtoSchema).toBe(generated.personDtoSchema);
 		expect(searchIndexerStateSchema).toBe(generated.searchIndexerStateSchema);
-		expect(Object.keys(episodeDtoSchema.shape)).toEqual([
-			...Object.keys(generated.episodeDtoSchema.shape),
-			"additionalYouTube"
-		]);
+		// contracts 0.3.x generates additionalYouTube itself; the Worker only re-describes it, so the key set is the generated one.
+		expect(Object.keys(episodeDtoSchema.shape)).toEqual(Object.keys(generated.episodeDtoSchema.shape));
 	});
 
 	it("accepts PublicEpisodeDto", () => {
@@ -1142,6 +1140,31 @@ describe("openapi Zod schemas", () => {
 		expect(episodeChangeRequestSchema.parse({}).approvalDecision).toBeUndefined();
 		expect(() => episodeChangeRequestSchema.parse({ approvalDecision: "approve" })).toThrow();
 		expect(() => episodeChangeRequestSchema.parse({ approvalDecision: "AwaitingApproval" })).toThrow();
+	});
+
+	it.each([
+		["episodeChangeRequestSchema", episodeChangeRequestSchema],
+		["newsReportChangeRequestSchema", newsReportChangeRequestSchema],
+		["tvShowEpisodeChangeRequestSchema", tvShowEpisodeChangeRequestSchema],
+		["filmChangeRequestSchema", filmChangeRequestSchema]
+	] as const)("%s keeps a boolean markUnTweeted and refuses other types (RPP #1934)", (_name, schema) => {
+		expect(schema.parse({ markUnTweeted: true }).markUnTweeted).toBe(true);
+		expect(schema.parse({ markUnTweeted: false }).markUnTweeted).toBe(false);
+		expect(schema.parse({}).markUnTweeted).toBeUndefined();
+		expect(schema.parse({ markUnTweeted: true, tweeted: false }).tweeted).toBe(false);
+		expect(() => schema.parse({ markUnTweeted: "true" })).toThrow();
+		expect(() => schema.parse({ markUnTweeted: 1 })).toThrow();
+	});
+
+	it("EpisodeUpdateResponse keeps tweetDeleteFailure and tweetPostId, omitted when null (RPP #1934)", () => {
+		const base = { tweetDeleted: false, blueskyPostDeleted: null, searchIndexerState: null };
+		const limited = episodeUpdateResponseSchema.parse({ ...base, tweetDeleteFailure: "TooManyRequests", tweetPostId: "1234567890" });
+		expect(limited.tweetDeleteFailure).toBe("TooManyRequests");
+		expect(limited.tweetPostId).toBe("1234567890");
+		expect(episodeUpdateResponseSchema.parse({ ...base, tweetDeleteFailure: "Failed" }).tweetDeleteFailure).toBe("Failed");
+		expect(episodeUpdateResponseSchema.parse(base).tweetDeleteFailure).toBeUndefined();
+		expect(() => episodeUpdateResponseSchema.parse({ ...base, tweetDeleteFailure: "Nope" })).toThrow();
+		expect(() => episodeUpdateResponseSchema.parse({ ...base, unexpected: true })).toThrow();
 	});
 
 	it("EpisodeDto carries a two-value approvalStatus, absent meaning approved (RPP #1484)", () => {

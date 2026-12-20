@@ -863,6 +863,11 @@ export const episodeChangeRequestSchema = z.object({
 	description: z.string().optional().nullable(),
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	/** Same as tweeted: true sets the legacy Bluesky posted flag; true → false deletes the Bluesky post. */
 	blueskyPosted: z.boolean().optional().nullable(),
 	/** `unBluesky: true` is a backward-compat Bluesky delete alias for `blueskyPosted: false`. */
@@ -2322,6 +2327,11 @@ const guestsChange = z.array(z.string()).optional().nullable();
 const postStatusChangeShape = {
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	blueskyPosted: z.boolean().optional().nullable(),
 	unBluesky: z.boolean().optional().nullable()
 };

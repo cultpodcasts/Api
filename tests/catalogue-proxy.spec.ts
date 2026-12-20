@@ -156,6 +156,25 @@ describe("catalogue Azure proxies", () => {
 	});
 
 	it.each([
+		["/tvshowepisode/:id", `/tvshowepisode/${id}`, updateTvShowEpisode],
+		["/film/:id", `/film/${id}`, updateFilm]
+	] as const)("PATCH %s forwards markUnTweeted and the tweetDeleteFailure / tweetPostId outcome unchanged (RPP #1934)", async (route, requestPath, handler) => {
+		const outcome = { tweetDeleted: false, tweetDeleteFailure: "TooManyRequests", tweetPostId: "99", blueskyPostDeleted: null, searchIndexerState: null };
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(outcome), { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appFor(route, "patch", handler, ["curate"]);
+		const resp = await app.request(
+			requestPath,
+			{ method: "PATCH", headers: authJsonHeaders, body: JSON.stringify({ markUnTweeted: true }) },
+			catalogueEnv()
+		);
+		expect(resp.status).toBe(202);
+		expect(await resp.json()).toEqual(outcome);
+		const [, init] = fetchMock.mock.calls[0] as unknown as [URL | string, RequestInit];
+		expect(JSON.parse(String(init.body))).toEqual({ markUnTweeted: true });
+	});
+
+	it.each([
 		["/tvshow/:identifier{.+}", `/tvshow/${id}`, getTvShow, { id, name: "Synthetic", searchTerms: "s", knownTerms: ["K"], removed: false }],
 		["/film/:identifier{.+}", `/film/${id}`, getFilm, { id, name: "Synthetic", release: "1999", guests: ["G"], subjects: [] }],
 		[
