@@ -5,6 +5,9 @@ type HomepagePayload = {
 	recentEpisodes?: Array<{ id?: string; subjects?: string[]; release?: string }>;
 };
 
+/** Max removed episode ids written to the hero-prune log line (the total is always logged). */
+export const HERO_PRUNE_LOG_ID_CAP = 50;
+
 /**
  * Every 6h: drop curated hero IDs (and pinned rails) that left the homepage week window.
  */
@@ -54,7 +57,7 @@ export async function pruneHeroCurationScheduled(env: Env): Promise<void> {
 	}
 
 	try {
-		const { state, pruned } = await heroCurationStub(env).pruneToAllowedIds(
+		const { state, pruned, removedEpisodeIds } = await heroCurationStub(env).pruneToAllowedIds(
 			allowedEpisodeIds,
 			[...allowedRailSubjects],
 			releaseDays.size
@@ -63,6 +66,12 @@ export async function pruneHeroCurationScheduled(env: Env): Promise<void> {
 			console.log(
 				`hero-prune: pruned to ${state.episodeIds.length} episodes, ${state.railSubjects.length} rails (updatedAt=${state.updatedAt})`
 			);
+			if (removedEpisodeIds.length > 0) {
+				const shown = removedEpisodeIds.slice(0, HERO_PRUNE_LOG_ID_CAP);
+				console.log(
+					`hero-prune: removed episode ids (total=${removedEpisodeIds.length}, shown=${shown.length}): ${shown.join(",")}`
+				);
+			}
 		} else {
 			console.log("hero-prune: no changes");
 		}

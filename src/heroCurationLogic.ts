@@ -197,9 +197,10 @@ export function mergePruneToAllowed(
 	allowedEpisodeIds: string[],
 	allowedRailSubjects?: string[],
 	dayCount?: number
-): { state: HeroCurationState; pruned: boolean } {
+): { state: HeroCurationState; pruned: boolean; removedEpisodeIds: string[] } {
 	const episodeAllow = new Set(allowedEpisodeIds);
 	const nextEpisodes = current.episodeIds.filter((id) => episodeAllow.has(id));
+	const removedEpisodeIds = current.episodeIds.filter((id) => !episodeAllow.has(id));
 
 	let nextRails = current.railSubjects;
 	if (allowedRailSubjects) {
@@ -221,7 +222,7 @@ export function mergePruneToAllowed(
 		nextRails.some((subject, i) => subject !== current.railSubjects[i]);
 
 	if (!pruned) {
-		return { state: current, pruned: false };
+		return { state: current, pruned: false, removedEpisodeIds };
 	}
 
 	return {
@@ -230,6 +231,7 @@ export function mergePruneToAllowed(
 			railSubjects: nextRails,
 			updatedAt: new Date().toISOString()
 		},
-		pruned: true
+		pruned: true,
+		removedEpisodeIds
 	};
 }
