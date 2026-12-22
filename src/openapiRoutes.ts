@@ -133,6 +133,8 @@ import {
 	discoveryInfoResponseSchema,
 	discoveryScheduleResponseSchema,
 	discoveryScheduleUpdateRequestSchema,
+	eliminationTermAddRequestSchema,
+	eliminationTermsResponseSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
 	neutralCulturesResponseSchema,
@@ -267,6 +269,7 @@ import { publishEpisode, publishPodcastEpisode } from "./publish";
 import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishCatalogue";
 import { publishHomepage } from "./publishHomepage";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
+import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
 import {
 	getTitleCasingRulesByLanguage,
@@ -2239,6 +2242,53 @@ export const PutDiscoveryScheduleRoute = createOpenApiRoute(putDiscoverySchedule
         responses: {
             202: { description: "Schedule updated (empty body)" },
             400: { description: "Bad request", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetEliminationTermsRoute = createOpenApiRoute(getEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "List elimination terms (admin)",
+        description: "Terms the indexer drops episodes for, lower-cased, distinct and sorted. Affects episodes at index time only.",
+        responses: {
+            200: { description: "Elimination terms", ...contentJson(eliminationTermsResponseSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PostEliminationTermsRoute = createOpenApiRoute(postEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Add one elimination term (admin)",
+        request: { body: jsonBody(eliminationTermAddRequestSchema) },
+        responses: {
+            202: { description: "Elimination term added (empty body); GET the list to read it" },
+            400: { description: "Bad request", ...contentJson(errorSchema) },
+            409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const DeleteEliminationTermsRoute = createOpenApiRoute(deleteEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Remove one elimination term (admin)",
+        description: "The term is a path segment: URL-encode it. A missing term is a no-op 202.",
+        request: { params: z.object({ term: z.string().min(1) }) },
+        responses: {
+            202: { description: "Elimination term removed (empty body)" },
+            400: { description: "Bad request", ...contentJson(errorSchema) },
+            409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }

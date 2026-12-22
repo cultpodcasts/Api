@@ -21,6 +21,7 @@ export const AzureResourcePaths = {
 	[Endpoint.pushSubscriptions]: "/api/pushsubscription",
 	[Endpoint.searchIndexer]: "/api/searchindex/run",
 	[Endpoint.discoverySchedule]: "/api/discovery-schedule",
+	[Endpoint.eliminationTerms]: "/api/elimination-terms",
 	[Endpoint.supportedLanguages]: "/api/supported-languages",
 	[Endpoint.titleCasingRules]: "/api/title-casing-rules",
 	[Endpoint.tvShow]: "/api/tvshow",
