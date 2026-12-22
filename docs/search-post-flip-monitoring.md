@@ -328,5 +328,6 @@ that doc and `AGENTS.md` keep: no deploy without Jon naming it in the conversati
 
 - [`search-shadow-soak.md`](./search-shadow-soak.md): SLOs, the shadow settings, the dashboard that goes blind.
 - `workers/search/README.md`: "Request tracing for Worker-to-D1 stalls (Api #392)", per-line field table.
+- [`search-timeout-retry-fallback.md`](./search-timeout-retry-fallback.md): timeout, retry and Azure fallback in both primary modes (RPP #2000).
 - [`search-d1-load-test.md`](./search-d1-load-test.md): load profile and `searchPrimaryEngine` background.
 - RPP `docs/search-platform/README.md` and `agent-handoff.md`: epic entry points (neither mentions post-flip monitoring).
