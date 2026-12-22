@@ -316,6 +316,19 @@ export const supportedLanguageAddRequestSchema = z.object({
 	name: z.string().min(1)
 });
 
+/**
+ * Api.Dtos.EliminationTermsResponse (RPP #1975). Hand-written until the contracts package that exports it is adopted.
+ * Lower-cased, de-duplicated, ordinal-sorted terms the indexer drops episodes for.
+ */
+export const eliminationTermsResponseSchema = z.object({
+	terms: z.array(z.string())
+});
+
+/** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
+export const eliminationTermAddRequestSchema = z.object({
+	term: z.string().min(1)
+});
+
 export const supportedLanguagesResponseSchema = z.object({
 	languages: z.array(supportedLanguageSchema),
 	isDefault: z.boolean()

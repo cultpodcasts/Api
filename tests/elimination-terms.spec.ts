@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "../src/eliminationTerms";
+import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
+
+const azureList = { terms: ["alpha", "bible study"] };
+
+describe("elimination-terms (RPP #1975, admin only)", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it.each([
+		["get", "GET", getEliminationTerms, "/elimination-terms", undefined],
+		["post", "POST", postEliminationTerms, "/elimination-terms", JSON.stringify({ term: "x term" })],
+		["delete", "DELETE", deleteEliminationTerms, "/elimination-terms/:term", undefined]
+	] as const)("%s requires admin: curate and curate:supervised get 403, missing auth 401", async (_m, method, handler, route, body) => {
+		const fetchMock = vi.fn(async () => new Response("", { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const url = route.replace(":term", "alpha");
+		const unauth = appWithAuthPayload(route, method.toLowerCase() as "get", handler, null);
+		expect((await unauth.request(url, { method, headers: { "content-type": "application/json" }, body }, testEnv())).status).toBe(401);
+		for (const permissions of [["curate"], ["curate:supervised"], ["submit"]]) {
+			const app = appWithPermissions(route, method.toLowerCase() as "get", handler, permissions);
+			const resp = await app.request(url, { method, headers: authJsonHeaders, body }, testEnv());
+			expect(resp.status).toBe(403);
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("admin GET returns { terms } with no-store", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(azureList), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/elimination-terms", "get", getEliminationTerms, ["admin"]);
+		const resp = await app.request("/elimination-terms", { method: "GET", headers: authJsonHeaders }, testEnv());
+
+		expect(resp.status).toBe(200);
+		expect(resp.headers.get("Cache-Control")).toBe("no-store");
+		expect(await resp.json()).toEqual(azureList);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(String(url)).toMatch(/\/api\/elimination-terms$/);
+		expect(init.method).toBe("GET");
+	});
+
+	it("admin POST forwards { term } and passes the 202 through with an empty body", async () => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(azureList), { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["admin"]);
+		const resp = await app.request(
+			"/elimination-terms",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ term: "Bible Study" }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(202);
+		expect(resp.headers.get("Cache-Control")).toBe("no-store");
+		expect(await resp.text()).toBe("");
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(String(url)).toMatch(/\/api\/elimination-terms$/);
+		expect(init.method).toBe("POST");
+		expect(JSON.parse(String(init.body))).toEqual({ term: "Bible Study" });
+	});
+
+	it("admin DELETE URL-encodes the term and returns an empty 202", async () => {
+		const fetchMock = vi.fn(async () => new Response("", { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/elimination-terms/:term", "delete", deleteEliminationTerms, ["admin"]);
+		const resp = await app.request(
+			`/elimination-terms/${encodeURIComponent("bible study & more?")}`,
+			{ method: "DELETE", headers: authJsonHeaders },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(202);
+		expect(await resp.text()).toBe("");
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(String(url)).toMatch(/\/api\/elimination-terms\/bible%20study%20%26%20more%3F$/);
+		expect(init.method).toBe("DELETE");
+	});
+
+	it("POST forwards Azure 400 and does not turn it into an acknowledgement", async () => {
+		const payload = { error: "Term is too short" };
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status: 400 })));
+		const app = appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["admin"]);
+		const resp = await app.request(
+			"/elimination-terms",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ term: "ab" }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual(payload);
+	});
+});

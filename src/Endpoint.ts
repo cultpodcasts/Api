@@ -16,6 +16,7 @@ export enum Endpoint {
     pushSubscriptions,
     searchIndexer,
     discoverySchedule,
+    eliminationTerms,
     supportedLanguages,
     titleCasingRules,
     tvShow,
