@@ -17,6 +17,7 @@ export enum Endpoint {
     searchIndexer,
     discoverySchedule,
     eliminationTerms,
+    xPostOrder,
     supportedLanguages,
     titleCasingRules,
     tvShow,

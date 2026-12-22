@@ -33,6 +33,7 @@ import {
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
 	GetEliminationTermsRoute,
+	GetXPostOrderRoute,
 	DeleteDiscoverySubmissionSubjectSuggestionRoute,
 	GetDiscoverySubmissionRoute,
 	GetDiscoverySubmissionsRoute,
@@ -102,6 +103,7 @@ import {
 	PostStagedSubmissionReturnRoute,
 	PostStagedSubmissionsCommitHighConfidenceRoute,
 	PostEliminationTermsRoute,
+	PutXPostOrderRoute,
 	PostSupportedLanguagesRoute,
 	PostTitleCasingRulesIgnoredSubjectRoute,
 	PostTitleCasingRulesLowerCaseTermRoute,
@@ -321,6 +323,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/elimination-terms", GetEliminationTermsRoute);
 	add("post", "/elimination-terms", PostEliminationTermsRoute);
 	add("delete", "/elimination-terms/:term", DeleteEliminationTermsRoute);
+	add("get", "/x-post-order", GetXPostOrderRoute);
+	add("put", "/x-post-order", PutXPostOrderRoute);
 	add("get", "/supported-languages", GetSupportedLanguagesRoute);
 	add("get", "/supported-languages/cultures", GetNeutralCulturesRoute);
 	add("post", "/supported-languages", PostSupportedLanguagesRoute);
