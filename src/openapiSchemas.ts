@@ -452,6 +452,11 @@ export const heroCurationResponseSchema = z.object({
 	)
 });
 
+/** GET /hero-curation/episodes query (curate). */
+export const heroCurationEpisodesResponseSchema = z.object({
+	episodeIds: z.array(z.string().uuid()).describe("Ordered hero episode UUIDs.")
+});
+
 /** GET /discovery-curation — mirrors Api.Dtos.DiscoveryResponse. */
 const discoveryResultUrlsSchema = z.object({
 	spotify: z.string().url().optional().nullable(),
