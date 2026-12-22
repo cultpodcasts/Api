@@ -348,6 +348,30 @@ export const eliminationTermAddRequestSchema = z.object({
 	term: z.string().min(1)
 });
 
+/** Api.Dtos.ContentKindDto (RPP #1990): the catalogue content kinds an X post order can reference. */
+export const xPostOrderKindSchema = z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]);
+
+/**
+ * Api.Dtos.XPostOrderResponse (RPP #1990 / #1947). Hand-written until the contracts package that exports it is adopted.
+ * The stored order, or an empty list when none was written. Entries may be stale (tweeted or aged out).
+ */
+export const xPostOrderResponseSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema,
+		rank: z.number().int()
+	})),
+	updatedUtc: z.string().datetime().optional()
+});
+
+/** Api.Dtos.XPostOrderUpdateRequest (RPP #1990): the complete ordered list, first item posts first, at most 100. */
+export const xPostOrderUpdateRequestSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema
+	})).max(100)
+});
+
 export const supportedLanguagesResponseSchema = z.object({
 	languages: z.array(supportedLanguageSchema),
 	isDefault: z.boolean()

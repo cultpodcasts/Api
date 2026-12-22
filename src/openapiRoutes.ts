@@ -136,6 +136,8 @@ import {
 	discoveryScheduleUpdateRequestSchema,
 	eliminationTermAddRequestSchema,
 	eliminationTermsResponseSchema,
+	xPostOrderResponseSchema,
+	xPostOrderUpdateRequestSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
 	neutralCulturesResponseSchema,
@@ -271,6 +273,7 @@ import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishC
 import { publishHomepage } from "./publishHomepage";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
+import { getXPostOrder, putXPostOrder } from "./xPostOrder";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
 import {
 	getTitleCasingRulesByLanguage,
@@ -2307,6 +2310,36 @@ export const DeleteEliminationTermsRoute = createOpenApiRoute(deleteEliminationT
             202: { description: "Elimination term removed (empty body)" },
             400: { description: "Bad request", ...contentJson(errorSchema) },
             409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetXPostOrderRoute = createOpenApiRoute(getXPostOrder, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Get the curator X posting order (admin)",
+        description: "The stored order of items to post to X first; an empty list when none was stored. The list may contain STALE entries (items already tweeted or aged out of the eligible set): the posting run ignores them, but PUT refuses them, so a GET, reorder, PUT round trip fails until the client strips stale ids.",
+        responses: {
+            200: { description: "Stored X posting order (possibly with stale entries)", ...contentJson(xPostOrderResponseSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PutXPostOrderRoute = createOpenApiRoute(putXPostOrder, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Replace the curator X posting order (admin)",
+        description: "Replaces the whole order; first item posts first, at most 100 items, an empty list clears it. Every id must be in the current eligible set with a matching kind, otherwise 400 and nothing is stored. Ids returned by GET may be stale and are refused: strip ineligible ids before PUT.",
+        request: { body: jsonBody(xPostOrderUpdateRequestSchema) },
+        responses: {
+            202: { description: "X posting order stored (empty body); GET it to read it" },
+            400: { description: "An id is not in the current eligible set, a kind mismatches, or more than 100 items; nothing stored", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }
