@@ -340,6 +340,7 @@ const curatePaths = [
 	"post /discovery-curation/session/include",
 	"post /discovery-curation/session/clear-votes",
 	"get /discovery-curation/session/ws",
+	"get /hero-curation/episodes",
 	"put /hero-curation",
 	"post /hero-curation/episodes",
 	"delete /hero-curation/episodes",
