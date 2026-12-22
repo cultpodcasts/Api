@@ -284,10 +284,11 @@ import {
 	postTitleCasingRulesIgnoredSubject,
 	deleteTitleCasingRulesIgnoredSubject
 } from "./titleCasingRules";
-import { appendHeroCurationEpisodes, deleteHeroCurationEpisodes, getHeroCuration, putHeroCuration } from "./heroCuration";
+import { appendHeroCurationEpisodes, deleteHeroCurationEpisodes, getHeroCuration, getHeroCurationEpisodes, putHeroCuration } from "./heroCuration";
 import {
 	appendHeroCurationEpisodesOpenApiSchema,
 	deleteHeroCurationEpisodesOpenApiSchema,
+	getHeroCurationEpisodesOpenApiSchema,
 	getHeroCurationOpenApiSchema,
 	putHeroCurationOpenApiSchema
 } from "./heroCurationOpenApi";
@@ -2524,6 +2525,11 @@ export const DeleteTitleCasingRulesIgnoredSubjectRoute = createOpenApiRoute(dele
 
 export const GetHeroCurationRoute = createOpenApiRoute(getHeroCuration, {
     schema: getHeroCurationOpenApiSchema
+});
+
+export const GetHeroCurationEpisodesRoute = createOpenApiRoute(getHeroCurationEpisodes, {
+    auth: curateAuth,
+    schema: getHeroCurationEpisodesOpenApiSchema
 });
 
 export const PutHeroCurationRoute = createOpenApiRoute(putHeroCuration, {

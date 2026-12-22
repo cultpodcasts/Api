@@ -54,6 +54,29 @@ export async function getHeroCuration(c: ActionContext): Promise<Response> {
 	}
 }
 
+/** GET /hero-curation/episodes: curate-gated list of the current hero episode ids (RPP #1947 / #1991 X ranking). */
+export async function getHeroCurationEpisodes(c: Auth0ActionContext): Promise<Response> {
+	const logCollector = new LogCollector();
+	logCollector.collectRequest(c);
+	logCollector.add({ route: "getHeroCurationEpisodes" });
+	AddResponseHeaders(c, { methods: ["GET", "PUT", "POST", "DELETE", "OPTIONS"], omitCacheControlHeader: true });
+	c.header("Cache-Control", "no-store");
+
+	const denied = requireCurate(c, logCollector);
+	if (denied) {
+		return denied;
+	}
+
+	try {
+		const state = await heroCurationStub(c.env).get();
+		logCollector.emit({ event: "hero_curation.episodes_get_ok", outcome: "success" });
+		return c.json({ episodeIds: state.episodeIds }, 200);
+	} catch {
+		logCollector.emitError({ event: "hero_curation.episodes_get_failed", outcome: "error" });
+		return c.json({ error: "Failed to load hero episodes" }, 500);
+	}
+}
+
 export async function putHeroCuration(c: Auth0ActionContext): Promise<Response> {
 	const logCollector = new LogCollector();
 	logCollector.collectRequest(c);

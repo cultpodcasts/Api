@@ -41,6 +41,7 @@ import {
 	CreateFilmRoute,
 	GetFilmRoute,
 	GetFlairsRoute,
+	GetHeroCurationEpisodesRoute,
 	GetHeroCurationRoute,
 	GetLanguagesRoute,
 	GetNeutralCulturesRoute,
@@ -338,6 +339,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("delete", "/title-casing-rules/:language/ignored-subjects/:term", DeleteTitleCasingRulesIgnoredSubjectRoute);
 	add("get", "/hero-curation", GetHeroCurationRoute);
 	add("put", "/hero-curation", PutHeroCurationRoute);
+	add("get", "/hero-curation/episodes", GetHeroCurationEpisodesRoute);
 	add("post", "/hero-curation/episodes", AppendHeroCurationEpisodesRoute);
 	add("delete", "/hero-curation/episodes", DeleteHeroCurationEpisodesRoute);
 	add("post", "/podcast/name/:name", RenamePodcastRoute);

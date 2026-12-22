@@ -73,6 +73,10 @@ Invoke-WebRequest `
 
 Challenge HTML / `cf-mitigated: challenge` = still blocked at the edge.
 
+## Read for the X post ranker (RPP #1991)
+
+`GET /hero-curation/episodes` returns `{ "episodeIds": ["<guid>", ...] }`: the current hero list from the Hero Durable Object (the same list the public `GET /hero-curation` serves the homepage). It needs permission `curate` (the same as the append POST at that path, so the Azure M2M client reads with the token it already gets), sends `Cache-Control: no-store`, and returns an empty list (never 404) when no heroes are set. Rails and `updatedAt` stay on the public `GET /hero-curation`.
+
 ## Command response
 
 `PUT /hero-curation`, `POST /hero-curation/episodes`, and `DELETE /hero-curation/episodes` change the Durable Object and return **202 with an empty body**.
