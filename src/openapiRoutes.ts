@@ -79,6 +79,7 @@ import {
 	upgradeDiscoveryCurationSessionWs
 } from "./discoveryCurationSession";
 import {
+	deleteDiscoverySubmissionSubjectSuggestion,
 	getDiscoverySubmission,
 	getDiscoverySubmissions,
 	postDiscoverySubmissionApply,
@@ -2087,6 +2088,23 @@ export const PutDiscoverySubmissionReviewRoute = createOpenApiRoute(putDiscovery
         responses: {
             202: { description: "Review saved (command outcome, not the read model; GET to rebind)", ...contentJson(discoverySubmissionCommandResponseSchema) },
             ...discoverySubmissionErrors,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const DeleteDiscoverySubmissionSubjectSuggestionRoute = createOpenApiRoute(deleteDiscoverySubmissionSubjectSuggestion, {
+    auth: discoverySuperviseAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Remove an advisory subject suggestion",
+        description: "Command. Removes one subject suggestion (`id` from GET /discovery-submissions/{id}). No body, no etag. Removing an absent suggestion is also 202. Re-GET the submission to rebind.",
+        request: { params: z.object({ id: z.string().uuid(), suggestionId: z.string().uuid() }) },
+        responses: {
+            202: { description: "Removed or already absent (empty body)" },
+            404: { description: "Unknown submission", ...contentJson(errorSchema) },
+            409: { description: "Submission is no longer reviewable (applied, applying, released, ...)", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }

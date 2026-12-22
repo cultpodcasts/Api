@@ -91,4 +91,22 @@ describe("discovery-curation status forwarding", () => {
 		expect(resp.status).not.toBe(202);
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
+
+	it("submitDiscovery forwards subjectSuggestions to Azure unchanged and passes a 400 { message } through (RPP #1995)", async () => {
+		const suggestions = [{ resultId: "550e8400-e29b-41d4-a716-446655440000", subject: "Flat Earth", reason: "The show is about it.", matchedTerms: ["flat earth", "globe"] }];
+		const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+			new Response(JSON.stringify({ message: "subject is required" }), { status: 400 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/discovery-curation", "post", submitDiscovery, ["curate", "curate:supervised"]);
+
+		const resp = await app.request(
+			"/discovery-curation",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ ids: [], resultIds: [], subjectSuggestions: suggestions }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual({ message: "subject is required" });
+		expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).subjectSuggestions).toEqual(suggestions);
+	});
 });

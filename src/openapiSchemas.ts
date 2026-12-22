@@ -280,9 +280,28 @@ const discoveryCreateDecisionFields = {
 	)
 };
 
+/** Api.Dtos.DiscoverySubjectSuggestionInputDto: an advisory subject suggestion sent with a supervised submit (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionInputSchema = z.object({
+	resultId: z.string().uuid().describe("A result in the submitted reports (accepted or not)."),
+	subject: z.string().describe("Required, non-blank, max 200 characters (trimmed)."),
+	reason: z.string().describe("Required, non-blank, max 1000 characters (trimmed)."),
+	matchedTerms: z.array(z.string()).describe("Terms matched in the source material. [] allowed; max 20, each non-blank and max 200 characters; stored trimmed and de-duplicated (case-insensitive).")
+});
+
+/** Api.Dtos.DiscoverySubjectSuggestionDto: a stored advisory subject suggestion on a held result (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionSchema = z.object({
+	id: z.string().uuid().describe("Server-assigned; used to remove the suggestion."),
+	subject: z.string(),
+	reason: z.string(),
+	matchedTerms: z.array(z.string())
+});
+
 export const discoverySubmitRequestSchema = z.object({
 	ids: z.array(z.string().uuid()),
 	resultIds: z.array(z.string().uuid()),
+	subjectSuggestions: z.array(discoverySubjectSuggestionInputSchema).optional().nullable().describe(
+		"Advisory subject suggestions; honoured only on a curate:supervised submit (ignored otherwise). Max 10 per result, 100 per submission, no duplicate subject (case-insensitive) per result. Any rule failure is 400 { message } and nothing is held."
+	),
 	...discoveryCreateDecisionFields
 });
 
@@ -459,7 +478,10 @@ const discoveryCurationItemSchema = z.object({
 	acceptProbability: z.number().optional().nullable(),
 	autoHidden: z.boolean(),
 	containsSyntheticMedia: z.boolean().optional().nullable(),
-	guests: z.array(z.string()).optional().nullable()
+	guests: z.array(z.string()).optional().nullable(),
+	subjectSuggestions: z.array(discoverySubjectSuggestionSchema).optional().nullable().describe(
+		"Advisory subjects suggested for this result by the supervised submitter (GET /discovery-submissions/{id} only; omitted when none). Never applied to subjects or subjectMatches."
+	)
 });
 
 /**
@@ -1323,7 +1345,7 @@ export const discoverySubmissionHistorySchema = z.object({
 	actorSubject: z.string().nullable().optional(),
 	action: z.enum([
 		"Submitted", "ReviewSaved", "ApplyStarted", "Applied", "PartiallyApplied", "ApplyFailed", "ApplyConflict",
-		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "StateChanged"
+		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "SubjectSuggestionRemoved", "StateChanged"
 	])
 ,
 	fromStatus: discoverySubmissionStatusSchema.nullable().optional().describe("StateChanged only: previous status."),
