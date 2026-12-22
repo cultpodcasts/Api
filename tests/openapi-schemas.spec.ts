@@ -22,6 +22,7 @@ import {
 	discoveryInfoResponseSchema,
 	discoveryScheduleResponseSchema,
 	discoverySubmitRequestSchema,
+	discoverySubjectSuggestionInputSchema,
 	discoverySubmitResponseSchema,
 	episodeChangeRequestSchema,
 	episodeDeleteBlockedSchema,
@@ -2199,5 +2200,31 @@ describe("openapi Zod schemas", () => {
 		expect(notFoundIdSchema.parse({ id: "550e8400-e29b-41d4-a716-446655440000" }).id).toBe(
 			"550e8400-e29b-41d4-a716-446655440000"
 		);
+	});
+
+	it("keeps subjectSuggestions on the supervised submit request, the detail result and the SubjectSuggestionRemoved history action (RPP #1995)", () => {
+		const id = "550e8400-e29b-41d4-a716-446655440000";
+		const input = { resultId: id, subject: "Flat Earth", reason: "The show is about it.", matchedTerms: ["flat earth"] };
+		expect(discoverySubjectSuggestionInputSchema.parse(input)).toEqual(input);
+		expect(discoverySubmitRequestSchema.parse({ ids: [id], resultIds: [id], subjectSuggestions: [input] }).subjectSuggestions).toEqual([input]);
+		expect(discoverySubmitRequestSchema.parse({ ids: [id], resultIds: [id] }).subjectSuggestions).toBeUndefined();
+		expect(() => discoverySubjectSuggestionInputSchema.parse({ ...input, matchedTerms: undefined })).toThrow();
+
+		const stored = { id, subject: "Flat Earth", reason: "The show is about it.", matchedTerms: [] as string[] };
+		const detail = discoverySubmissionDetailResponseSchema.parse({
+			id, status: "Pending", etag: "e", canReview: true, submitterSubject: "auth0|a",
+			submittedAt: "2026-10-11T09:00:00Z", submitterAcceptedResultIds: [id], itemComments: [],
+			reports: [{
+				id, discoveryBegan: "2026-10-11T08:00:00Z", state: "PendingSupervisor",
+				results: [{
+					id, released: "2026-10-11T07:00:00Z", urls: {}, subjects: [], discoverService: [],
+					enrichedTimeFromApple: false, enrichedUrlFromSpotify: false, autoHidden: false,
+					subjectSuggestions: [stored]
+				}]
+			}],
+			history: [{ at: "2026-10-11T09:00:00Z", action: "SubjectSuggestionRemoved" }]
+		});
+		expect(detail.reports[0].results[0].subjectSuggestions).toEqual([stored]);
+		expect(detail.history[0].action).toBe("SubjectSuggestionRemoved");
 	});
 });

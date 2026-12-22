@@ -212,6 +212,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"delete /discovery-submissions/{id}/subject-suggestions/{suggestionId}": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /discovery-submissions/{id}/state": {
 		kind: "authorised",
 		anyOf: ["admin"],

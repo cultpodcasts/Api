@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	deleteDiscoverySubmissionSubjectSuggestion,
 	getDiscoverySubmission,
 	getDiscoverySubmissions,
 	postDiscoverySubmissionApply,
@@ -318,5 +319,57 @@ describe("discovery-submissions proxy", () => {
 
 		expect(resp.status).toBe(status);
 		expect(await resp.json()).toEqual(body);
+	});
+
+	describe("subject suggestion removal (RPP #1995 / #1984)", () => {
+		const suggestionId = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
+		const route = "/discovery-submissions/:id/subject-suggestions/:suggestionId";
+		const url = `/discovery-submissions/${id}/subject-suggestions/${suggestionId}`;
+
+		it.each(["supervise", "admin"])("%s removes a suggestion: DELETE to Azure, empty 202, no-store", async (permission) => {
+			const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 202 }));
+			vi.stubGlobal("fetch", fetchMock);
+			const app = appWithPermissions(route, "delete", deleteDiscoverySubmissionSubjectSuggestion, [permission]);
+
+			const resp = await app.request(url, { method: "DELETE", headers: authJsonHeaders }, testEnv());
+
+			expect(resp.status).toBe(202);
+			expect(await resp.text()).toBe("");
+			expect(resp.headers.get("cache-control")).toBe("no-store");
+			const [azureUrl, init] = fetchMock.mock.calls[0];
+			expect(String(azureUrl)).toBe(`https://functions.example/api/DiscoverySubmissions/${id}/subject-suggestions/${suggestionId}`);
+			expect(init?.method).toBe("DELETE");
+			expect(init?.body ?? undefined).toBeUndefined();
+		});
+
+		it("URL-encodes the ids", async () => {
+			const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(null, { status: 202 }));
+			vi.stubGlobal("fetch", fetchMock);
+			const app = appWithPermissions(route, "delete", deleteDiscoverySubmissionSubjectSuggestion, ["supervise"]);
+
+			await app.request(`/discovery-submissions/${id}/subject-suggestions/${encodeURIComponent("a/b c")}`, { method: "DELETE", headers: authJsonHeaders }, testEnv());
+
+			expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/subject-suggestions\/a%2Fb%20c$/);
+		});
+
+		it.each(["curate", "curate:supervised"])("refuses %s without calling Azure", async (permission) => {
+			const fetchMock = stubAzure(202, {});
+			const app = appWithPermissions(route, "delete", deleteDiscoverySubmissionSubjectSuggestion, [permission]);
+
+			const resp = await app.request(url, { method: "DELETE", headers: authJsonHeaders }, testEnv());
+
+			expect(resp.status).toBe(403);
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+
+		it.each([403, 404, 409])("passes Azure %i through, never as an acknowledgement", async (status) => {
+			stubAzure(status, { message: "nope" });
+			const app = appWithPermissions(route, "delete", deleteDiscoverySubmissionSubjectSuggestion, ["supervise"]);
+
+			const resp = await app.request(url, { method: "DELETE", headers: authJsonHeaders }, testEnv());
+
+			expect(resp.status).toBe(status);
+			expect(await resp.json()).toEqual({ message: "nope" });
+		});
 	});
 });
