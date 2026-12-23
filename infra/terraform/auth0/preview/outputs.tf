@@ -38,3 +38,12 @@ output "mcp_read_client_secret" {
   value     = module.mcp_read.client_secret
   sensitive = true
 }
+
+# MCP connector sign-in (cultpodcasts/Api#416). Neither is a secret: the connector is a public PKCE client.
+output "mcp_connector_client_id" {
+  value = module.mcp_read.connector_client_id
+}
+
+output "mcp_identifier" {
+  value = module.mcp_read.mcp_identifier
+}

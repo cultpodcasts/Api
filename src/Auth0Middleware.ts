@@ -4,6 +4,7 @@ import { AppContext } from "./AppContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { Context, Next } from "hono";
 import { LogCollector } from "./LogCollector";
+import { isMcpAudiencePath, mcpAudience } from "./mcpReadAccess";
 
 /**
  * Query-string `access_token` is only for the discovery curation WebSocket upgrade
@@ -44,9 +45,24 @@ export const Auth0Middleware = createMiddleware<AppContext>(async (c: Context<Ap
 			? authorization.slice(bearer.length)
 			: queryToken || undefined;
 	if (token) {
-		const result = await parseJwt(token, c.env.auth0Issuer, c.env.auth0Audience);
+		// A person's MCP-audience token (Api#416) is accepted ONLY on the MCP read paths; every other route validates the
+		// Api audience alone, so an MCP token (which carries admin as a mirrored permission) cannot reach them.
+		const mcpAud = isMcpAudiencePath(c.req.path) ? mcpAudience(c.env) : "";
+		// parseJwt takes one audience, so the MCP audience is a second attempt, made only when the Api audience did not match.
+		let result = await parseJwt(token, c.env.auth0Issuer, c.env.auth0Audience);
+		let viaMcpAudience = false;
+		if (!result.valid && mcpAud) {
+			result = await parseJwt(token, c.env.auth0Issuer, mcpAud);
+			viaMcpAudience = result.valid;
+		}
 		if (result.valid) {
-			c.set("auth0", (_payload) => result.payload as Auth0JwtPayload);
+			const claims = result.payload as Auth0JwtPayload;
+			// An MCP-audience token must not satisfy any other route's permission check: hide its permissions/scope from
+			// everything but the MCP read gate (mcpReadRefusal reads mcpPermissions).
+			const payload: Auth0JwtPayload = viaMcpAudience
+				? { ...claims, mcpAudienceToken: true, mcpPermissions: Array.isArray(claims.permissions) ? claims.permissions : [], permissions: [], scope: "" }
+				: claims;
+			c.set("auth0", (_payload) => payload);
 		} else {
 			logCollector.emitError({ event: "auth0.jwt_invalid", outcome: "unauthorised" });
 		}

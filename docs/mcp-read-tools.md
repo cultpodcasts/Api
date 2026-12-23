@@ -12,6 +12,9 @@ applied, no token carries `read:mcp`, so every call is refused with `403`. Missi
 client without `read:mcp`: `403`. Admin and curate do not grant access. The endpoint never stores or
 mints credentials.
 
+Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND the admin role, protected-resource metadata, `WWW-Authenticate`, one fixed Auth0 client for Claude and Cursor) is described in
+[mcp-connector-signin.md](mcp-connector-signin.md) (Api#416); the paragraph above describes the M2M path.
+
 ## Methods
 
 | Method | Purpose |
@@ -48,9 +51,9 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
 - A body declared larger than 64 KiB (`Content-Length`) is refused with `413` before it is parsed.
 - A request to `/mcp` that carries an `Origin` header is refused with `403`, on every method and before the
-  token is read (Api#364; the spec requires servers to validate `Origin`). The only caller is a
-  non-browser M2M client, which sends none, so no origin is allowed. A browser client would need an
-  allow-list added in `src/mcpOrigin.ts`.
+  token is read (Api#364; the spec requires servers to validate `Origin`). The callers are non-browser
+  clients (the M2M client and the connector sign-in), expected to send none, so no origin is allowed.
+  A browser client would need an allow-list added in `src/mcpOrigin.ts`.
 - Each `tools/call` is dispatched through the same Worker with the caller's token, so the read route
   verifies the JWT a second time (one extra parse and log line per call). This is deliberate: it keeps
   the route's own gate in force without a trusted internal header.

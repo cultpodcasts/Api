@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseJsonc } from "./jsonc";
 // @ts-ignore - plain .mjs CLI helpers
 import { AUTH0_PROTECTED_RESOURCE_TYPES, findCreates, findForbiddenChanges, findForgets, parseArgs, STACKS } from "../infra/terraform/scripts/plan-guard.mjs";
 // @ts-ignore - plain .mjs CLI helpers
@@ -332,10 +333,28 @@ describe("Auth0 stack workflow", () => {
 });
 
 describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", () => {
+	// In declaration order in modules/auth0-mcp-read/main.tf.
 	const MCP_RESOURCES = [
 		["auth0_resource_server_scope", "read_mcp"],
 		["auth0_role", "mcp_reader"],
 		["auth0_role_permission", "mcp_reader_read_mcp"],
+		["auth0_resource_server_scope", "use_mcp"],
+		["auth0_resource_server", "mcp"],
+		["auth0_resource_server_scope", "mcp_use_mcp"],
+		["auth0_resource_server_scope", "mcp_admin"],
+		["auth0_role", "mcp_connector"],
+		["auth0_role_permission", "mcp_connector_use_mcp"],
+		["auth0_role_permission", "mcp_connector_mcp_use_mcp"],
+		["auth0_role_permission", "mcp_connector_mcp_admin"],
+		["auth0_client", "mcp_connector"],
+		["auth0_client_credentials", "mcp_connector"],
+		["auth0_client_grant", "mcp_connector"],
+		["auth0_resource_server", "mcp_preview_host"],
+		["auth0_resource_server_scope", "preview_host_use_mcp"],
+		["auth0_resource_server_scope", "preview_host_admin"],
+		["auth0_role_permission", "preview_host_use_mcp"],
+		["auth0_role_permission", "preview_host_admin"],
+		["auth0_client_grant", "mcp_connector_preview_host"],
 		["auth0_client", "mcp_read"],
 		["auth0_client_credentials", "mcp_read"],
 		["auth0_client_grant", "mcp_read"]
@@ -347,13 +366,28 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		return mcpReadTf.slice(start, next === -1 ? undefined : next);
 	};
 
-	it("declares exactly six resources, all prevent_destroy, and no auth0_resource_server", () => {
+	it("declares exactly these resources, all prevent_destroy, and the only auth0_resource_server is the new MCP audience (never the Api)", () => {
 		const declared = [...mcpReadTf.matchAll(/^resource "([a-z0-9_]+)" "([a-z0-9_]+)"/gm)].map((m) => [m[1], m[2]]);
 		expect(declared).toEqual(MCP_RESOURCES);
 		for (const [type, name] of MCP_RESOURCES) {
-			expect(block(type, name), `${type}.${name}`).toMatch(/lifecycle\s*\{\s*prevent_destroy\s*=\s*true\s*\}/);
+			expect(block(type, name), `${type}.${name}`).toMatch(/lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/);
 		}
-		expect(mcpReadTf).not.toMatch(/(resource|data) "auth0_resource_server"\s/);
+		expect([...mcpReadTf.matchAll(/(resource|data) "auth0_resource_server"\s+"([a-z_]+)"/g)].map((m) => m[2])).toEqual(["mcp", "mcp_preview_host"]);
+		expect(block("auth0_resource_server", "mcp")).toMatch(/identifier\s*=\s*local\.mcp_identifier/);
+		expect(mcpReadTf).toMatch(/mcp_identifier\s*=\s*coalesce\(var\.mcp_identifier, "\$\{trimsuffix\(var\.api_identifier, "\/"\)\}\/mcp"\)/);
+	});
+
+	it("the api-preview MCP API is staging only: every resource is counted off the preview variable, which only the preview root sets", () => {
+		for (const [type, name] of MCP_RESOURCES.filter(([, n]) => n.includes("preview_host"))) {
+			expect(block(type, name), name).toMatch(/count\s*=\s*local\.preview_host_count/);
+		}
+		expect(mcpReadTf).toMatch(/preview_host_count\s*=\s*var\.preview_host_mcp_identifier == null \? 0 : 1/);
+		expect(mcpReadTf).toMatch(/variable "preview_host_mcp_identifier"\s*\{[\s\S]*?default\s*=\s*null/);
+		expect(readTf("infra/terraform/auth0/production")).not.toMatch(/preview_host_mcp_identifier|api-preview\.cultpodcasts\.com\/mcp/);
+		const identifier = readTf("infra/terraform/auth0/preview").match(/preview_host_mcp_identifier\s*=\s*"([^"]+)"/)![1];
+		const wrangler = parseJsonc(readFileSync(resolve(root, "wrangler.jsonc"), "utf8")) as any;
+		expect(wrangler.env.preview.vars.auth0McpAudience).toBe(identifier);
+		expect(wrangler.vars?.auth0McpAudience).toBeUndefined();
 	});
 
 	it("the permission is read:mcp, the client is M2M and the grant names exactly [read:mcp]", () => {
@@ -361,7 +395,7 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		// Pin the actual permission strings (comments stripped), not a substring over prose.
 		const code = mcpReadTf.replace(/^\s*#.*$/gm, "").replace(/^resource "[^"]+" "[^"]+"/gm, "resource");
 		const permissionLiterals = [...code.matchAll(/"((?:read|write|curate|admin)[a-z:_-]*)"/g)].map((m) => m[1]);
-		expect(permissionLiterals.every((v) => v === "read:mcp"), JSON.stringify(permissionLiterals)).toBe(true);
+		expect(permissionLiterals.every((v) => v === "read:mcp" || v === "use:mcp" || v === "admin"), JSON.stringify(permissionLiterals)).toBe(true);
 		const client = block("auth0_client", "mcp_read");
 		expect(client).toMatch(/app_type\s*=\s*"non_interactive"/);
 		expect(client).toMatch(/grant_types\s*=\s*\["client_credentials"\]/);
@@ -369,6 +403,32 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		expect(grant).toMatch(/scopes\s*=\s*\[auth0_resource_server_scope\.read_mcp\.scope\]/);
 		expect(grant).toMatch(/subject_type\s*=\s*"client"/);
 		expect(grant).not.toMatch(/allow_all_scopes/);
+	});
+
+	it("use:mcp (a person's permission, Api#416) has its own scope and role, and the M2M grant still names only read:mcp", () => {
+		expect(block("auth0_resource_server_scope", "use_mcp")).toMatch(/scope\s*=\s*local\.use_permission/);
+		expect(mcpReadTf).toMatch(/use_permission\s*=\s*"use:mcp"/);
+		expect(block("auth0_role_permission", "mcp_connector_use_mcp")).toMatch(/permission\s*=\s*auth0_resource_server_scope\.use_mcp\.scope/);
+		expect(block("auth0_client_grant", "mcp_read").match(/scopes\s*=\s*\[[^\]]*\]/)![0]).not.toMatch(/use_mcp/);
+	});
+
+	it("connector sign-in (Api#416): one fixed public PKCE client, user grant of exactly use:mcp + admin on the MCP audience, no DCR, callbacks are a documented variable", () => {
+		const client = block("auth0_client", "mcp_connector");
+		expect(client).toMatch(/app_type\s*=\s*"native"/);
+		expect(client).toMatch(/grant_types\s*=\s*\["authorization_code", "refresh_token"\]/);
+		expect(block("auth0_client_credentials", "mcp_connector")).toMatch(/authentication_method\s*=\s*"none"/);
+		expect(client).toMatch(/allowed_logout_urls\s*=\s*\[\]/);
+		expect(client).toMatch(/web_origins\s*=\s*\[\]/);
+		expect(client).toMatch(/allowed_origins\s*=\s*\[\]/);
+		expect(client).toMatch(/callbacks\s*=\s*var\.mcp_connector_callbacks/);
+		const grant = block("auth0_client_grant", "mcp_connector");
+		expect(grant).toMatch(/audience\s*=\s*auth0_resource_server\.mcp\.identifier/);
+		expect(grant).toMatch(/subject_type\s*=\s*"user"/);
+		expect(grant).toMatch(/scopes\s*=\s*\[auth0_resource_server_scope\.mcp_use_mcp\.scope, auth0_resource_server_scope\.mcp_admin\.scope\]/);
+		expect(grant).not.toMatch(/allow_all_scopes/);
+		expect(mcpReadTf).not.toMatch(/auth0_tenant|auth0_connection|enable_dynamic_client_registration|oidc_dynamic_client_registration/i);
+		expect(mcpReadTf).toMatch(/https:\/\/claude\.ai\/api\/mcp\/auth_callback/);
+		expect(mcpReadTf).toMatch(/UNVERIFIED[\s\S]*cursor:\/\/anysphere\.cursor-mcp\/oauth\/callback/);
 	});
 
 	it("the role is assigned to nobody and the secret is only a sensitive output (module and both roots)", () => {

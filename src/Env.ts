@@ -31,6 +31,8 @@ export type Env = {
 	MCP_RATE_LIMITER?: RateLimit;
 	auth0Issuer: string;
 	auth0Audience: string;
+	/** Optional audience of a person's MCP token (Api#416); default `<auth0Audience>/mcp` (mcpAudience in mcpReadAccess.ts). */
+	auth0McpAudience?: string;
 	auth0ClientId: string;
 	/**
 	 * Worker secrets for Microsoft Entra app tokens on the machine writer routes

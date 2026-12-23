@@ -4,6 +4,9 @@ module "mcp_read" {
 
   api_identifier = var.api_identifier
 
+  # STAGING only: api-preview's own MCP API (Api#416). Must equal auth0McpAudience under env.preview in wrangler.jsonc.
+  preview_host_mcp_identifier = "https://api-preview.cultpodcasts.com/mcp"
+
   # Both modules add a scope to the same Auth0 API: serialise the writes so the first apply cannot race.
   depends_on = [module.search_index_writer]
 }

@@ -153,13 +153,13 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	},
 	"get /search/lookup/episode/{service}/{id}": {
 		kind: "authorised",
-		anyOf: ["read:mcp"],
+		anyOf: ["read:mcp", "use:mcp"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
 	"get /search/docs/{id}": {
 		kind: "authorised",
-		anyOf: ["read:mcp"],
+		anyOf: ["read:mcp", "use:mcp"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
