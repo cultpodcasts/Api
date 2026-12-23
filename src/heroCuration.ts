@@ -2,6 +2,7 @@ import { AddResponseHeaders } from "./AddResponseHeaders";
 import { ActionContext } from "./ActionContext";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
+import { ENTRA_HERO_CURATION_WRITE_ROLE } from "./entraWriterRoles";
 import { hasPermission } from "./hasPermission";
 import { formatCurateAuthzClaims } from "./jwtAuthzLog";
 import { LogCollector } from "./LogCollector";
@@ -12,7 +13,15 @@ import {
 } from "./openapiSchemas";
 import { heroCurationStub } from "./HeroCurationDurableObject";
 
-function requireCurate(c: Auth0ActionContext, logCollector: LogCollector): Response | null {
+/** `allowEntraWriter`: only the two `/hero-curation/episodes` routes the Functions call (RPP #1918). */
+function requireCurate(
+	c: Auth0ActionContext,
+	logCollector: LogCollector,
+	{ allowEntraWriter = false } = {}
+): Response | null {
+	if (allowEntraWriter && c.var.entraWriterRole === ENTRA_HERO_CURATION_WRITE_ROLE) {
+		return null;
+	}
 	const auth0Payload: Auth0JwtPayload = c.var.auth0("payload");
 	if (!auth0Payload) {
 		logCollector.addMessage(
@@ -62,7 +71,7 @@ export async function getHeroCurationEpisodes(c: Auth0ActionContext): Promise<Re
 	AddResponseHeaders(c, { methods: ["GET", "PUT", "POST", "DELETE", "OPTIONS"], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
 
-	const denied = requireCurate(c, logCollector);
+	const denied = requireCurate(c, logCollector, { allowEntraWriter: true });
 	if (denied) {
 		return denied;
 	}
@@ -131,7 +140,7 @@ export async function appendHeroCurationEpisodes(c: Auth0ActionContext): Promise
 	logCollector.add({ route: "appendHeroCurationEpisodes" });
 	AddResponseHeaders(c, { methods: ["GET", "PUT", "POST", "DELETE", "OPTIONS"] });
 
-	const denied = requireCurate(c, logCollector);
+	const denied = requireCurate(c, logCollector, { allowEntraWriter: true });
 	if (denied) {
 		return denied;
 	}
