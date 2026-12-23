@@ -14,7 +14,8 @@ machine-to-machine token. No secret is created anywhere. Auth0 tokens keep worki
 The token must be signed by the tenant and have `iss` = `https://login.microsoftonline.com/{tenantId}/v2.0`,
 `aud` = the app registration's client id, `tid` = the tenant id, `azp` = the managed identity's client id, and the
 route's role in `roles`. A token that fails a check is 401; a valid token without the role is 403. On every other
-route an Entra token is refused like any token Auth0 did not issue.
+route an Entra token is refused like any token Auth0 did not issue. A developer's own token is accepted on one route:
+see [Console sign-in](#console-sign-in-index-submiturl).
 
 Entra acceptance is **off** unless all three Worker secrets (`entraTenantId`, `entraAudience`, `entraWriterClientId`)
 are set; without them the Worker deploys and runs as before. Code: `src/entraToken.ts`, `src/entraWriterAuth.ts`.
@@ -235,6 +236,79 @@ app setting (`entra__ManagedIdentityClientId`) comes from the bicep, not from yo
 6. **Merge [cultpodcasts/RedditPodcastPoster#2016](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2016).**
    It changes `Infrastructure/**`, so the deploy on `main` provisions and sets `entra__Scope`: this is the switch to
    Entra. Then check [Verification](#verification).
+
+## Console sign-in (Index, SubmitUrl)
+
+[cultpodcasts/RedditPodcastPoster#2023](https://github.com/cultpodcasts/RedditPodcastPoster/issues/2023). The `Index` and
+`SubmitUrl` consoles promote hero episodes with the developer's own Azure CLI token
+([RedditPodcastPoster#2025](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2025)). No secret is stored.
+
+The Worker accepts that token on **`POST /hero-curation/episodes` only**, and only when all of these hold: the three
+secrets above are set, the Worker secret `entraConsoleClientId` is set, `azp` equals it, `scp` contains
+`access_as_user`, `roles` contains `HeroCuration.Write`, and `iss` / `aud` / `tid` pass as above. The log line
+`entra.accepted` then ends `caller=console`. The managed identity is unaffected.
+
+The registration from [block 1](#block-1-create-or-complete-the-registration) must exist. Then, once:
+
+### 1. Entra admin centre (https://entra.microsoft.com)
+
+1. **App registrations** > **All applications** > `cultpodcasts-api-worker` > **Expose an API** > **Add a scope**.
+   Scope name `access_as_user`; who can consent **Admins only**; admin consent display name
+   `Promote hero episodes from a console`; the same as description; state **Enabled** > **Add scope**.
+2. Same page, **Add a client application**. Client ID `04b07795-8ddb-461a-bbee-02f9e1bf7b46` (the Microsoft Azure CLI),
+   tick the `.../access_as_user` scope > **Add application**.
+3. Same registration > **App roles** > `HeroCuration.Write` > **Allowed member types** = **Both (Users/Groups +
+   Applications)** > **Apply**. Leave `SearchIndex.Write` as it is.
+4. **Enterprise applications** > `cultpodcasts-api-worker` > **Users and groups** > **Add user/group** > pick your own
+   account > role `HeroCuration.Write` > **Assign**.
+
+### 2. Cloudflare: the Worker secret
+
+After this change is merged and the `api` Worker has deployed, in your clone of cultpodcasts/Api:
+
+```powershell
+. {
+    if (-not (Test-Path wrangler.jsonc) -or -not (Test-Path node_modules)) { throw 'Stopped: Set-Location to your clone of cultpodcasts/Api, after npm ci.' }
+    '04b07795-8ddb-461a-bbee-02f9e1bf7b46' | npx wrangler secret put entraConsoleClientId --env=
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: setting entraConsoleClientId failed.' }
+    npx wrangler secret list --env=
+}
+```
+
+The list must show `entraTenantId`, `entraAudience`, `entraWriterClientId` and `entraConsoleClientId`. If the first
+three are missing, run blocks 2 and 3.
+
+### 3. Your machine: sign in and configure the consoles
+
+In your clone of cultpodcasts/RedditPodcastPoster, on a build that contains #2025. `Index` and `SubmitUrl` share one
+user-secrets store, so this is done once.
+
+```powershell
+. {
+    if (-not (Test-Path Console-Apps/Index/Index.csproj)) { throw 'Stopped: Set-Location to your clone of cultpodcasts/RedditPodcastPoster.' }
+    az login
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: az login failed.' }
+    $tenantId = az account show --query tenantId -o tsv
+    $appId = az ad app list --display-name cultpodcasts-api-worker --query '[0].appId' -o tsv
+    if (-not $tenantId -or -not $appId) { throw 'Stopped: no tenant or app registration found. Is this the Cult Podcasts tenant?' }
+    dotnet user-secrets set 'entra:Scope' "api://$appId/.default" --project Console-Apps/Index
+    dotnet user-secrets set 'entra:TenantId' $tenantId --project Console-Apps/Index
+    dotnet user-secrets remove 'auth0client:ClientId' --project Console-Apps/Index
+    dotnet user-secrets remove 'auth0client:ClientSecret' --project Console-Apps/Index
+}
+```
+
+Keep `auth0client:Domain` and `auth0client:Audience`: the consoles' search writes still use them. If you run the
+published executables, republish them (`publish-console-apps.ps1`).
+
+### 4. Check
+
+Run `Index` or `SubmitUrl` on something that promotes a hero episode. The api Worker's logs show `entra.accepted` with
+`role=HeroCuration.Write POST /hero-curation/episodes caller=console`, then `hero_curation.append_ok`. A 401 with
+`reason=azp` means `entraConsoleClientId` is unset or wrong; `reason=scp` the scope is missing; `entra.forbidden` the
+role is not assigned to you (sign in again after assigning it).
+
+To switch the console path off: `npx wrangler secret delete entraConsoleClientId --env=`.
 
 ## Rollback
 

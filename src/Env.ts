@@ -43,6 +43,11 @@ export type Env = {
 	entraTenantId?: string;
 	entraAudience?: string;
 	entraWriterClientId?: string;
+	/**
+	 * Optional: the client a developer signs in with (the Azure CLI) to append hero episodes from a console
+	 * (cultpodcasts/RedditPodcastPoster#2023). Unset means no person's Entra token is accepted.
+	 */
+	entraConsoleClientId?: string;
 	apihost: string;
 	apikey: string;
 	/** Azure Functions origin only (`https://api-infra.azurewebsites.net`). Paths live in `AzureResourcePaths`. */
