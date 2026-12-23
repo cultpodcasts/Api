@@ -212,6 +212,27 @@ describe("POST /mcp tools/call with a person's token (Api#416)", () => {
 	});
 });
 
+describe("person tokens meet the /mcp Origin refusal and rate limit (Api#364)", () => {
+	const limiter = (success: boolean) => ({ limit: vi.fn(async (_options: { key: string }) => ({ success })) });
+	const env = (rate: ReturnType<typeof limiter>) => testEnv({ MCP_RATE_LIMITER: rate as never });
+
+	it("refuses a connector sign-in that sends an Origin header, even with a qualifying person token", async () => {
+		const request = mcp("person-admin-use");
+		request.headers.set("Origin", "https://claude.ai");
+		const rate = limiter(true);
+		expect((await worker.fetch(request, env(rate))).status).toBe(403);
+		expect(rate.limit).not.toHaveBeenCalled();
+	});
+
+	it("rate limits a qualifying person on the connector client's counter", async () => {
+		const rate = limiter(false);
+		const resp = await worker.fetch(mcp("person-admin-use"), env(rate));
+		expect(resp.status).toBe(429);
+		expect(resp.headers.get("Retry-After")).toBe("60");
+		expect(rate.limit).toHaveBeenCalledWith({ key: "mcp:claude" });
+	});
+});
+
 describe("metadata authorization server matches the Auth0 issuer exactly", () => {
 	it("keeps exactly one trailing slash (Auth0's openid-configuration issuer ends with a slash) whether or not the config has it", async () => {
 		const { mcpProtectedResourceMetadata } = await import("../src/mcpProtectedResource");

@@ -40,6 +40,13 @@ himself, instead of the read tools being reachable only with an M2M client secre
   connect, add `"curate"` there **and** add a `curate` scope and role permission on the MCP resource server in the
   Terraform module `auth0-mcp-read` (see the comment on `auth0_resource_server_scope.mcp_admin`). A test pins the set.
 
+Two `/mcp` protections from Api#364 ([mcp-read-tools.md](mcp-read-tools.md)) apply to a person too:
+
+- **Any `Origin` header is `403`**, before the token is read. Claude and Cursor are expected to send none from their MCP
+  client; this is **UNVERIFIED**. If the first staging connect fails with `403 Forbidden: Origin not allowed`, add the exact
+  origin to an allow-list in `src/mcpOrigin.ts`.
+- **Rate limit per Auth0 client (`azp`)**: everyone signing in through the one fixed client shares one counter.
+
 An MCP-audience token cannot carry the Api's own permissions, so the API role is **mirrored** as a permission on the MCP
 resource server (`admin`), granted by the `MCP Connector` role. That role is assigned by hand to people who already hold
 the admin role on the Api; nothing in Terraform ties the two together, so the discipline is Jon's.
@@ -67,7 +74,7 @@ so they stay. The Worker refuses a person token whose audience is the Api, so th
 follow-up with a Jon-approved removal.
 
 **CI note**: the preview job applies this module to the STAGING tenant from the PR head on every push. Production applies only after
-merge, on Jon's approval. **Merging deploys production api (Worker 2.31.9). Nothing in Auth0 is applied by an agent.**
+merge, on Jon's approval. **Merging deploys production api (Worker 2.43.0). Nothing in Auth0 is applied by an agent.**
 
 **Staging drift note**: staging has been applied from the PR head (MCP API, scopes, role permissions, client, user grant, and the
 legacy scope). Every resource is `prevent_destroy` and the plan guard forbids deletes, so if this PR is abandoned or reworked
@@ -114,6 +121,7 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
   or a default audience. Not confirmed on the Auth0 pages read. This is the likeliest first failure; the fix is an Auth0
   tenant setting, which is Jon's apply.
 - Auth0's `custom scheme` callback (`cursor://`) acceptance for a `native` client (standard, but not tested here).
+- That Claude and Cursor send no `Origin` header on `/mcp` (the Worker refuses any).
 - The `scope` Claude actually requests (it reads `scopes_supported`: `use:mcp admin`); Auth0 RBAC must grant both.
 - That Auth0 RBAC is on for the MCP API and permissions come only through roles (set in Terraform: `enforce_policies`).
 

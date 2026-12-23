@@ -11,6 +11,7 @@ import {
 	subjectMatchDtoSchema
 } from "@cultpodcasts/contracts/zod";
 import { CatalogueParentKind } from "./catalogueParentKind";
+import { SearchEngine } from "./searchEngine";
 import { DiscoverySubmitOutcomeState } from "./discoverySubmitOutcomeState";
 import { streamingServiceKeys } from "../tests/fixtures/streaming-submit-contract";
 
@@ -280,9 +281,28 @@ const discoveryCreateDecisionFields = {
 	)
 };
 
+/** Api.Dtos.DiscoverySubjectSuggestionInputDto: an advisory subject suggestion sent with a supervised submit (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionInputSchema = z.object({
+	resultId: z.string().uuid().describe("A result in the submitted reports (accepted or not)."),
+	subject: z.string().describe("Required, non-blank, max 200 characters (trimmed)."),
+	reason: z.string().describe("Required, non-blank, max 1000 characters (trimmed)."),
+	matchedTerms: z.array(z.string()).describe("Terms matched in the source material. [] allowed; max 20, each non-blank and max 200 characters; stored trimmed and de-duplicated (case-insensitive).")
+});
+
+/** Api.Dtos.DiscoverySubjectSuggestionDto: a stored advisory subject suggestion on a held result (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionSchema = z.object({
+	id: z.string().uuid().describe("Server-assigned; used to remove the suggestion."),
+	subject: z.string(),
+	reason: z.string(),
+	matchedTerms: z.array(z.string())
+});
+
 export const discoverySubmitRequestSchema = z.object({
 	ids: z.array(z.string().uuid()),
 	resultIds: z.array(z.string().uuid()),
+	subjectSuggestions: z.array(discoverySubjectSuggestionInputSchema).optional().nullable().describe(
+		"Advisory subject suggestions; honoured only on a curate:supervised submit (ignored otherwise). Max 10 per result, 100 per submission, no duplicate subject (case-insensitive) per result. Any rule failure is 400 { message } and nothing is held."
+	),
 	...discoveryCreateDecisionFields
 });
 
@@ -314,6 +334,43 @@ const supportedLanguageSchema = z.object({
 
 export const supportedLanguageAddRequestSchema = z.object({
 	name: z.string().min(1)
+});
+
+/**
+ * Api.Dtos.EliminationTermsResponse (RPP #1975). Hand-written until the contracts package that exports it is adopted.
+ * Lower-cased, de-duplicated, ordinal-sorted terms the indexer drops episodes for.
+ */
+export const eliminationTermsResponseSchema = z.object({
+	terms: z.array(z.string())
+});
+
+/** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
+export const eliminationTermAddRequestSchema = z.object({
+	term: z.string().min(1)
+});
+
+/** Api.Dtos.ContentKindDto (RPP #1990): the catalogue content kinds an X post order can reference. */
+export const xPostOrderKindSchema = z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]);
+
+/**
+ * Api.Dtos.XPostOrderResponse (RPP #1990 / #1947). Hand-written until the contracts package that exports it is adopted.
+ * The stored order, or an empty list when none was written. Entries may be stale (tweeted or aged out).
+ */
+export const xPostOrderResponseSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema,
+		rank: z.number().int()
+	})),
+	updatedUtc: z.string().datetime().optional()
+});
+
+/** Api.Dtos.XPostOrderUpdateRequest (RPP #1990): the complete ordered list, first item posts first, at most 100. */
+export const xPostOrderUpdateRequestSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema
+	})).max(100)
 });
 
 export const supportedLanguagesResponseSchema = z.object({
@@ -396,6 +453,11 @@ export const heroCurationResponseSchema = z.object({
 	)
 });
 
+/** GET /hero-curation/episodes query (curate). */
+export const heroCurationEpisodesResponseSchema = z.object({
+	episodeIds: z.array(z.string().uuid()).describe("Ordered hero episode UUIDs.")
+});
+
 /** GET /discovery-curation — mirrors Api.Dtos.DiscoveryResponse. */
 const discoveryResultUrlsSchema = z.object({
 	spotify: z.string().url().optional().nullable(),
@@ -446,7 +508,10 @@ const discoveryCurationItemSchema = z.object({
 	acceptProbability: z.number().optional().nullable(),
 	autoHidden: z.boolean(),
 	containsSyntheticMedia: z.boolean().optional().nullable(),
-	guests: z.array(z.string()).optional().nullable()
+	guests: z.array(z.string()).optional().nullable(),
+	subjectSuggestions: z.array(discoverySubjectSuggestionSchema).optional().nullable().describe(
+		"Advisory subjects suggested for this result by the supervised submitter (GET /discovery-submissions/{id} only; omitted when none). Never applied to subjects or subjectMatches."
+	)
 });
 
 /**
@@ -863,6 +928,11 @@ export const episodeChangeRequestSchema = z.object({
 	description: z.string().optional().nullable(),
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	/** Same as tweeted: true sets the legacy Bluesky posted flag; true → false deletes the Bluesky post. */
 	blueskyPosted: z.boolean().optional().nullable(),
 	/** `unBluesky: true` is a backward-compat Bluesky delete alias for `blueskyPosted: false`. */
@@ -941,6 +1011,13 @@ export const podcastChangeRequestSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	clearYouTubeIndexingHints: z
@@ -1085,6 +1162,13 @@ export const podcastDtoSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	youTubePlaylistIdHistory: z
@@ -1291,7 +1375,7 @@ export const discoverySubmissionHistorySchema = z.object({
 	actorSubject: z.string().nullable().optional(),
 	action: z.enum([
 		"Submitted", "ReviewSaved", "ApplyStarted", "Applied", "PartiallyApplied", "ApplyFailed", "ApplyConflict",
-		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "StateChanged"
+		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "SubjectSuggestionRemoved", "StateChanged"
 	])
 ,
 	fromStatus: discoverySubmissionStatusSchema.nullable().optional().describe("StateChanged only: previous status."),
@@ -1977,11 +2061,11 @@ export const episodeSearchHitSchema = z.object({
 export const searchResponseSchema = z.object({
 	"@odata.count": z.number().optional(),
 	/**
-	 * Which index served this response. "azure" on the live Azure path; "d1" on the
-	 * search Worker envelope (and after the SP-4 cutover). Omitted on older deploys;
+	 * Which index served this response. `SearchEngine.Azure` on the Azure path;
+	 * `SearchEngine.D1` when `searchPrimaryEngine` is d1 (SP-4.1). Omitted on older deploys;
 	 * clients should treat a missing value as Azure.
 	 */
-	"@search.engine": z.enum(["azure", "d1"]).optional(),
+	"@search.engine": z.nativeEnum(SearchEngine).optional(),
 	value: z.array(episodeSearchHitSchema)
 });
 
@@ -2308,6 +2392,11 @@ const guestsChange = z.array(z.string()).optional().nullable();
 const postStatusChangeShape = {
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	blueskyPosted: z.boolean().optional().nullable(),
 	unBluesky: z.boolean().optional().nullable()
 };
@@ -2506,6 +2595,8 @@ export const tvShowDtoSchema = z.object({
 	tmdbId: z.number().int().optional().nullable(),
 	trailers: z.array(tvShowTrailerDtoSchema).optional().nullable()
 		.describe("Trailers attached from podcast episodes, in display order (RPP #1412). Omitted when the show has none."),
+	services: z.record(z.string(), serviceLinkDtoSchema).optional().nullable()
+		.describe("Watch links for the show by service key, e.g. netflix, hboMax (RPP #1895). Omitted when there are none."),
 	...optionalShape(publisherFieldsDtoExtras),
 	...serviceIdsDtoShape
 });
@@ -2532,6 +2623,8 @@ export const tvShowEpisodeDtoSchema = z.object({
  * `searchTerms` / `language` / `removed` are also copied to every episode of the show (removal cascades).
  */
 export const tvShowChangeRequestSchema = z.object({
+	services: z.record(z.string(), filmServiceLinkChangeSchema).optional().nullable()
+		.describe("Watch links, per key as the film PATCH (RPP #1895): the key is resolved from the URL (netflix, hboMax, …); blank url and image removes the key; a URL must be absolute http(s)."),
 	imdbId: z.string().optional().nullable().describe("IMDb title id: `tt` + 7–10 digits. `\"\"` clears."),
 	tvdbId: z.number().int().optional().nullable().describe("TheTVDB series id. `0` clears; negative is a 400."),
 	tmdbId: z.number().int().optional().nullable().describe("TMDB series id. `0` clears; negative is a 400."),

@@ -16,6 +16,7 @@ export interface searchOperation {
     attempts?: number;
     retryCount?: number;
     durationMs?: number;
+    d1Hedge?: string;
     orderBy?: string;
     skip?: number;
     subject?: string;

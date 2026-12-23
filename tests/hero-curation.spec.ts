@@ -13,6 +13,7 @@ import {
 	appendHeroCurationEpisodes,
 	deleteHeroCurationEpisodes,
 	getHeroCuration,
+	getHeroCurationEpisodes,
 	putHeroCuration
 } from "../src/heroCuration";
 import {
@@ -77,6 +78,52 @@ describe("hero-curation", () => {
 			updatedAt: "2026-01-01T00:00:00.000Z"
 		});
 		expect(stub.get).toHaveBeenCalledOnce();
+	});
+
+	it("GET /hero-curation/episodes returns only the ordered ids with no-store for curate (RPP #1991)", async () => {
+		const stub = heroDo({
+			get: vi.fn(async () => ({ episodeIds: [episodeB, episodeA], railSubjects: ["day:0"], updatedAt: "2026-01-01T00:00:00.000Z" }))
+		});
+		const app = appWithPermissions("/hero-curation/episodes", "get", getHeroCurationEpisodes, ["curate"]);
+
+		const resp = await app.request("/hero-curation/episodes", { method: "GET", headers: authJsonHeaders }, envWithHero(stub));
+
+		expect(resp.status).toBe(200);
+		expect(resp.headers.get("Cache-Control")).toBe("no-store");
+		expect(await resp.json()).toEqual({ episodeIds: [episodeB, episodeA] });
+	});
+
+	it("GET /hero-curation/episodes accepts curate from OAuth scope (M2M) and returns an empty list, not 404, when none are set", async () => {
+		const stub = heroDo({ get: vi.fn(async () => ({ episodeIds: [], railSubjects: [], updatedAt: null })) });
+		const app = appWithAuthPayload("/hero-curation/episodes", "get", getHeroCurationEpisodes, { scope: "openid curate", azp: "m2m" } as never);
+
+		const resp = await app.request("/hero-curation/episodes", { method: "GET", headers: authJsonHeaders }, envWithHero(stub));
+
+		expect(resp.status).toBe(200);
+		expect(await resp.json()).toEqual({ episodeIds: [] });
+	});
+
+	it("GET /hero-curation/episodes is 401 without a token and 403 without curate, never reading the Durable Object", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const stub = heroDo();
+		const env = envWithHero(stub);
+		const unauth = appWithAuthPayload("/hero-curation/episodes", "get", getHeroCurationEpisodes, null);
+		expect((await unauth.request("/hero-curation/episodes", { method: "GET", headers: authJsonHeaders }, env)).status).toBe(401);
+		for (const permissions of [["submit"], ["curate:supervised"], []]) {
+			const app = appWithPermissions("/hero-curation/episodes", "get", getHeroCurationEpisodes, permissions);
+			expect((await app.request("/hero-curation/episodes", { method: "GET", headers: authJsonHeaders }, env)).status).toBe(403);
+		}
+		expect(stub.get).not.toHaveBeenCalled();
+	});
+
+	it("GET /hero-curation/episodes is 500 when the Durable Object read fails", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const stub = heroDo({ get: vi.fn(async () => { throw new Error("do down"); }) });
+		const app = appWithPermissions("/hero-curation/episodes", "get", getHeroCurationEpisodes, ["curate"]);
+
+		const resp = await app.request("/hero-curation/episodes", { method: "GET", headers: authJsonHeaders }, envWithHero(stub));
+
+		expect(resp.status).toBe(500);
 	});
 
 	it("mutations return 401/403 and log safe JWT claims", async () => {

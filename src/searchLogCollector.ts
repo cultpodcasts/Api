@@ -174,6 +174,9 @@ export class searchLogCollector implements searchOperation {
 		if (props.hasOwnProperty("retryCount")) {
 			this.retryCount = props.retryCount;
 		}
+		if (props.hasOwnProperty("d1Hedge")) {
+			this.d1Hedge = props.d1Hedge;
+		}
 		if (props.hasOwnProperty("durationMs")) {
 			this.durationMs = props.durationMs;
 		}
@@ -247,6 +250,12 @@ export class searchLogCollector implements searchOperation {
 		}
 		if (props.hasOwnProperty("message")) {
 			this.message = props.message;
+		}
+		if (props.hasOwnProperty("engine")) {
+			this.engine = props.engine;
+		}
+		if (props.hasOwnProperty("attempts")) {
+			this.attempts = props.attempts;
 		}
 	}
 
@@ -336,6 +345,9 @@ export class searchLogCollector implements searchOperation {
 		if (this.durationMs != null) {
 			searchLog.durationMs = this.durationMs;
 		}
+		if (this.d1Hedge) {
+			searchLog.d1Hedge = this.d1Hedge;
+		}
 		if (this.messages && this.messages.length > 0) {
 			searchLog.messages = this.messages;
 		}
@@ -343,6 +355,12 @@ export class searchLogCollector implements searchOperation {
 			searchLog.searchResult = this.searchResult;
 		} else if (this.results != null) {
 			searchLog.results = this.results;
+		}
+		if (this.engine) {
+			searchLog.engine = this.engine;
+		}
+		if (this.attempts != null) {
+			searchLog.attempts = this.attempts;
 		}
 		if (this.error) {
 			searchLog.errors = {
@@ -412,6 +430,7 @@ export class searchLogCollector implements searchOperation {
 	attempts?: number;
 	retryCount?: number;
 	durationMs?: number;
+	d1Hedge?: string;
 	orderBy?: string;
 	skip?: number;
 	subject?: string;

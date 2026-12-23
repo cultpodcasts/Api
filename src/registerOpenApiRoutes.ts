@@ -19,6 +19,7 @@ import {
 	DeleteNewsOrganisationRoute,
 	DeleteNewsReportRoute,
 	DeletePodcastEpisodeRoute,
+	DeleteEliminationTermsRoute,
 	DeleteSupportedLanguagesRoute,
 	DeleteTitleCasingRulesIgnoredSubjectRoute,
 	DeleteTitleCasingRulesKnownTermRoute,
@@ -31,12 +32,16 @@ import {
 	GetDiscoveryInfoRoute,
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
+	GetEliminationTermsRoute,
+	GetXPostOrderRoute,
+	DeleteDiscoverySubmissionSubjectSuggestionRoute,
 	GetDiscoverySubmissionRoute,
 	GetDiscoverySubmissionsRoute,
 	GetEpisodeRoute,
 	CreateFilmRoute,
 	GetFilmRoute,
 	GetFlairsRoute,
+	GetHeroCurationEpisodesRoute,
 	GetHeroCurationRoute,
 	GetLanguagesRoute,
 	GetNeutralCulturesRoute,
@@ -98,6 +103,8 @@ import {
 	PostStagedSubmissionDiscardRoute,
 	PostStagedSubmissionReturnRoute,
 	PostStagedSubmissionsCommitHighConfidenceRoute,
+	PostEliminationTermsRoute,
+	PutXPostOrderRoute,
 	PostSupportedLanguagesRoute,
 	PostTitleCasingRulesIgnoredSubjectRoute,
 	PostTitleCasingRulesLowerCaseTermRoute,
@@ -299,6 +306,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/discovery-submissions/:id/retry", PostDiscoverySubmissionRetryRoute);
 	add("post", "/discovery-submissions/:id/release", PostDiscoverySubmissionReleaseRoute);
 	add("post", "/discovery-submissions/:id/state", PostDiscoverySubmissionStateRoute);
+	add("delete", "/discovery-submissions/:id/subject-suggestions/:suggestionId", DeleteDiscoverySubmissionSubjectSuggestionRoute);
 	add("post", "/discovery-reports/:id/release", PostDiscoveryReportReleaseRoute);
 	// commit-high-confidence is a one-segment POST and the id routes are `:id/<verb>`: no clash.
 	add("get", "/staged-submissions", GetStagedSubmissionsRoute);
@@ -313,6 +321,11 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/publish/homepage", PublishHomepageRoute);
 	add("get", "/discovery-schedule", GetDiscoveryScheduleRoute);
 	add("put", "/discovery-schedule", PutDiscoveryScheduleRoute);
+	add("get", "/elimination-terms", GetEliminationTermsRoute);
+	add("post", "/elimination-terms", PostEliminationTermsRoute);
+	add("delete", "/elimination-terms/:term", DeleteEliminationTermsRoute);
+	add("get", "/x-post-order", GetXPostOrderRoute);
+	add("put", "/x-post-order", PutXPostOrderRoute);
 	add("get", "/supported-languages", GetSupportedLanguagesRoute);
 	add("get", "/supported-languages/cultures", GetNeutralCulturesRoute);
 	add("post", "/supported-languages", PostSupportedLanguagesRoute);
@@ -326,6 +339,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("delete", "/title-casing-rules/:language/ignored-subjects/:term", DeleteTitleCasingRulesIgnoredSubjectRoute);
 	add("get", "/hero-curation", GetHeroCurationRoute);
 	add("put", "/hero-curation", PutHeroCurationRoute);
+	add("get", "/hero-curation/episodes", GetHeroCurationEpisodesRoute);
 	add("post", "/hero-curation/episodes", AppendHeroCurationEpisodesRoute);
 	add("delete", "/hero-curation/episodes", DeleteHeroCurationEpisodesRoute);
 	add("post", "/podcast/name/:name", RenamePodcastRoute);

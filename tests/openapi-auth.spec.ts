@@ -212,6 +212,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"delete /discovery-submissions/{id}/subject-suggestions/{suggestionId}": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /discovery-submissions/{id}/state": {
 		kind: "authorised",
 		anyOf: ["admin"],
@@ -334,6 +340,7 @@ const curatePaths = [
 	"post /discovery-curation/session/include",
 	"post /discovery-curation/session/clear-votes",
 	"get /discovery-curation/session/ws",
+	"get /hero-curation/episodes",
 	"put /hero-curation",
 	"post /hero-curation/episodes",
 	"delete /hero-curation/episodes",
@@ -351,6 +358,11 @@ const adminPaths = [
 	"post /publish/homepage",
 	"get /discovery-schedule",
 	"put /discovery-schedule",
+	"get /elimination-terms",
+	"post /elimination-terms",
+	"delete /elimination-terms/{term}",
+	"get /x-post-order",
+	"put /x-post-order",
 	"get /supported-languages",
 	"get /supported-languages/cultures",
 	"post /supported-languages",

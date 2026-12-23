@@ -5,6 +5,7 @@ import {
 	errorSchema,
 	heroCurationAppendRequestSchema,
 	heroCurationDeleteEpisodesRequestSchema,
+	heroCurationEpisodesResponseSchema,
 	heroCurationResponseSchema,
 	heroCurationUpdateRequestSchema,
 	jsonBody
@@ -28,6 +29,24 @@ export const getHeroCurationOpenApiSchema: OpenAPIRouteSchema = {
 			...contentJson(heroCurationResponseSchema)
 		},
 		...serverErrorResponse
+	}
+};
+
+/** OpenAPI for GET /hero-curation/episodes. Query, curate permission, no-store. */
+export const getHeroCurationEpisodesOpenApiSchema: OpenAPIRouteSchema = {
+	tags: heroTag,
+	summary: "Get the current hero episode ids (curate)",
+	description:
+		"Query. Requires permission curate, or the Entra app role HeroCuration.Write (the same access as POST /hero-curation/episodes, so the Azure Functions can read what they append). " +
+		"Returns only the ordered hero episode ids, as GET /hero-curation holds them; an empty list when none are set (never 404). " +
+		"Responses send Cache-Control: no-store. Use GET /hero-curation for the public document with rails and updatedAt.",
+	responses: {
+		200: {
+			description: "Ordered hero episode ids. Cache-Control: no-store.",
+			...contentJson(heroCurationEpisodesResponseSchema)
+		},
+		...serverErrorResponse,
+		...authResponses
 	}
 };
 
@@ -59,7 +78,7 @@ export const appendHeroCurationEpisodesOpenApiSchema: OpenAPIRouteSchema = {
 	tags: heroTag,
 	summary: "Add episode ids to the hero list",
 	description:
-		"Command. Requires permission curate. Adds episode ids to the hero list. There is no compare-and-swap. " +
+		"Command. Requires permission curate, or the Entra app role HeroCuration.Write. Adds episode ids to the hero list. There is no compare-and-swap. " +
 		"An id that is already listed stays in place. New ids are inserted at the front, then the list is deduped and capped at 50. " +
 		"Success is 202 with an empty body, including when every id was already listed. " +
 		heroReadModel,

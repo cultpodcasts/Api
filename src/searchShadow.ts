@@ -1,4 +1,5 @@
 import type { Env } from "./Env";
+import { d1SearchFetchErrorMessage, fetchD1Search, parseSearchTimeoutMs, type D1SearchFetchResult } from "./searchEngine";
 import { writeShadowDataPoint } from "./searchShadowSoak";
 
 /** Service-binding origin; the search Worker ignores the host and routes on the path. */
@@ -65,7 +66,48 @@ export type SearchEngineSnapshot = {
 	cacheStatus?: string;
 	servedByRegion?: string;
 	sessionConstraint?: string;
+	/** D1 only: which read answered when the search Worker hedged (RPP #1863); absent otherwise. */
+	hedge?: string;
 };
+
+/** Most of the client's `orderby` kept on a shadow line and data point (Api #421). */
+export const SEARCH_SHADOW_ORDERBY_LIMIT = 200;
+
+/**
+ * The sort and paging both engines were asked for (Api #421), so an overlap miss can be classified.
+ * `orderby` is `""` when the request sent none or an empty one (the website's default "rank" sort);
+ * `skip` and `top` are absent when the request did not send them.
+ */
+export type SearchShadowPaging = { orderby?: string; skip?: number; top?: number };
+
+function pagingNumber(value: unknown): number | undefined {
+	const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+	return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** Read {@link SearchShadowPaging} from the body sent to both engines. Empty when it is not a JSON object. */
+export function shadowPaging(requestBody: string): SearchShadowPaging {
+	let body: unknown;
+	try {
+		body = JSON.parse(requestBody);
+	} catch {
+		return {};
+	}
+	if (!isRecord(body)) return {};
+	const paging: SearchShadowPaging = {
+		orderby: typeof body.orderby === "string" ? body.orderby.trim().slice(0, SEARCH_SHADOW_ORDERBY_LIMIT) : ""
+	};
+	const skip = pagingNumber(body.skip);
+	if (skip !== undefined) paging.skip = skip;
+	const top = pagingNumber(body.top);
+	if (top !== undefined) paging.top = top;
+	return paging;
+}
+
+/** A comparison that failed its browse-overlap or count verdict (the samples whose ids are kept). */
+export function shadowComparisonFailed(slo: SearchShadowSlo): boolean {
+	return slo.overlapOk === false || slo.countWithin === false;
+}
 
 /** `browse`: no free text (empty or `*`), only a podcast/subject filter; `text`: a typed search. */
 export type SearchQueryKind = "text" | "browse";
@@ -102,7 +144,7 @@ export type SearchShadowOverlap = {
 	sameOrder: boolean;
 };
 
-export type SearchShadowLog = {
+export type SearchShadowLog = SearchShadowPaging & {
 	message: "search shadow";
 	requestId?: string;
 	/**
@@ -206,13 +248,6 @@ function parseTopNEnv(value: string | undefined, defaultValue: number): number {
 	return n;
 }
 
-function parseTimeoutEnv(value: string | undefined, defaultValue: number): number {
-	if (value === undefined || value.trim() === "") return defaultValue;
-	const n = Number(value);
-	if (!Number.isSafeInteger(n) || n < 100 || n > 30000) return defaultValue;
-	return n;
-}
-
 /**
  * Sample rate and kill switch from Worker vars. Defaults are safe and low: off, 1%, top 10,
  * 1.5 s first attempt and 5 s retry. A retry budget below the first-attempt budget is raised to it.
@@ -223,13 +258,13 @@ export function parseSearchShadowConfig(
 		"searchShadowEnabled" | "searchShadowSampleRate" | "searchShadowTopN" | "searchShadowTimeoutMs" | "searchShadowRetryTimeoutMs"
 	>
 ): SearchShadowConfig {
-	const timeoutMs = parseTimeoutEnv(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS);
+	const timeoutMs = parseSearchTimeoutMs(env.searchShadowTimeoutMs, DEFAULT_SEARCH_SHADOW_TIMEOUT_MS);
 	return {
 		enabled: parseBooleanEnv(env.searchShadowEnabled, DEFAULT_SEARCH_SHADOW_ENABLED),
 		sampleRate: parseRateEnv(env.searchShadowSampleRate, DEFAULT_SEARCH_SHADOW_SAMPLE_RATE),
 		topN: parseTopNEnv(env.searchShadowTopN, DEFAULT_SEARCH_SHADOW_TOP_N),
 		timeoutMs,
-		retryTimeoutMs: Math.max(timeoutMs, parseTimeoutEnv(env.searchShadowRetryTimeoutMs, DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS))
+		retryTimeoutMs: Math.max(timeoutMs, parseSearchTimeoutMs(env.searchShadowRetryTimeoutMs, DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS))
 	};
 }
 
@@ -358,79 +393,35 @@ export type SearchShadowRun = {
 	analytics?: AnalyticsEngineDataset;
 };
 
-class ShadowTimeout extends Error {
-	constructor() {
-		super("timeout");
-		this.name = "ShadowTimeout";
+/** Map a shared {@link fetchD1Search} result onto the soak snapshot shape (preserves header fields). */
+function snapshotFromD1Fetch(fetched: D1SearchFetchResult, topN: number): SearchEngineSnapshot {
+	let error: string | undefined;
+	if (!fetched.ok) {
+		error = compactSearchError(fetched.body, fetched.status) ?? d1SearchFetchErrorMessage(fetched);
 	}
+	const snap = snapshotSearchResponse(fetched.status, fetched.latencyMs, fetched.body, topN, error);
+	if (fetched.servedByRegion) snap.servedByRegion = fetched.servedByRegion;
+	if (fetched.sessionConstraint) snap.sessionConstraint = fetched.sessionConstraint;
+	if (fetched.hedge) snap.hedge = fetched.hedge;
+	return snap;
 }
 
-/** One timed D1 fetch; aborts on {@link timeoutMs}. Latency is wall time for this attempt only. */
+/**
+ * One timed D1 fetch through the shared {@link fetchD1Search} (the same call path as D1 primary);
+ * aborts on `timeoutMs`. Latency is wall time for this attempt only.
+ */
 async function fetchShadowD1Once(
 	args: Pick<SearchShadowRun, "fetcher" | "url" | "requestBody" | "topN" | "requestId">,
 	timeoutMs: number
 ): Promise<SearchEngineSnapshot> {
-	const started = Date.now();
-	const controller = new AbortController();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const timedOut = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
-			controller.abort();
-			reject(new ShadowTimeout());
-		}, timeoutMs);
+	const fetched = await fetchD1Search({
+		fetcher: args.fetcher,
+		url: args.url,
+		requestBody: args.requestBody,
+		timeoutMs,
+		requestId: args.requestId
 	});
-	const call = async (): Promise<SearchEngineSnapshot> => {
-		const headers: Record<string, string> = {
-			"content-type": "application/json;charset=UTF-8"
-		};
-		if (args.requestId) {
-			headers["x-request-id"] = args.requestId;
-		}
-		const response = await args.fetcher.fetch(args.url, {
-			method: "POST",
-			headers,
-			body: args.requestBody,
-			signal: controller.signal
-		});
-		const latencyMs = Date.now() - started;
-		let body: unknown;
-		let error: string | undefined;
-		try {
-			const raw = await response.text();
-			if (raw) {
-				try {
-					body = JSON.parse(raw);
-				} catch {
-					error = "non_json_body";
-				}
-			} else if (response.status !== 200) {
-				error = `status_${response.status}`;
-			}
-		} catch {
-			error = "unreadable_body";
-		}
-		const snap = snapshotSearchResponse(response.status, latencyMs, body, args.topN, error);
-		const region = response.headers.get("x-search-served-by-region");
-		if (region) snap.servedByRegion = region;
-		const sessionConstraint = response.headers.get("x-search-session-constraint");
-		if (sessionConstraint) snap.sessionConstraint = sessionConstraint;
-		return snap;
-	};
-	try {
-		const pending = call();
-		// If the timeout wins, the aborted call rejects later; that rejection is expected and ignored.
-		pending.catch(() => {});
-		return await Promise.race([pending, timedOut]);
-	} catch (e) {
-		return {
-			latencyMs: Math.max(0, Math.round(Date.now() - started)),
-			count: null,
-			topIds: [],
-			error: e instanceof ShadowTimeout ? "timeout" : e instanceof Error ? e.message : String(e)
-		};
-	} finally {
-		clearTimeout(timer);
-	}
+	return snapshotFromD1Fetch(fetched, args.topN);
 }
 
 /**
@@ -468,7 +459,8 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 		d1,
 		overlap,
 		slo: shadowSlo(args.azure, d1, overlap),
-		attempts
+		attempts,
+		...shadowPaging(args.requestBody)
 	};
 	if (attempts > 1 && retryReason) payload.retryReason = retryReason;
 	if (args.requestId) payload.requestId = args.requestId;

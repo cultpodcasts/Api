@@ -9,6 +9,7 @@ import {
 	bookmarkAuth,
 	createOpenApiRoute,
 	curateAuth,
+	heroEpisodesWriterAuth,
 	searchIndexWriteAuth,
 	mcpReadAuth,
 	curateOrAdminAuth,
@@ -79,6 +80,7 @@ import {
 	upgradeDiscoveryCurationSessionWs
 } from "./discoveryCurationSession";
 import {
+	deleteDiscoverySubmissionSubjectSuggestion,
 	getDiscoverySubmission,
 	getDiscoverySubmissions,
 	postDiscoverySubmissionApply,
@@ -133,6 +135,10 @@ import {
 	discoveryInfoResponseSchema,
 	discoveryScheduleResponseSchema,
 	discoveryScheduleUpdateRequestSchema,
+	eliminationTermAddRequestSchema,
+	eliminationTermsResponseSchema,
+	xPostOrderResponseSchema,
+	xPostOrderUpdateRequestSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
 	neutralCulturesResponseSchema,
@@ -267,6 +273,8 @@ import { publishEpisode, publishPodcastEpisode } from "./publish";
 import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishCatalogue";
 import { publishHomepage } from "./publishHomepage";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
+import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
+import { getXPostOrder, putXPostOrder } from "./xPostOrder";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
 import {
 	getTitleCasingRulesByLanguage,
@@ -277,10 +285,11 @@ import {
 	postTitleCasingRulesIgnoredSubject,
 	deleteTitleCasingRulesIgnoredSubject
 } from "./titleCasingRules";
-import { appendHeroCurationEpisodes, deleteHeroCurationEpisodes, getHeroCuration, putHeroCuration } from "./heroCuration";
+import { appendHeroCurationEpisodes, deleteHeroCurationEpisodes, getHeroCuration, getHeroCurationEpisodes, putHeroCuration } from "./heroCuration";
 import {
 	appendHeroCurationEpisodesOpenApiSchema,
 	deleteHeroCurationEpisodesOpenApiSchema,
+	getHeroCurationEpisodesOpenApiSchema,
 	getHeroCurationOpenApiSchema,
 	putHeroCurationOpenApiSchema
 } from "./heroCurationOpenApi";
@@ -374,7 +383,7 @@ export const UpdateTvShowEpisodeRoute = createOpenApiRoute(updateTvShowEpisode, 
 			"plus `imdbId` / `tvdbId` / `tmdbId`. The request is validated before anything is applied. " +
 			"`removed: true` also deletes the episode's search document (RPP #1053)." +
 			" When the episode has an IMDb or TheTVDB id, its empty name, overview, air date, runtime and still are filled from TMDB; values already set are never overwritten (RedditPodcastPoster#1430)." +
-			" Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`).",
+			" Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`, plus `tweetDeleteFailure` / `tweetPostId` only when the X delete did not happen). `markUnTweeted: true` (RPP #1934) clears the tweeted state and the stored tweet post id WITHOUT calling X, for a tweet already deleted on X or when X's delete quota is exhausted; it is idempotent, wins over `tweeted: false`, and leaves Posted and Bluesky untouched. When the X delete did not happen the 202 body also carries `tweetDeleteFailure` (`TooManyRequests` or `Failed`) and `tweetPostId` (the id still stored); both are omitted otherwise.",
 		request: { params: idParam, body: jsonBody(tvShowEpisodeChangeRequestSchema) },
 		responses: {
 			202: { description: "TV-show episode updated; social-retraction outcome", ...contentJson(episodeUpdateResponseSchema) },
@@ -420,7 +429,7 @@ export const UpdateTvShowRoute = createOpenApiRoute(updateTvShow, {
 		summary: "Patch TV show publisher fields and IMDb/TheTVDB/TMDB identity ids",
 		description:
 			"`id` is the show guid. Omitted or null fields are unchanged. Same publisher fields, service ids and rules as `PATCH /newsorganisation/{id}` except `additionalYouTubeChannels` / `additionalYouTubeChannelIds` (news organisations only, RPP #1370), " +
-			"plus `imdbId` / `tvdbId` / `tmdbId`. When the show has an IMDb or TMDB id, an empty publisher is filled from TMDB (first named network, else first named production company); a publisher sent or cleared in this PATCH is left alone (RedditPodcastPoster#1436). A change to `imdbId`, `tvdbId` or `tmdbId` is also copied onto every episode of the show as series identity ids (RedditPodcastPoster#1437). `searchTerms`, `language` and `removed` are also copied to every episode of the show (RPP #1053). " +
+			"plus `imdbId` / `tvdbId` / `tmdbId`. `services` is a per-key patch of the show's watch links (RedditPodcastPoster#1895). When the show has an IMDb or TMDB id, an empty publisher is filled from TMDB (first named network, else first named production company); a publisher sent or cleared in this PATCH is left alone (RedditPodcastPoster#1436). A change to `imdbId`, `tvdbId` or `tmdbId` is also copied onto every episode of the show as series identity ids (RedditPodcastPoster#1437). `searchTerms`, `language` and `removed` are also copied to every episode of the show (RPP #1053). " +
 			"Discovery flags (podcast wire names and rules, RPP #1135): `ignoreAllEpisodes`, `bypassShortEpisodeChecking`, `alwaysPromoteAsHero`, `skipEnrichingFromYouTube`, `minimumDuration` (`\"\"` clears), `releaseAuthority` / `unsetReleaseAuthority`, `youTubePublicationDelay` (`\"\"` clears) and the regexes (`titleRegex`, `descriptionRegex`, `episodeMatchRegex`, `episodeIncludeTitleRegex`). An explicit `false` is stored (it is not the same as omitting the field). TV shows have no flag defaults. " +
 			"`removed` cascades like a podcast removal: each episode's `parentRemoved` is set / cleared (its own `removed` is untouched) " +
 			"and on removal every episode's search document is deleted; restored episodes are re-added by the next indexer run. " +
@@ -474,7 +483,7 @@ export const UpdateFilmRoute = createOpenApiRoute(updateFilm, {
 			"(including `publisher`, `description` and `removed`; no propagation), plus `release` (`yyyy` or `yyyy-MM-dd`), `duration`, `image` (absolute http(s) URL, or `\"\"` to clear), `explicit`, `ignored`, " +
 			"`subjects`, `guests`, `imdbId`, `tmdbId` and `alternativeTitles`. The request is validated before anything is applied. `removed: true` also deletes the film's search document (RPP #1053)." +
 			" When the film has an IMDb or TMDB id, its empty description, release, runtime, image, publisher and alternative titles are filled from TMDB; values already set, and fields sent or cleared in this PATCH, are never overwritten (RedditPodcastPoster#1430, #1431, #1436)." +
-			" Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`).",
+			" Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`, plus `tweetDeleteFailure` / `tweetPostId` only when the X delete did not happen). `markUnTweeted: true` (RPP #1934) clears the tweeted state and the stored tweet post id WITHOUT calling X, for a tweet already deleted on X or when X's delete quota is exhausted; it is idempotent, wins over `tweeted: false`, and leaves Posted and Bluesky untouched. When the X delete did not happen the 202 body also carries `tweetDeleteFailure` (`TooManyRequests` or `Failed`) and `tweetPostId` (the id still stored); both are omitted otherwise.",
 		request: { params: idParam, body: jsonBody(filmChangeRequestSchema) },
 		responses: {
 			202: { description: "Film updated; social-retraction outcome", ...contentJson(episodeUpdateResponseSchema) },
@@ -602,7 +611,7 @@ export const UpdateNewsReportRoute = createOpenApiRoute(updateNewsReport, {
 			"blank names are dropped and names trimmed. `services` follows the film / episode link patch: per-key url/image; " +
 			"blank url+image removes the key; absolute http(s) only (RPP #1130). " +
 			"`additionalYouTube` lists extra YouTube uploads to keep, in display order (RPP #1526, same rules as `PATCH /film/{id}`). Existing entries are identified by `youTubeId`; a new entry is added from a YouTube url. Omitted entries are removed; `[]` removes all. Send `expectedAdditionalYouTubeIds` with this field. `promoteYouTubeId` swaps that upload into the primary YouTube link. GET returns `additionalYouTube` (omitted when there are none). " +
-			"Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`).",
+			"Post status follows the episode edit API: `posted` sets the flag; `tweeted` true → false deletes the tweet; `blueskyPosted` mirrors tweeted (true marks; true → false deletes); `unBluesky: true` is a backward-compat delete alias. The 202 body is the episode `EpisodeUpdateResponse` (`tweetDeleted`, `blueskyPostDeleted`, plus `tweetDeleteFailure` / `tweetPostId` only when the X delete did not happen). `markUnTweeted: true` (RPP #1934) clears the tweeted state and the stored tweet post id WITHOUT calling X, for a tweet already deleted on X or when X's delete quota is exhausted; it is idempotent, wins over `tweeted: false`, and leaves Posted and Bluesky untouched. When the X delete did not happen the 202 body also carries `tweetDeleteFailure` (`TooManyRequests` or `Failed`) and `tweetPostId` (the id still stored); both are omitted otherwise.",
 		request: { params: idParam, body: jsonBody(newsReportChangeRequestSchema) },
 		responses: {
 			202: { description: "News report updated; social-retraction outcome", ...contentJson(episodeUpdateResponseSchema) },
@@ -965,7 +974,7 @@ export const SearchAdminDocsRoute = createOpenApiRoute(searchAdminDocs, {
             "SP-1.4. Server-to-server only: an Auth0 M2M (client_credentials) token with `write:search-index`, the search-index writer's own permission; a person's token is 403 even with it. " +
             "Upserts and deletes are applied in one D1 transaction by the search Worker (service binding). " +
             "An upsert whose `modifiedAt` is older than the stored document is dropped and listed in `stale`; an equal one applies (safe replay). " +
-            "Not the live search index yet: Azure AI Search stays the default until cutover (SP-4.x).",
+            "The served `/search` engine is `searchPrimaryEngine` (`azure` unless a Worker is switched to `d1`). This admin route writes the D1 index; on api-preview it writes the preview index only.",
         request: { body: jsonBody(searchAdminDocsRequestSchema) },
         responses: {
             200: { description: "Command outcome", ...contentJson(searchAdminDocsOutcomeSchema) },
@@ -1024,7 +1033,7 @@ export const SearchAdminRebuildRoute = createOpenApiRoute(searchAdminRebuild, {
             "Driven by the RPP `D1SearchReconcile --rebuild` console: start creates shadow tables; docs loads them (pushes during the load go to both); " +
             "swap verifies the shadow (counts, full-text rows and structure) and swaps it in with one transaction, parking the previous index; " +
             "check reports the new index's full-text integrity, counts and sample hits; finish drops the parked index; swap-back restores it; abort drops the shadow. " +
-            "Not the live search index yet: Azure AI Search stays the default until cutover (SP-4.x).",
+            "The served `/search` engine is `searchPrimaryEngine` (`azure` unless a Worker is switched to `d1`). This admin route writes the D1 index; on api-preview it writes the preview index only.",
         request: { params: searchRebuildActionParam, body: jsonBody(searchRebuildRequestSchema) },
         responses: {
             200: { description: "Action outcome", ...contentJson(searchRebuildOutcomeSchema) },
@@ -1077,7 +1086,8 @@ export const UpdatePodcastEpisodeRoute = createOpenApiRoute(updatePodcastEpisode
         summary: "Patch podcast episode by podcast id and episode id",
         description:
             "Omitted or null fields are unchanged. `approvalDecision` approves or rejects an episode held for approval, e.g. a split-off (RPP #1484); a held episode is made public only by approving it. " +
-            "`additionalYouTube`, `expectedAdditionalYouTubeIds` and `promoteYouTubeId` follow the film keep-list (RPP #1526): existing entries by `youTubeId`, new entries from a YouTube url, omitted entries removed, `[]` clears. A stored id missing from `expectedAdditionalYouTubeIds` is 409 (`unexpectedAdditionalYouTubeIds`) and nothing is saved. GET returns `additionalYouTube`.",
+            "`additionalYouTube`, `expectedAdditionalYouTubeIds` and `promoteYouTubeId` follow the film keep-list (RPP #1526): existing entries by `youTubeId`, new entries from a YouTube url, omitted entries removed, `[]` clears. A stored id missing from `expectedAdditionalYouTubeIds` is 409 (`unexpectedAdditionalYouTubeIds`) and nothing is saved. GET returns `additionalYouTube`. " +
+            "Post status: `posted` sets the flag; `tweeted` true → false deletes the tweet; `markUnTweeted: true` (RPP #1934) clears the tweeted state and the stored tweet post id WITHOUT calling X, for a tweet already deleted on X or when X's delete quota is exhausted; it is idempotent, wins over `tweeted: false`, and leaves Posted and Bluesky untouched. When the X delete did not happen the 202 body also carries `tweetDeleteFailure` (`TooManyRequests` or `Failed`) and `tweetPostId` (the id still stored); both are omitted otherwise.",
         request: { params: podcastIdAndEpisodeParam, body: jsonBody(episodeChangeRequestSchema) },
         responses: {
             202: { description: "Accepted", ...contentJson(episodeUpdateResponseSchema) },
@@ -1615,6 +1625,8 @@ export const UpdatePodcastRoute = createOpenApiRoute(updatePodcast, {
     schema: {
         tags: [OpenApiTags.Podcasts],
         summary: "Patch podcast by id",
+        description:
+            "`carriesFilms` (RPP #1872), omitted or null leaves it unchanged: `true` marks the podcast as carrying films, so discovery offers an existing film on an exact title match for results held by this podcast (suggestion only); `false` clears it. GET reports `carriesFilms` only while true.",
         request: { params: idParam, body: jsonBody(podcastChangeRequestSchema) },
         responses: {
             202: { description: "Accepted (empty or indexing failure fields)" },
@@ -2087,6 +2099,23 @@ export const PutDiscoverySubmissionReviewRoute = createOpenApiRoute(putDiscovery
     }
 });
 
+export const DeleteDiscoverySubmissionSubjectSuggestionRoute = createOpenApiRoute(deleteDiscoverySubmissionSubjectSuggestion, {
+    auth: discoverySuperviseAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Remove an advisory subject suggestion",
+        description: "Command. Removes one subject suggestion (`id` from GET /discovery-submissions/{id}). No body, no etag. Removing an absent suggestion is also 202. Re-GET the submission to rebind.",
+        request: { params: z.object({ id: z.string().uuid(), suggestionId: z.string().uuid() }) },
+        responses: {
+            202: { description: "Removed or already absent (empty body)" },
+            404: { description: "Unknown submission", ...contentJson(errorSchema) },
+            409: { description: "Submission is no longer reviewable (applied, applying, released, ...)", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
 export const PostDiscoverySubmissionApplyRoute = createOpenApiRoute(postDiscoverySubmissionApply, {
     auth: discoverySuperviseAuth,
     schema: {
@@ -2236,6 +2265,83 @@ export const PutDiscoveryScheduleRoute = createOpenApiRoute(putDiscoverySchedule
         responses: {
             202: { description: "Schedule updated (empty body)" },
             400: { description: "Bad request", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetEliminationTermsRoute = createOpenApiRoute(getEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "List elimination terms (admin)",
+        description: "Terms the indexer drops episodes for, lower-cased, distinct and sorted. Affects episodes at index time only.",
+        responses: {
+            200: { description: "Elimination terms", ...contentJson(eliminationTermsResponseSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PostEliminationTermsRoute = createOpenApiRoute(postEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Add one elimination term (admin)",
+        request: { body: jsonBody(eliminationTermAddRequestSchema) },
+        responses: {
+            202: { description: "Elimination term added (empty body); GET the list to read it" },
+            400: { description: "Bad request", ...contentJson(errorSchema) },
+            409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const DeleteEliminationTermsRoute = createOpenApiRoute(deleteEliminationTerms, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Remove one elimination term (admin)",
+        description: "The term is a path segment: URL-encode it. A missing term is a no-op 202.",
+        request: { params: z.object({ term: z.string().min(1) }) },
+        responses: {
+            202: { description: "Elimination term removed (empty body)" },
+            400: { description: "Bad request", ...contentJson(errorSchema) },
+            409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetXPostOrderRoute = createOpenApiRoute(getXPostOrder, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Get the curator X posting order (admin)",
+        description: "The stored order of items to post to X first; an empty list when none was stored. The list may contain STALE entries (items already tweeted or aged out of the eligible set): the posting run ignores them, but PUT refuses them, so a GET, reorder, PUT round trip fails until the client strips stale ids.",
+        responses: {
+            200: { description: "Stored X posting order (possibly with stale entries)", ...contentJson(xPostOrderResponseSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PutXPostOrderRoute = createOpenApiRoute(putXPostOrder, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Replace the curator X posting order (admin)",
+        description: "Replaces the whole order; first item posts first, at most 100 items, an empty list clears it. Every id must be in the current eligible set with a matching kind, otherwise 400 and nothing is stored. Ids returned by GET may be stale and are refused: strip ineligible ids before PUT.",
+        request: { body: jsonBody(xPostOrderUpdateRequestSchema) },
+        responses: {
+            202: { description: "X posting order stored (empty body); GET it to read it" },
+            400: { description: "An id is not in the current eligible set, a kind mismatches, or more than 100 items; nothing stored", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }
@@ -2422,13 +2528,18 @@ export const GetHeroCurationRoute = createOpenApiRoute(getHeroCuration, {
     schema: getHeroCurationOpenApiSchema
 });
 
+export const GetHeroCurationEpisodesRoute = createOpenApiRoute(getHeroCurationEpisodes, {
+    auth: heroEpisodesWriterAuth,
+    schema: getHeroCurationEpisodesOpenApiSchema
+});
+
 export const PutHeroCurationRoute = createOpenApiRoute(putHeroCuration, {
     auth: curateAuth,
     schema: putHeroCurationOpenApiSchema
 });
 
 export const AppendHeroCurationEpisodesRoute = createOpenApiRoute(appendHeroCurationEpisodes, {
-    auth: curateAuth,
+    auth: heroEpisodesWriterAuth,
     schema: appendHeroCurationEpisodesOpenApiSchema
 });
 
@@ -2742,6 +2853,7 @@ export const SearchLookupEpisodeRoute = createOpenApiRoute(searchLookupEpisode, 
 			400: { description: "Unknown service or bad id", ...contentJson(searchWorkerErrorSchema) },
 			404: { description: "No document has that id", ...contentJson(searchWorkerErrorSchema) },
 			409: { description: "More than one document has that id; `ids` names them", ...contentJson(searchLookupConflictSchema) },
+			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
 			...authResponses
@@ -2762,6 +2874,7 @@ export const SearchDocByIdRoute = createOpenApiRoute(searchDocById, {
 			200: { description: "The document", ...contentJson(searchDocSchema) },
 			400: { description: "Bad id or series", ...contentJson(searchWorkerErrorSchema) },
 			404: { description: "No document with that id (and series, when given)", ...contentJson(searchWorkerErrorSchema) },
+			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
 			...authResponses

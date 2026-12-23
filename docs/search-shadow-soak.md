@@ -38,10 +38,19 @@ flowchart TD
 | `searchShadowEnabled` | `"true"` | On/off kill switch. `"false"` (or a rate of `"0"`) stops the sampler. |
 | `searchShadowSampleRate` | `"0.3"` | About 3 in 10 production searches (raised from 1 in 10 for the D1 cutover, Q-B option 3, RPP #1863; raised before the re-soak clock starts so the soak runs on the final config) is also sent to D1. Preview and local use `"0.01"` with the switch off. |
 | `searchShadowTopN` | `"10"` | How many leading result ids from each engine are compared. |
-| `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Evidence, 29 Nov – 6 Dec 2026 first attempts that answered (6,490, all browse): p95 550 ms, p99 804 ms, max 1,133 ms, **0** over 1.5 s (40, 0.62%, over 1 s); see #346. Revisit if the share over 1.5 s nears 0.1%. Allowed range: 100–30000. |
+| `searchShadowTimeoutMs` | `"1500"` | First-attempt abort after 1.5 seconds (Api #346; it was 3 s on every attempt under Api #334). Evidence, 29 Nov – 6 Dec 2026 first attempts that answered (6,490, all browse): p95 550 ms, p99 804 ms, max 1,133 ms, **0** over 1.5 s (40, 0.62%, over 1 s); see #346. Revisit if the share over 1.5 s nears 0.1%. Allowed range: 100–30000. The D1 primary path uses a separate in-code constant, `SEARCH_PRIMARY_TIMEOUT_MS`, not this var, and does not fall back to Azure. |
 | `searchShadowRetryTimeoutMs` | `"5000"` | Abort for the **one** retry, after 5 seconds (raised from 3 s on 11 Dec 2026: retries that answered took 1.1 to 1.8 s, and 4 unavailable samples since 7 Dec were retries that ran past 3 s); never shorter than `searchShadowTimeoutMs`. A timeout and a transient 503 / 429 / overload share this single retry (they never stack), so waitUntil spends at most 1.5 s + 0.6 s + 5 s. A sample that still fails after the retry is logged with the retry's result (`d1.error = "timeout"`, or its status) and, for a timeout, 429 or 5xx, counted as D1 unavailable (`slo.d1Unavailable = true`). Logged `d1.latencyMs` is the **last** attempt only. Allowed range: 100–30000. |
 
-These settings, including the kill switch, take effect when production `api` deploys, and a merge to `main` deploys it within minutes via Workers Builds (`docs/workers-builds-deploy.md`, evidence Api#362), so merging a change to them IS the deploy.
+SP-4.1 (Api #230) adds wrangler vars parsed in `src/searchEngine.ts` (`SearchEngine` and `SearchD1Index` enums):
+
+| Setting | Production | Preview | Meaning |
+|---------|------------|---------|---------|
+| `searchPrimaryEngine` | `"azure"` | `"azure"` | Served `POST /search` engine. Default `azure` (safe). A deliberate preview change to `d1` in `wrangler.jsonc` switches api-preview to D1 when the preview soak starts (option B, Jon, 18 Dec 2026). |
+| `searchD1Index` | `"production"` | `"production"` | Which D1 Worker to use: `production` (`SEARCH` → Worker `search` / `cultpodcasts-search`) or `preview` (`SEARCH_PREVIEW` → `search-preview` / `cultpodcasts-search-preview`). api-preview binds both. Every wrangler env that runs `POST /search` binds `SEARCH`; api-preview also binds `SEARCH_PREVIEW` (required there). This setting is for reads only: on api-preview every `/search/admin/*` route uses `SEARCH_PREVIEW`. |
+
+When primary is D1, shadow sampling is skipped (do not shadow D1 against itself) and Azure is not called. Each D1 primary attempt uses the in-code constant `SEARCH_PRIMARY_TIMEOUT_MS` (3000 ms; not an env var) via the shared `fetchD1Search` helper. Transient failures (timeout, a thrown binding call, or HTTP 5xx) are retried once; 400 and other 4xx are not (400 is unsupported facet/filter syntax — see Api #231; 429 is forwarded with `Retry-After`). After the retry is exhausted, a timeout is **504** and other give-ups are **502**, both as `{ error: { code: "UpstreamSearchError", ... } }` stamped `@search.engine: "d1"`, logged with `requestId` and `attempts`. Other D1 HTTP error responses are returned to the client with the same stamp. The `SEARCH` service binding is required (there is no missing-binding fallback).
+
+These settings, including the kill switch, take effect when production `api` deploys, and a merge to `main` deploys it within minutes via Workers Builds (`docs/workers-builds-deploy.md`, evidence Api#362), so merging a change to them IS the deploy. The same merge publishes `api-preview`. **Pushes to any PR branch also redeploy the shared `api-preview` host** with that branch's vars. The preview default is `searchPrimaryEngine=azure`, so publishing this code serves Azure until a deliberate change sets the preview var to `d1`.
 
 - The api Worker samples production `POST /search` requests when the switch is on (see the table). Preview and local stay off.
 - Each sampled request sends the same rewritten body to the D1 search Worker over the `SEARCH`
@@ -112,6 +121,9 @@ two fields with each other. So the sampler computes every Azure-vs-D1 comparison
 |-------|------|---------|
 | `queryKind` | string | `browse`: no free text (empty or `*`), so a podcast or subject listing. `text`: a typed search |
 | `queryText` | string | The typed search text (absent for browse). Named `queryText`, not `query`: see [Text and browse](#text-and-browse-samples-api-348) |
+| `orderby` | string | The sort both engines were asked for (Api #421), trimmed, at most 200 characters. `""` when the request sent none or an empty one (the website's default "rank" sort) |
+| `skip`, `top` | number | The paging both engines were asked for (Api #421). Absent when the request did not send them |
+| `azure.topIds`, `d1.topIds` | string[] | The compared hit ids, at most `searchShadowTopN`, on every sample |
 | `azure.latencyMs`, `d1.latencyMs` | number | Time from the api Worker to each engine's full answer, in ms. D1 is measured over the service binding |
 | `azure.status`, `d1.status` | number | HTTP status (absent if the engine never answered) |
 | `azure.count`, `d1.count` | number | `@odata.count` |
@@ -277,9 +289,58 @@ or filter difference. A negative delta on new episodes means sync lag.
 **Pass:** `true / (true + false) ≥ 0.95`. The `exists` filter leaves out samples where Azure
 returned no hits; those carry no overlap verdict.
 
-**Diagnostic:** list events with `slo.overlapOk = false`, showing `filter` and `overlap.matched`.
-Browse results are ordered by release date, so a miss is usually a missing or stale document
-(sync) or a tie-break difference on the same release time.
+**Diagnostic:** list events with `slo.overlapOk = false`, showing `filter`, `orderby`, `skip`, `top`,
+`overlap.matched`, `azure.topIds` and `d1.topIds` (Api #421). Classify by `orderby` first:
+
+- `orderby = ""`: expected to miss. With no sort, Azure returns browse hits in an arbitrary key
+  order while D1 returns `release DESC, id ASC`, so the two pages need not share ids.
+- A sort on release date: usually a missing or stale document (sync) or a tie-break difference on
+  the same release time.
+
+These samples still count towards SLO 4 as before; how SLO 4 should treat empty-`orderby` browse
+is an open decision (Api #421).
+
+#### `soak 4b browse overlap by orderby`
+
+```json
+{
+  "view": "calculations",
+  "parameters": {
+    "filters": [
+      BASE,
+      { "key": "queryKind", "operation": "eq", "type": "string", "value": "browse" },
+      { "key": "slo.overlapOk", "operation": "exists", "type": "boolean" }
+    ],
+    "calculations": [{ "operator": "count", "alias": "samples" }],
+    "groupBys": [
+      { "type": "string", "value": "orderby" },
+      { "type": "boolean", "value": "slo.overlapOk" }
+    ]
+  }
+}
+```
+
+How Query Builder shows the `""` group has not been checked. The same split, and the failing ids, can
+be read from Analytics Engine `search_shadow` with the SQL API (not yet run against live data). Rows
+written before Api #421 have an empty `blob6` whatever they asked for, so start the window after
+that deploy:
+
+```sql
+SELECT blob6 AS sort_order, double8 AS overlap_ok, sum(_sample_interval) AS samples
+FROM search_shadow
+WHERE double9 = 1 AND double7 = 1 AND timestamp > NOW() - INTERVAL '1' DAY
+GROUP BY sort_order, overlap_ok
+ORDER BY sort_order, overlap_ok
+```
+
+```sql
+SELECT timestamp, blob6 AS sort_order, double12 AS skip_, double13 AS top_,
+ double10 AS matched, blob7 AS azure_ids, blob8 AS d1_ids
+FROM search_shadow
+WHERE double9 = 1 AND double7 = 1 AND double8 = 0 AND timestamp > NOW() - INTERVAL '1' DAY
+ORDER BY timestamp DESC
+LIMIT 100
+```
 
 Text queries are ranked differently by the two engines (BM25 versus Azure's scoring), so their
 overlap is reported but is not an SLO. Run the same query with `queryKind = "text"` to watch it.
@@ -392,12 +453,16 @@ so failures before the clock restarted do not keep it red. With nothing judged y
 | `index1` | `search-shadow` |
 | `blob1` … `blob4` | `queryKind`, `azure.cacheStatus`, `d1.status`, `d1.error` (no query text) |
 | `blob5` | `retryReason` (`timeout` / `transient`), empty when not retried (Api #346) |
+| `blob6` | `orderby`, at most 200 characters (Api #421) |
+| `blob7`, `blob8` | Azure ids and D1 ids, comma-separated, at most 10 each, **only** when `slo.overlapOk` or `slo.countWithin` is false; otherwise empty (Api #421) |
+| `blob9` | `d1.hedge` (`primary_won` / `hedge_won` / `both_failed`), empty when the last attempt did not hedge (RPP #1863, [hedged D1 read](./search-hedged-d1-read.md)) |
 | `double1`, `double2` | `azure.latencyMs`, `d1.latencyMs` |
 | `double3`, `double4` | `slo.d1Unavailable`, `slo.bothOk` (1/0) |
 | `double5`, `double6` | `slo.countWithin` present, `slo.countWithin` |
 | `double7`, `double8` | `slo.overlapOk` present, `slo.overlapOk` |
 | `double9`, `double10` | browse sample (1/0), `overlap.matched` |
 | `double11` | `attempts` (1 or 2; Api #346). The `daily` query's `retried` = `sumIf(_sample_interval, double11 > 1)`, shown next to timeouts on the page. Points before #346 have no `double11` (read as 0, so not retried). |
+| `double12`, `double13` | `skip`, `top`; 0 when the request did not send them (Api #421) |
 
 ### Setup (Jon)
 

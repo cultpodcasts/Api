@@ -25,6 +25,8 @@ export interface searchLog {
 	attempts?: number;
 	retryCount?: number;
 	durationMs?: number;
+	/** RPP #1863: which D1 read answered when the search Worker hedged (d1 primary only). */
+	d1Hedge?: string;
 	/** Step breadcrumbs accumulated during the request (no mid-request console). */
 	messages?: string[];
 	errors?: searchLogQueryErrors;

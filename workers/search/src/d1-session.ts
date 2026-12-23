@@ -107,6 +107,8 @@ export type SearchReadLogContext = {
 	phase?: string;
 	batchMs?: number;
 	subjectsMs?: number;
+	/** RPP #1863: which read answered, present only when a hedge ran (d1-hedge.ts). */
+	hedge?: string;
 };
 
 /**
@@ -137,5 +139,6 @@ export function logServedBy(
 	if (context.phase !== undefined) payload.phase = context.phase;
 	if (context.batchMs !== undefined) payload.batchMs = context.batchMs;
 	if (context.subjectsMs !== undefined) payload.subjectsMs = context.subjectsMs;
+	if (context.hedge !== undefined) payload.hedge = context.hedge;
 	console.log(D1_READ_LOG, payload);
 }

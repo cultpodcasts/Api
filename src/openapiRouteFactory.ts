@@ -2,6 +2,12 @@ import { OpenAPIRoute, OpenAPIRouteSchema, contentJson } from "chanfana";
 import { z } from "zod";
 import { Auth0Middleware } from "./Auth0Middleware";
 import { annotateOpenApiAuth, type OpenApiAuthAnnotation } from "./openapiAuth";
+import { authenticateEntraWriter } from "./entraWriterAuth";
+import {
+	ENTRA_HERO_CURATION_WRITE_ROLE,
+	ENTRA_SEARCH_INDEX_WRITE_ROLE,
+	type EntraWriterRole
+} from "./entraWriterRoles";
 import { ambiguousIdsSchema, errorSchema } from "./openapiSchemas";
 import { SEARCH_INDEX_WRITE_PERMISSION } from "./searchIndexWritePermission";
 
@@ -23,6 +29,11 @@ export type OpenApiAuth = {
 	 * Used by POST /submit, where a URL-only body is stored without a token.
 	 */
 	optional?: boolean;
+	/**
+	 * Machine writer routes only: also accept a Microsoft Entra app token from the Functions' managed
+	 * identity that carries this app role (cultpodcasts/RedditPodcastPoster#1918, entraWriterAuth.ts).
+	 */
+	entraRole?: EntraWriterRole;
 };
 
 export type { OpenApiAuthAnnotation };
@@ -51,7 +62,12 @@ export const stagedSubmissionSuperviseAuth: OpenApiAuth = { anyOf: ["supervise",
 /** Admin-only stuck-report release (RPP DiscoveryReportReleasePost). Same as adminAuth; named for intent. */
 export const discoveryReportReleaseAuth: OpenApiAuth = adminAuth;
 /** `POST /search/admin/docs`: the search-index writer's own permission, nothing else. */
-export const searchIndexWriteAuth: OpenApiAuth = { anyOf: [SEARCH_INDEX_WRITE_PERMISSION] };
+export const searchIndexWriteAuth: OpenApiAuth = {
+	anyOf: [SEARCH_INDEX_WRITE_PERMISSION],
+	entraRole: ENTRA_SEARCH_INDEX_WRITE_ROLE
+};
+/** `GET` and `POST /hero-curation/episodes`, the hero routes the Functions call: `curate`, or their Entra role. */
+export const heroEpisodesWriterAuth: OpenApiAuth = { anyOf: ["curate"], entraRole: ENTRA_HERO_CURATION_WRITE_ROLE };
 /** Read-only MCP tools' lookups (cultpodcasts/Api#359, #416): an M2M client with read:mcp or a person with use:mcp (mcpReadAccess.ts). */
 export const mcpReadAuth: OpenApiAuth = { anyOf: ["read:mcp", "use:mcp"] };
 export const signedInAuth: OpenApiAuth = {};
@@ -107,12 +123,16 @@ function applyOpenApiAuth(schema: OpenAPIRouteSchema, auth: OpenApiAuth | boolea
 		claims.length === 1 && claims[0] === "permissions"
 			? "Only the JWT `permissions` array is checked. A `scope` value alone is not accepted."
 			: "The permission is read from the JWT `permissions` array or the space-delimited `scope` claim. ID-token roles are not checked.";
+	const entraNote = requirement.entraRole
+		? ` A Microsoft Entra ID app token from the Azure Functions' managed identity with app role \`${requirement.entraRole}\` is accepted instead when the Worker's Entra settings are configured (an invalid one is 401, one without the role is 403).`
+		: "";
 	const note =
 		anyOf.length === 0
 			? `Requires an Auth0 access token. Any valid token is enough. A missing or invalid token is ${unauthenticated}.`
 			: `Requires an Auth0 access token with ${permissionList(anyOf)}. ${claimText} A missing or invalid token is ${unauthenticated}. A token without that permission is 403.`;
 	if (!schema.description?.includes("Requires an Auth0 access token")) {
-		schema.description = schema.description ? `${note} ${schema.description}` : note;
+		const full = `${note}${entraNote}`;
+		schema.description = schema.description ? `${full} ${schema.description}` : full;
 	}
 
 	const responses: NonNullable<OpenAPIRouteSchema["responses"]> = { ...(schema.responses ?? {}) };
@@ -150,7 +170,8 @@ export function registerBearerAuthScheme(registry: {
 		description:
 			"Auth0 access token. Each protected operation names the permission it requires. " +
 			"Unless that operation says otherwise, the permission may appear in `permissions` or in `scope`. " +
-			"ID-token roles are not checked."
+			"ID-token roles are not checked. " +
+			"The machine writer operations that say so also accept a Microsoft Entra ID app token."
 	});
 }
 
@@ -179,6 +200,11 @@ export function createOpenApiRoute(handler: RouteHandler, options: RouteFactoryO
 		schema: OpenAPIRouteSchema = schema;
 
 		async handle(c: any): Promise<Response> {
+			if (typeof options.auth === "object" && options.auth.entraRole) {
+				const entra = await authenticateEntraWriter(c, options.auth.entraRole);
+				if (entra instanceof Response) return entra;
+				if (entra === "accepted") return handler(c);
+			}
 			if (options.auth) {
 				const middlewareResult = await Auth0Middleware(c, async () => {});
 				if (middlewareResult instanceof Response) {

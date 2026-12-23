@@ -23,6 +23,8 @@ import type { AppContext } from './AppContext';
 import { mcpAudience, mcpReadRefusal } from './mcpReadAccess';
 import { mcpProtectedResourceMetadata, mcpWwwAuthenticate } from './mcpProtectedResource';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
+import { mcpOriginAllowed } from './mcpOrigin';
+import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
 const MCP_PATH = '/mcp';
 const MCP_MAX_BODY_BYTES = 64 * 1024;
@@ -324,6 +326,13 @@ for (const wellKnownPath of ['/.well-known/oauth-protected-resource', '/.well-kn
 }
 
 const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
+// Origin is checked first, on every method, before any token work (cultpodcasts/Api#364).
+mcpApp.use('/', async (c, next) => {
+	if (!mcpOriginAllowed(c.req.header('Origin'))) {
+		return c.json({ error: 'Forbidden: Origin not allowed' }, 403);
+	}
+	await next();
+});
 mcpApp.use('/', Auth0Middleware);
 // Streamable HTTP clients may probe for an SSE stream with GET; this server offers none.
 mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
@@ -335,6 +344,9 @@ mcpApp.post('/', async (c) => {
 			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url, mcpAudience(c.env), !!c.req.header('Authorization')) }
 			: {};
 		return c.json({ error: refusal.message }, refusal.status, headers);
+	}
+	if (await isMcpRateLimited(c.env, payload!, 'mcp')) {
+		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { 'Retry-After': String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
 	// Reject an oversized body before parsing it (the read tools take a few short strings).
 	const declaredLength = Number(c.req.header('Content-Length') ?? '0');

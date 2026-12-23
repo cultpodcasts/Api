@@ -50,13 +50,33 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
 - A body declared larger than 64 KiB (`Content-Length`) is refused with `413` before it is parsed.
-- Rate limiting is **not** done in the Worker. A leaked client secret could drive D1 reads through
-  the nested dispatch, so apply a Cloudflare rate-limiting rule to the `/mcp` route (follow-up).
-- `Origin` is not validated (the 2025-06-18 spec asks servers to): the only caller is a non-browser
-  M2M client that sends no `Origin`. Follow-up ticket.
+- A request to `/mcp` that carries an `Origin` header is refused with `403`, on every method and before the
+  token is read (Api#364; the spec requires servers to validate `Origin`). The callers are non-browser
+  clients (the M2M client and the connector sign-in), expected to send none, so no origin is allowed.
+  A browser client would need an allow-list added in `src/mcpOrigin.ts`.
 - Each `tools/call` is dispatched through the same Worker with the caller's token, so the read route
   verifies the JWT a second time (one extra parse and log line per call). This is deliberate: it keeps
   the route's own gate in force without a trusted internal header.
+
+## Rate limit
+
+Per Auth0 client (`azp`), so a leaked secret cannot drive unbounded D1 reads (Api#364). Over the limit
+the answer is `429` with `Retry-After: 60`; a tool call over the read limit is an `isError` result
+(`HTTP 429: ...`).
+
+| Counter | Counts | Limit |
+|---------|--------|-------|
+| `mcp` | `POST /mcp` | 120 per 60 s |
+| `read` | the two read routes below, called directly or by a tool call | 120 per 60 s |
+
+It is the Workers [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+`MCP_RATE_LIMITER` in `wrangler.jsonc` (`ratelimits`, one `namespace_id` per environment), so it ships with
+the Worker: no zone rule or Terraform apply. To change the limit, edit `simple` in each environment.
+
+- The count is approximate and kept separately in each Cloudflare location; it is not a global quota.
+- If the binding is missing or errors, the request is served and the failure logged (`mcp rate limit:`).
+  The auth gate still applies. Refusals are logged with the same prefix.
+- Requests without a valid `read:mcp` M2M token are refused before the limiter and read nothing.
 
 ## Lookup limits
 

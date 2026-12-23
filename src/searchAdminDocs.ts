@@ -1,8 +1,10 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
+import type { Env } from "./Env";
 import { hasPermission } from "./hasPermission";
 import { LogCollector } from "./LogCollector";
 import { SEARCH_INDEX_WRITE_PERMISSION } from "./searchIndexWritePermission";
+import { ENTRA_SEARCH_INDEX_WRITE_ROLE } from "./entraWriterRoles";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
@@ -18,7 +20,7 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
  *
  * The body is forwarded unchanged and the search Worker's answer is returned as-is: 200 with the
  * command outcome, 400 for a bad body (nothing written), 503 when D1 is unavailable (retryable).
- * 502 when the binding call itself fails; 503 when this Worker has no `SEARCH` binding.
+ * 502 when the binding call itself fails; 503 when this Worker has no usable search binding.
  */
 export const SEARCH_ADMIN_DOCS_URL = "https://search/admin/docs";
 
@@ -35,27 +37,40 @@ function clientId(payload: Auth0JwtPayload): string {
 }
 
 /**
+ * The search Worker every `/search/admin/*` route talks to. api-preview may *search* the production
+ * index (Jon, 24 Nov 2026), but it never administers it: there `SEARCH` is the production Worker, so
+ * the admin routes use `SEARCH_PREVIEW` or nothing. `searchD1Index` chooses what searches read and
+ * has no say here. A Worker that binds `SEARCH_PREVIEW` is treated as preview even if
+ * `apiEnvironment` is missing or wrong.
+ */
+export function searchAdminFetcher(env: Pick<Env, "SEARCH" | "SEARCH_PREVIEW" | "apiEnvironment">): Fetcher | undefined {
+	if (env.apiEnvironment === "preview" || env.SEARCH_PREVIEW) return env.SEARCH_PREVIEW;
+	return env.SEARCH;
+}
+
+/**
  * The writer's auth gate, shared by every `/search/admin/*` route: 401 with no token, 403 for a
- * person's token or a client without the permission, 503 with no `SEARCH` binding. Null when the
- * request may go on.
+ * person's token or a client without the permission, 503 with no usable search binding
+ * ({@link searchAdminFetcher}). Null when the request may go on.
  */
 function refuse(c: Auth0ActionContext, log: LogCollector): Response | null {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
-	if (!payload) {
+	const entraWriter = c.var.entraWriterRole === ENTRA_SEARCH_INDEX_WRITE_ROLE;
+	if (!payload && !entraWriter) {
 		log.emitError({ event: "search_admin.unauthorised", outcome: "unauthorised", status: 401 });
 		return c.json({ error: "Unauthorised" }, 401);
 	}
-	const refusal = forbiddenReason(payload);
+	const refusal = entraWriter ? null : forbiddenReason(payload!);
 	if (refusal) {
 		// The reason and client id say which half of the Auth0 setup is wrong; never the token or its scope.
-		log.addMessage(`reason=${refusal} azp=${clientId(payload)}`);
+		log.addMessage(`reason=${refusal} azp=${clientId(payload!)}`);
 		log.emitError({ event: "search_admin.forbidden", outcome: "forbidden", status: 403 });
 		return c.json(
 			{ error: `Forbidden: an M2M (client_credentials) token with ${SEARCH_INDEX_WRITE_PERMISSION} is required` },
 			403
 		);
 	}
-	if (!c.env.SEARCH) {
+	if (!searchAdminFetcher(c.env)) {
 		log.emitError({ event: "search_admin.no_binding", outcome: "error", status: 503 });
 		return c.json({ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }, 503);
 	}
@@ -80,7 +95,7 @@ export async function searchAdminDocs(c: Auth0ActionContext): Promise<Response> 
 
 	let upstream: Response;
 	try {
-		upstream = await c.env.SEARCH!.fetch(SEARCH_ADMIN_DOCS_URL, {
+		upstream = await searchAdminFetcher(c.env)!.fetch(SEARCH_ADMIN_DOCS_URL, {
 			method: "POST",
 			headers: { "content-type": "application/json; charset=utf-8" },
 			body: await c.req.text()
@@ -129,7 +144,7 @@ export async function searchAdminInventory(c: Auth0ActionContext): Promise<Respo
 
 	let upstream: Response;
 	try {
-		upstream = await c.env.SEARCH!.fetch(qs ? `${SEARCH_ADMIN_INVENTORY_URL}?${qs}` : SEARCH_ADMIN_INVENTORY_URL, {
+		upstream = await searchAdminFetcher(c.env)!.fetch(qs ? `${SEARCH_ADMIN_INVENTORY_URL}?${qs}` : SEARCH_ADMIN_INVENTORY_URL, {
 			method: "GET"
 		});
 	} catch (e) {
@@ -188,7 +203,7 @@ async function forwardRebuild(c: Auth0ActionContext, url: string, init: RequestI
 
 	let upstream: Response;
 	try {
-		upstream = await c.env.SEARCH!.fetch(url, init);
+		upstream = await searchAdminFetcher(c.env)!.fetch(url, init);
 	} catch (e) {
 		log.addMessage(`search binding failed: ${e instanceof Error ? e.message : String(e)}`);
 		log.emitError({ event: "search_admin.upstream_error", outcome: "error", status: 502 });

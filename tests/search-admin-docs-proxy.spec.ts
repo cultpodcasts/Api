@@ -5,7 +5,17 @@ import searchWorker from "../workers/search/src/index";
 import type { Auth0JwtPayload } from "../src/Auth0JwtPayload";
 import type { Env } from "../src/Env";
 import { createOpenApiRoute, searchIndexWriteAuth } from "../src/openapiRouteFactory";
-import { SEARCH_ADMIN_DOCS_URL, searchAdminDocs } from "../src/searchAdminDocs";
+import {
+	SEARCH_ADMIN_DOCS_URL,
+	SEARCH_REBUILD_ACTIONS,
+	searchAdminDocs,
+	searchAdminInventory,
+	searchAdminRebuild,
+	searchAdminRebuildStatus
+} from "../src/searchAdminDocs";
+import { parseJsonc } from "./jsonc";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { appWithAuthPayload, authJsonHeaders, testEnv } from "./honoTestApp";
 import { d1, migratedSearchDb } from "./support/searchD1";
 
@@ -128,5 +138,71 @@ describe("api Worker POST /search/admin/docs (SP-1.4)", () => {
 		const resp = await post(M2M_WRITER, fetcher);
 		expect(resp.status).toBe(502);
 		expect(await resp.json()).toEqual({ error: { code: "UpstreamSearchError", message: "Upstream search unavailable" } });
+	});
+});
+
+describe("api-preview never administers the production search index", () => {
+	beforeEach(() => {
+		vi.spyOn(console, "log").mockImplementation(() => {});
+		vi.spyOn(console, "info").mockImplementation(() => {});
+		vi.spyOn(console, "error").mockImplementation(() => {});
+	});
+	afterEach(() => vi.restoreAllMocks());
+
+	const routes = [
+		["docs write", "post", "/search/admin/docs", searchAdminDocs, "/search/admin/docs"],
+		["inventory", "get", "/search/admin/docs/inventory", searchAdminInventory, "/search/admin/docs/inventory"],
+		["rebuild status", "get", "/search/admin/rebuild", searchAdminRebuildStatus, "/search/admin/rebuild"],
+		...SEARCH_REBUILD_ACTIONS.map(
+			(action) => [`rebuild ${action}`, "post", "/search/admin/rebuild/:action", searchAdminRebuild, `/search/admin/rebuild/${action}`] as const
+		)
+	] as const;
+
+	function call(route: (typeof routes)[number], env: Partial<Env>) {
+		const [, method, path, handler, url] = route;
+		const app = appWithAuthPayload(path, method, handler, M2M_WRITER);
+		const init = method === "post" ? { method: "POST", headers: authJsonHeaders, body: "{}" } : {};
+		return app.request(url, init, testEnv(env));
+	}
+
+	const ok = () => binding(() => Response.json({}));
+
+	it.each(routes)("%s on api-preview uses SEARCH_PREVIEW, whatever searchD1Index says", async (...route) => {
+		const production = ok();
+		const preview = ok();
+		const resp = await call(route, {
+			apiEnvironment: "preview",
+			searchD1Index: "production",
+			SEARCH: production.fetcher,
+			SEARCH_PREVIEW: preview.fetcher
+		});
+		expect(resp.status).toBe(200);
+		expect(preview.calls).toHaveLength(1);
+		expect(production.calls).toEqual([]);
+	});
+
+	it.each(routes)("%s on api-preview without SEARCH_PREVIEW refuses with 503", async (...route) => {
+		const production = ok();
+		const resp = await call(route, { apiEnvironment: "preview", SEARCH: production.fetcher });
+		expect(resp.status).toBe(503);
+		expect(production.calls).toEqual([]);
+	});
+
+	it.each(routes)("%s on production uses SEARCH", async (...route) => {
+		const production = ok();
+		const resp = await call(route, { apiEnvironment: "production", SEARCH: production.fetcher });
+		expect(resp.status).toBe(200);
+		expect(production.calls).toHaveLength(1);
+	});
+
+	it("only api-preview binds SEARCH_PREVIEW, to search-preview", () => {
+		type Services = { services?: { binding: string; service: string }[]; vars?: { apiEnvironment?: string } };
+		const config = parseJsonc(readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8")) as Services & {
+			env: Record<string, Services>;
+		};
+		const preview = (worker: Services) => worker.services?.find((b) => b.binding === "SEARCH_PREVIEW")?.service;
+		expect(preview(config.env.preview)).toBe("search-preview");
+		expect(config.env.preview.vars?.apiEnvironment).toBe("preview");
+		for (const worker of [config, config.env.production, config.env.local]) expect(preview(worker)).toBeUndefined();
 	});
 });

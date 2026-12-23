@@ -174,6 +174,9 @@ sequenceDiagram
   permission is checked. A missing or invalid token is 401; a token without the permission, or a
   person's (non-client_credentials) token even with it, is 403. No new secret on either Worker:
   the api Worker already verifies Auth0 tokens with `auth0Issuer` / `auth0Audience`.
+- **api-preview:** every `/search/admin/*` route there uses `SEARCH_PREVIEW` (`search-preview`), never the
+  production index, whatever `searchD1Index` says, and answers 503 without that binding. Its searches may
+  still read the production index (Jon, 24 Nov 2026).
 - **Log:** each applied request logs `search: admin write` with the four counts.
 
 ## Inventory: `GET /admin/docs/inventory` (SP-2.2)
@@ -193,6 +196,8 @@ upserts and orphan deletes through `POST /admin/docs`.
 - **Auth:** the api Worker's `GET /search/admin/docs/inventory` uses the same gate as the write
   path (Auth0 M2M `write:search-index`), because only the writer reconciles. It forwards `after`
   and `limit` only. D1 failure is **503** (retryable).
+
+The Functions can use a Microsoft Entra token from their managed identity (app role `SearchIndex.Write`) on every `/search/admin/*` route instead: [docs/entra-machine-writers.md](../../docs/entra-machine-writers.md).
 
 ### Auth0 setup for the write path
 
@@ -594,8 +599,22 @@ flowchart LR
   A -->|"same body, seriesName<br/>(shadow now; served on preview after SP-4.1,<br/>production after SP-4.2)"| D["search Worker (D1)<br/>FIELD_MAP: podcastName = series_name"]
 ```
 
-D1 serves preview after SP-4.1 ([Api#230](https://github.com/cultpodcasts/Api/issues/230)) and production after
-SP-4.2 ([Api#231](https://github.com/cultpodcasts/Api/issues/231)). Until then it only answers the shadow query.
+D1 is the served `/search` engine on api-preview when `searchPrimaryEngine` is `d1` (SP-4.1,
+[Api#230](https://github.com/cultpodcasts/Api/issues/230); the preview wrangler default is `azure` until the preview soak starts). `searchD1Index` chooses
+which Worker: `production` (default today, Worker `search` / `cultpodcasts-search`) or `preview`
+(`search-preview` / `cultpodcasts-search-preview`). Production `api` stays on Azure until SP-4.2
+([Api#231](https://github.com/cultpodcasts/Api/issues/231)). When primary is D1, the shadow sampler is skipped
+so D1 is not compared with itself, and Azure is not called. Each D1 primary attempt uses the
+in-code constant `SEARCH_PRIMARY_TIMEOUT_MS` (3000 ms, not an env var) via shared `fetchD1Search`.
+Timeout, a thrown call, or HTTP 5xx is retried once; 400 is not retried; 429 is forwarded with
+`Retry-After`. After giving up, a timeout is 504 and other failures are 502 (`UpstreamSearchError`),
+stamped `@search.engine: "d1"` and logged with `requestId` and `attempts`. Other D1 HTTP errors
+are returned to the client with the same stamp. The `SEARCH` binding is required; api-preview also
+binds `SEARCH_PREVIEW`. The search Worker uses 400 for unsupported facet/filter syntax
+(see [Api#231](https://github.com/cultpodcasts/Api/issues/231)).
+
+A read that is slow rather than failed is hedged inside this Worker: after 1000 ms a second read starts on its own
+session and the first answer wins ([`docs/search-hedged-d1-read.md`](../../docs/search-hedged-d1-read.md), RPP #1863).
 
 1. **api Worker (primary).** `src/rewriteLegacyPodcastNameInSearchRequest.ts` rewrites
    `podcastName` to `seriesName` in `filter`, `orderby`, `select` and `facets` before the body
