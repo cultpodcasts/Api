@@ -20,6 +20,8 @@ export type Env = {
 	 * on `waitUntil` and log a `search shadow` comparison (SP-3.1).
 	 */
 	SEARCH?: Fetcher;
+	/** Rate limiting binding for `/mcp` and the `read:mcp` search routes (cultpodcasts/Api#364, mcpRateLimit.ts). */
+	MCP_RATE_LIMITER?: RateLimit;
 	auth0Issuer: string;
 	auth0Audience: string;
 	auth0ClientId: string;

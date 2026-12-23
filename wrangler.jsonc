@@ -60,6 +60,14 @@
       "service": "search"
     }
   ],
+  // Per-client limit on /mcp and the read:mcp search routes (Api #364). Per Cloudflare location.
+  "ratelimits": [
+    {
+      "name": "MCP_RATE_LIMITER",
+      "namespace_id": "3641",
+      "simple": { "limit": 120, "period": 60 }
+    }
+  ],
   "analytics_engine_datasets": [
     {
       "binding": "Analytics"
@@ -231,6 +239,14 @@
           "service": "search-preview"
         }
       ],
+      // Per-client limit on /mcp and the read:mcp search routes (Api #364). Per Cloudflare location.
+      "ratelimits": [
+        {
+          "name": "MCP_RATE_LIMITER",
+          "namespace_id": "3642",
+          "simple": { "limit": 120, "period": 60 }
+        }
+      ],
       "analytics_engine_datasets": [
         {
           "binding": "Analytics"
@@ -355,6 +371,14 @@
           "service": "search"
         }
       ],
+      // Per-client limit on /mcp and the read:mcp search routes (Api #364). Per Cloudflare location.
+      "ratelimits": [
+        {
+          "name": "MCP_RATE_LIMITER",
+          "namespace_id": "3644",
+          "simple": { "limit": 120, "period": 60 }
+        }
+      ],
       "analytics_engine_datasets": [
         {
           "binding": "Analytics"
@@ -475,6 +499,14 @@
           // env.local sets no name, so wrangler derives `<name>-<env>`.
           "binding": "SEARCH",
           "service": "search-local"
+        }
+      ],
+      // Per-client limit on /mcp and the read:mcp search routes (Api #364). Per Cloudflare location.
+      "ratelimits": [
+        {
+          "name": "MCP_RATE_LIMITER",
+          "namespace_id": "3643",
+          "simple": { "limit": 120, "period": 60 }
         }
       ],
       "analytics_engine_datasets": [

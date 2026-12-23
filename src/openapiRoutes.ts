@@ -2852,6 +2852,7 @@ export const SearchLookupEpisodeRoute = createOpenApiRoute(searchLookupEpisode, 
 			400: { description: "Unknown service or bad id", ...contentJson(searchWorkerErrorSchema) },
 			404: { description: "No document has that id", ...contentJson(searchWorkerErrorSchema) },
 			409: { description: "More than one document has that id; `ids` names them", ...contentJson(searchLookupConflictSchema) },
+			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
 			...authResponses
@@ -2872,6 +2873,7 @@ export const SearchDocByIdRoute = createOpenApiRoute(searchDocById, {
 			200: { description: "The document", ...contentJson(searchDocSchema) },
 			400: { description: "Bad id or series", ...contentJson(searchWorkerErrorSchema) },
 			404: { description: "No document with that id (and series, when given)", ...contentJson(searchWorkerErrorSchema) },
+			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
 			...authResponses
