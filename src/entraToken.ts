@@ -5,7 +5,7 @@
  * Separate from the Auth0 path on purpose: only the machine writer routes call this
  * (entraWriterAuth.ts). Nothing here logs; a token never leaves this module.
  */
-import { decodeJwt, getJwks, parseJwt, type DecodedJwt } from "@cfworker/jwt";
+import { decodeJwt, parseJwt, type DecodedJwt } from "@cfworker/jwt";
 import type { Env } from "./Env";
 
 export type EntraConfig = { tenantId: string; audience: string; writerClientId: string };
@@ -37,16 +37,29 @@ export function claimsEntraIssuer(token: string, config: EntraConfig): boolean {
 export const ENTRA_KEYS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Shortest gap between refetches of a cached key set, so made-up `kid`s cannot flood Entra. */
 export const ENTRA_KEYS_MIN_REFETCH_MS = 5 * 60 * 1000;
+/** Longest one read of the keys (discovery document, then JWKS) may take, and longest a request waits for it. */
+export const ENTRA_KEYS_FETCH_TIMEOUT_MS = 5000;
 
 type KeyCache = { keys: Map<string, CryptoKey>; fetchedAt: number; attemptedAt: number };
 const caches = new Map<string, KeyCache>();
+/** The one read in progress per issuer, shared by every request that needs keys meanwhile. */
+const inFlight = new Map<string, Promise<Map<string, CryptoKey>>>();
 
 export function resetEntraKeyCache(): void {
 	caches.clear();
+	inFlight.clear();
 }
 
-async function fetchKeys(issuer: string): Promise<Map<string, CryptoKey>> {
-	const jwks = await getJwks(issuer);
+async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
+	const response = await fetch(url, { signal });
+	if (!response.ok) throw new Error(`${response.status}`);
+	return (await response.json()) as T;
+}
+
+/** `@cfworker/jwt`'s `getJwks` takes no abort signal, so the two documents are read here. */
+async function fetchKeys(issuer: string, signal: AbortSignal): Promise<Map<string, CryptoKey>> {
+	const metadata = await readJson<{ jwks_uri: string }>(`${issuer}/.well-known/openid-configuration`, signal);
+	const jwks = await readJson<{ keys: JsonWebKey[] }>(metadata.jwks_uri, signal);
 	const keys = new Map<string, CryptoKey>();
 	for (const jwk of jwks.keys as (JsonWebKey & { kid?: string })[]) {
 		if (jwk.kty !== "RSA" || !jwk.kid) continue;
@@ -57,6 +70,53 @@ async function fetchKeys(issuer: string): Promise<Map<string, CryptoKey>> {
 	}
 	if (keys.size === 0) throw new Error("no signing keys");
 	return keys;
+}
+
+/** `work`, or a rejection after {@link ENTRA_KEYS_FETCH_TIMEOUT_MS}. */
+async function withTimeout<T>(work: Promise<T>, onTimeout?: () => void): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			work,
+			new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => {
+					onTimeout?.();
+					reject(new Error("timed out"));
+				}, ENTRA_KEYS_FETCH_TIMEOUT_MS);
+			})
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/**
+ * Reads the keys, or joins the read already in progress, and caches what it gets. Each waiter keeps
+ * its own clock: the Workers runtime can drop the I/O of the request that started a read (a client
+ * that went away), and a read that never settles must not be joined for ever.
+ */
+async function sharedKeys(issuer: string): Promise<Map<string, CryptoKey>> {
+	let pending = inFlight.get(issuer);
+	if (!pending) {
+		const abort = new AbortController();
+		pending = withTimeout(fetchKeys(issuer, abort.signal), () => abort.abort()).then(
+			(keys) => {
+				caches.set(issuer, { keys, fetchedAt: Date.now(), attemptedAt: Date.now() });
+				return keys;
+			},
+			(e) => {
+				const cache = caches.get(issuer);
+				if (cache) cache.attemptedAt = Date.now();
+				throw e;
+			}
+		);
+		inFlight.set(issuer, pending);
+	}
+	try {
+		return await withTimeout(pending);
+	} finally {
+		if (inFlight.get(issuer) === pending) inFlight.delete(issuer);
+	}
 }
 
 /**
@@ -75,12 +135,9 @@ async function resolveEntraKey(decoded: DecodedJwt): Promise<CryptoKey | null> {
 	if (cache && known && now - cache.fetchedAt < ENTRA_KEYS_MAX_AGE_MS) return known;
 	if (cache && now - cache.attemptedAt < ENTRA_KEYS_MIN_REFETCH_MS) return known ?? null;
 	try {
-		const keys = await fetchKeys(issuer);
-		caches.set(issuer, { keys, fetchedAt: Date.now(), attemptedAt: Date.now() });
-		return keys.get(kid) ?? null;
+		return (await sharedKeys(issuer)).get(kid) ?? null;
 	} catch (e) {
 		if (!cache) throw e;
-		cache.attemptedAt = Date.now();
 		return known ?? null;
 	}
 }

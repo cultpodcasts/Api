@@ -8,7 +8,7 @@ vi.mock("../src/HeroCurationDurableObject", () => ({
 		env.HERO_CURATION_DURABLE_OBJECT.get(env.HERO_CURATION_DURABLE_OBJECT.idFromName("global"))
 }));
 
-import { ENTRA_KEYS_MAX_AGE_MS, ENTRA_KEYS_MIN_REFETCH_MS, resetEntraKeyCache } from "../src/entraToken";
+import { ENTRA_KEYS_FETCH_TIMEOUT_MS, ENTRA_KEYS_MAX_AGE_MS, ENTRA_KEYS_MIN_REFETCH_MS, resetEntraKeyCache } from "../src/entraToken";
 import worker from "../src/index";
 import { registerOpenApiRoutes, type RegisteredOpenApiRoute } from "../src/registerOpenApiRoutes";
 import { testEnv } from "./support/honoRoute";
@@ -98,23 +98,31 @@ function auth0Token(claims: Record<string, unknown>): Promise<string> {
 /** What Entra's JWKS endpoint serves now; null is an outage. */
 let entraJwks: (JsonWebKey & { kid: string })[] | null;
 let jwksReads: number;
+/** Holds the JWKS answer back: `"hang"` never answers. */
+let jwksGate: Promise<void> | "hang" | null;
+let jwksSignal: AbortSignal | null | undefined;
 let logged: unknown[][];
 
 beforeEach(() => {
 	resetEntraKeyCache();
 	entraJwks = [entraKey.jwk];
 	jwksReads = 0;
+	jwksGate = null;
+	jwksSignal = undefined;
 	logged = [];
 	for (const level of ["log", "info", "warn", "error"] as const) {
 		vi.spyOn(console, level).mockImplementation((...args) => void logged.push(args));
 	}
-	vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+	vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
 		const url = String(input instanceof Request ? input.url : input);
 		if (url === `${ENTRA_ISSUER}/.well-known/openid-configuration`) {
 			return Response.json({ issuer: ENTRA_ISSUER, jwks_uri: "https://entra.test/keys" });
 		}
 		if (url === "https://entra.test/keys") {
 			jwksReads++;
+			jwksSignal = init?.signal;
+			if (jwksGate === "hang") return new Promise<Response>(() => {});
+			await jwksGate;
 			return entraJwks ? Response.json({ keys: entraJwks }) : new Response("secret upstream detail", { status: 500 });
 		}
 		if (url === `${AUTH0_ISSUER}.well-known/openid-configuration`) {
@@ -366,6 +374,100 @@ describe("Entra signing keys", () => {
 		expect(JSON.stringify(logged)).not.toContain("secret upstream detail");
 		entraJwks = [entraKey.jwk];
 		expect(await status(Promise.resolve(token))).toBe(200);
+	});
+});
+
+describe("Entra signing key reads", () => {
+	const route = writerRoutes[0];
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+
+	/** Sends one request per token while the JWKS answer is held, then releases it. */
+	async function together(tokens: string[]) {
+		let release!: () => void;
+		jwksGate = new Promise<void>((resolve) => (release = resolve));
+		const reads = jwksReads;
+		const responses = Promise.all(tokens.map(async (token) => (await send(route, token)).response.status));
+		await vi.waitFor(() => expect(jwksReads).toBeGreaterThan(reads));
+		await settle();
+		release();
+		return responses;
+	}
+
+	it("are shared by concurrent requests when nothing is cached", async () => {
+		const token = await entraToken();
+		expect(await together([token, token, token, token])).toEqual([200, 200, 200, 200]);
+		expect(jwksReads).toBe(1);
+	});
+
+	it("are shared by concurrent requests for a rotated key", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		await send(route, await entraToken());
+		entraJwks = [entraKey.jwk, rotatedKey.jwk];
+		vi.setSystemTime(Date.now() + ENTRA_KEYS_MIN_REFETCH_MS);
+		const token = await entraToken({}, rotatedKey);
+		expect(await together([token, token, token])).toEqual([200, 200, 200]);
+		expect(jwksReads).toBe(2);
+	});
+
+	it("that fail are shared too, and the next request reads again", async () => {
+		entraJwks = null;
+		const token = await entraToken();
+		expect(await together([token, token, token])).toEqual([401, 401, 401]);
+		expect(jwksReads).toBe(1);
+		entraJwks = [entraKey.jwk];
+		jwksGate = null;
+		expect((await send(route, token)).response.status).toBe(200);
+		expect(jwksReads).toBe(2);
+	});
+
+	it("time out with a 401, abort the request, and are not joined afterwards", async () => {
+		const token = await entraToken();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		jwksGate = "hang";
+		const first = send(route, token);
+		const second = send(route, token);
+		await vi.waitFor(() => expect(jwksReads).toBe(1));
+		await vi.advanceTimersByTimeAsync(ENTRA_KEYS_FETCH_TIMEOUT_MS);
+		expect((await first).response.status).toBe(401);
+		expect((await second).response.status).toBe(401);
+		expect(jwksSignal?.aborted).toBe(true);
+		expect(jwksReads).toBe(1);
+		jwksGate = null;
+		expect((await send(route, token)).response.status).toBe(200);
+		expect(jwksReads).toBe(2);
+	});
+
+	it("that time out leave a held key working", async () => {
+		const token = await entraToken({ exp: nowSeconds() + 3 * 86400 });
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+		expect((await send(route, token)).response.status).toBe(200);
+		vi.setSystemTime(Date.now() + ENTRA_KEYS_MAX_AGE_MS);
+		jwksGate = "hang";
+		const later = send(route, token);
+		await vi.waitFor(() => expect(jwksReads).toBe(2));
+		await vi.advanceTimersByTimeAsync(ENTRA_KEYS_FETCH_TIMEOUT_MS);
+		expect((await later).response.status).toBe(200);
+	});
+});
+
+describe("Entra success and failure evidence", () => {
+	it.each(writerRoutes)("logs entra.accepted with the role for $method $path", async (route) => {
+		await send(route, await entraToken());
+		const lines = JSON.stringify(logged);
+		expect(lines).toContain("entra.accepted");
+		expect(lines).toContain(`role=${route.role} ${route.method} ${route.path}`);
+	});
+
+	it("logs auth0.jwt_invalid, and nothing entra.*, for a token from the wrong issuer", async () => {
+		await send(writerRoutes[0], await entraToken({ iss: `https://sts.windows.net/${TENANT}/` }));
+		const lines = JSON.stringify(logged);
+		expect(lines).toContain("auth0.jwt_invalid");
+		expect(lines).not.toContain("entra.");
+	});
+
+	it("does not log entra.accepted for an Auth0 token", async () => {
+		await send(writerRoutes[0], await auth0Token({ scope: "write:search-index" }));
+		expect(JSON.stringify(logged)).not.toContain("entra.accepted");
 	});
 });
 

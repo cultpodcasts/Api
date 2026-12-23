@@ -17,62 +17,118 @@ route's role in `roles`. A token that fails a check is 401; a valid token withou
 route an Entra token is refused like any token Auth0 did not issue.
 
 Entra acceptance is **off** unless all three Worker vars are set. Code: `src/entraToken.ts`, `src/entraWriterAuth.ts`.
-Signing keys are cached for 24 hours and refetched on an unknown `kid` at most every 5 minutes.
+Signing keys are cached for 24 hours and refetched on an unknown `kid` at most every 5 minutes. A read times out after
+5 seconds, and requests that need keys at the same time share it.
 
 ## One-time setup
 
 PowerShell 7 (`pwsh`) and the Azure CLI. You need to be able to register applications and grant app roles
-(for example Cloud Application Administrator) and to read the `AutomatedInfra` resource group. Run the blocks once,
-in one PowerShell session. Do not re-run the create commands after a partial failure; continue from the failed line.
+(for example Cloud Application Administrator) and to read the `AutomatedInfra` resource group.
+
+Paste each block whole, in one PowerShell session. A block is a single `. { ... }` statement, so the first failed
+check stops all of it (pasted line by line, PowerShell would carry on past an error) and its variables stay in the
+session for the next block.
+
+### 0. Sign in and check the tenant and subscription
+
+Creates nothing. It shows where you are signed in, stops unless the Functions' identity is there and no
+registration with this name exists, and asks you to confirm.
 
 ```powershell
 az login
-$ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true
-
-$work = New-Item -ItemType Directory -Force (Join-Path $env:TEMP 'cultpodcasts-entra')
-
-# 1. App registration: single tenant, v2 access tokens, two application roles.
-$searchRoleId = [guid]::NewGuid().ToString()
-$heroRoleId = [guid]::NewGuid().ToString()
-$rolesFile = Join-Path $work 'app-roles.json'
-ConvertTo-Json -Depth 4 -InputObject @(
-    @{ id = $searchRoleId; value = 'SearchIndex.Write'; displayName = 'SearchIndex.Write'
-       description = 'Write the search index through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true },
-    @{ id = $heroRoleId; value = 'HeroCuration.Write'; displayName = 'HeroCuration.Write'
-       description = 'Read and append hero episodes through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true }
-) | Set-Content -Path $rolesFile -Encoding utf8NoBOM
-
-$appId = az ad app create --display-name 'cultpodcasts-api-worker' --sign-in-audience AzureADMyOrg `
-    --requested-access-token-version 2 --app-roles "@$rolesFile" --query appId -o tsv
-az ad app update --id $appId --identifier-uris "api://$appId"
-
-# 2. Service principal that only assigned callers can get a token for.
-$resourceSpId = az ad sp create --id $appId --query id -o tsv
-az ad sp update --id $resourceSpId --set appRoleAssignmentRequired=true
-
-# 3. The Functions' user-assigned identity, and both roles for it.
-$identity = az identity show -g AutomatedInfra -n user-assigned-identity-data-owner `
-    --query '{clientId:clientId, principalId:principalId}' -o json | ConvertFrom-Json
-
-foreach ($roleId in @($searchRoleId, $heroRoleId)) {
-    $bodyFile = Join-Path $work 'assignment.json'
-    @{ principalId = $identity.principalId; resourceId = $resourceSpId; appRoleId = $roleId } |
-        ConvertTo-Json | Set-Content -Path $bodyFile -Encoding utf8NoBOM
-    az rest --method POST `
-        --url "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo" `
-        --headers 'Content-Type=application/json' --body "@$bodyFile"
-}
-
-# 4. The three values (none is a secret).
-"entraTenantId       = $(az account show --query tenantId -o tsv)"
-"entraAudience       = $appId"
-"entraWriterClientId = $($identity.clientId)"
-"RPP scope           = api://$appId/.default"
 ```
 
-If `az ad sp create` or the role assignment fails because the new object is not found yet, wait a minute and re-run
-that line.
+```powershell
+. {
+    function Assert-Az([string]$Step, $Value = 'no output expected') {
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace("$Value")) { throw "Stopped: $Step failed. Nothing after it ran." }
+    }
+    $ready = $false
+
+    $account = az account show -o json | ConvertFrom-Json
+    Assert-Az 'az account show' $account.tenantId
+    "tenant       = $($account.tenantId) ($($account.tenantDefaultDomain))"
+    "subscription = $($account.id) ($($account.name))"
+
+    $identity = az identity show -g AutomatedInfra -n user-assigned-identity-data-owner -o json | ConvertFrom-Json
+    Assert-Az 'az identity show (wrong subscription? az account set --subscription <id>)' $identity.principalId
+    if ($identity.tenantId -ne $account.tenantId) { throw 'Stopped: the identity is in another tenant than the sign-in.' }
+
+    $existing = az ad app list --display-name 'cultpodcasts-api-worker' --query 'length(@)' -o tsv
+    Assert-Az 'az ad app list' $existing
+    if ($existing -ne '0') { throw 'Stopped: an app registration named cultpodcasts-api-worker already exists.' }
+
+    if ((Read-Host 'Is this the Cult Podcasts tenant and subscription? (yes/no)') -ne 'yes') { throw 'Stopped by you.' }
+    $ready = $true
+}
+```
+
+### 1 and 2. Register the app and its service principal
+
+Single tenant, v2 access tokens, two application roles, and only assigned callers can get a token.
+
+```powershell
+. {
+    if (-not $ready) { throw 'Stopped: block 0 did not finish.' }
+    $work = New-Item -ItemType Directory -Force (Join-Path $env:TEMP 'cultpodcasts-entra')
+    $searchRoleId = [guid]::NewGuid().ToString()
+    $heroRoleId = [guid]::NewGuid().ToString()
+    $rolesFile = Join-Path $work 'app-roles.json'
+    ConvertTo-Json -Depth 4 -InputObject @(
+        @{ id = $searchRoleId; value = 'SearchIndex.Write'; displayName = 'SearchIndex.Write'
+           description = 'Write the search index through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true },
+        @{ id = $heroRoleId; value = 'HeroCuration.Write'; displayName = 'HeroCuration.Write'
+           description = 'Read and append hero episodes through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true }
+    ) | Set-Content -Path $rolesFile -Encoding utf8NoBOM -ErrorAction Stop
+
+    $appId = az ad app create --display-name 'cultpodcasts-api-worker' --sign-in-audience AzureADMyOrg `
+        --requested-access-token-version 2 --app-roles "@$rolesFile" --query appId -o tsv
+    Assert-Az 'az ad app create' $appId
+
+    az ad app update --id $appId --identifier-uris "api://$appId"
+    Assert-Az 'az ad app update'
+
+    $resourceSpId = az ad sp create --id $appId --query id -o tsv
+    Assert-Az 'az ad sp create' $resourceSpId
+
+    az ad sp update --id $resourceSpId --set appRoleAssignmentRequired=true
+    Assert-Az 'az ad sp update'
+    "appId = $appId"
+}
+```
+
+If this stops after `az ad app create` succeeded (a new object can take a minute to be found), remove the half-made
+registration with `az ad app delete --id $appId`, then run blocks 0 to 2 again.
+
+### 3 and 4. Assign both roles to the Functions' identity and print the values
+
+Safe to run again: an assignment that exists is skipped.
+
+```powershell
+. {
+    if (-not $resourceSpId) { throw 'Stopped: blocks 1 and 2 did not finish.' }
+    $assignedUrl = "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo"
+    $bodyFile = Join-Path $work 'assignment.json'
+
+    foreach ($roleId in @($searchRoleId, $heroRoleId)) {
+        $current = az rest --method GET --url $assignedUrl -o json | ConvertFrom-Json
+        Assert-Az 'reading role assignments' $current
+        if ($current.value | Where-Object { $_.principalId -eq $identity.principalId -and $_.appRoleId -eq $roleId }) { continue }
+
+        @{ principalId = $identity.principalId; resourceId = $resourceSpId; appRoleId = $roleId } |
+            ConvertTo-Json | Set-Content -Path $bodyFile -Encoding utf8NoBOM -ErrorAction Stop
+        $assignment = az rest --method POST --url $assignedUrl --headers 'Content-Type=application/json' `
+            --body "@$bodyFile" --query id -o tsv
+        Assert-Az 'assigning a role' $assignment
+    }
+
+    # None of these is a secret.
+    "entraTenantId       = $($account.tenantId)"
+    "entraAudience       = $appId"
+    "entraWriterClientId = $($identity.clientId)"
+    "RPP scope           = api://$appId/.default"
+}
+```
 
 Check the registration and both assignments:
 
@@ -113,13 +169,24 @@ To withdraw access in Entra, delete the role assignment. Tokens already issued s
 
 ## Verification
 
-After step 4, in the api Worker's logs (Workers Logs):
+A successful write proves nothing by itself: `search_admin.ok` and `hero_curation.append_ok` are logged for Auth0
+callers too.
 
-- after the next search push: `search_admin.ok` for `searchAdminDocs`;
-- after the next hero promotion: `hero_curation.append_ok`;
-- no `entra.*` events. `entra.jwt_invalid` carries `reason` (`azp`, `tid`, or `invalid_token` for audience, issuer,
-  signature or expiry); `entra.forbidden` means the role is not in the token; `entra.keys_unavailable` means the
-  Worker could not read Entra's signing keys.
+**Entra is working** when the api Worker's logs (Workers Logs) show `entra.accepted` from `entraWriterAuth`, with the
+role and route, after the next search push (`role=SearchIndex.Write POST /search/admin/docs`) and the next hero
+promotion (`role=HeroCuration.Write POST /hero-curation/episodes`), each followed by the route's own success event.
+In the Functions' logs, `Api Worker token source ...` should name the managed identity.
 
-In the Functions' logs, `Api Worker token source ...` says which source is in use. A request to
-`POST https://api.cultpodcasts.com/search/admin/docs` with no token is still 401.
+**It is not working** if, on these routes, you see any of:
+
+| Event (api Worker) | Meaning |
+|--------------------|---------|
+| `auth0.jwt_invalid` (then `search_admin.unauthorised` or `hero_curation.unauthorised`) | The Worker did not treat the token as Entra, so **no `entra.*` event appears**. Its issuer is not the configured tenant's v2.0 issuer: a wrong or unset `entraTenantId` (or either other var unset), or a v1.0 token because `requestedAccessTokenVersion` is not 2. |
+| `entra.jwt_invalid` | Right issuer, refused: `reason=azp` (`entraWriterClientId`), `reason=tid`, or `reason=invalid_token` (`entraAudience`, signature or expiry). |
+| `entra.forbidden` | Valid token without the role: check the assignments; a token issued before them is cached for up to 24 hours. |
+| `entra.keys_unavailable` | The Worker could not read Entra's signing keys within 5 seconds, or at all. |
+| `auth0.no_bearer` | The caller sent no token. |
+
+The Functions' warning `Api Worker token: the managed identity could not get an Entra token` means nothing was sent.
+If there is no `entra.accepted` and no failure event either, check `Api Worker token source ...`: the Functions may
+still be on Auth0.

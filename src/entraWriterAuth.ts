@@ -27,15 +27,18 @@ export async function authenticateEntraWriter(
 	if (!claimsEntraIssuer(token, config)) return "not_entra";
 
 	const result = await verifyEntraToken(token, config);
-	if (result.ok && result.roles.includes(role)) {
-		c.set("auth0", () => undefined);
-		c.set("entraWriterRole", role);
-		return "accepted";
-	}
-
 	const log = new LogCollector();
 	log.collectRequest(c as any);
 	log.add({ route: "entraWriterAuth" });
+	if (result.ok && result.roles.includes(role)) {
+		c.set("auth0", () => undefined);
+		c.set("entraWriterRole", role);
+		// The only proof a write came in on Entra: the handler's own success line is the same for Auth0.
+		log.addMessage(`role=${role} ${c.req.method} ${c.req.path}`);
+		log.emit({ event: "entra.accepted", outcome: "success" });
+		return "accepted";
+	}
+
 	if (!result.ok) {
 		log.addMessage(`reason=${result.reason}`);
 		log.emitError({
