@@ -67,6 +67,45 @@ export type SearchEngineSnapshot = {
 	sessionConstraint?: string;
 };
 
+/** Most of the client's `orderby` kept on a shadow line and data point (Api #421). */
+export const SEARCH_SHADOW_ORDERBY_LIMIT = 200;
+
+/**
+ * The sort and paging both engines were asked for (Api #421), so an overlap miss can be classified.
+ * `orderby` is `""` when the request sent none or an empty one (the website's default "rank" sort);
+ * `skip` and `top` are absent when the request did not send them.
+ */
+export type SearchShadowPaging = { orderby?: string; skip?: number; top?: number };
+
+function pagingNumber(value: unknown): number | undefined {
+	const n = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+	return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+}
+
+/** Read {@link SearchShadowPaging} from the body sent to both engines. Empty when it is not a JSON object. */
+export function shadowPaging(requestBody: string): SearchShadowPaging {
+	let body: unknown;
+	try {
+		body = JSON.parse(requestBody);
+	} catch {
+		return {};
+	}
+	if (!isRecord(body)) return {};
+	const paging: SearchShadowPaging = {
+		orderby: typeof body.orderby === "string" ? body.orderby.trim().slice(0, SEARCH_SHADOW_ORDERBY_LIMIT) : ""
+	};
+	const skip = pagingNumber(body.skip);
+	if (skip !== undefined) paging.skip = skip;
+	const top = pagingNumber(body.top);
+	if (top !== undefined) paging.top = top;
+	return paging;
+}
+
+/** A comparison that failed its browse-overlap or count verdict (the samples whose ids are kept). */
+export function shadowComparisonFailed(slo: SearchShadowSlo): boolean {
+	return slo.overlapOk === false || slo.countWithin === false;
+}
+
 /** `browse`: no free text (empty or `*`), only a podcast/subject filter; `text`: a typed search. */
 export type SearchQueryKind = "text" | "browse";
 
@@ -102,7 +141,7 @@ export type SearchShadowOverlap = {
 	sameOrder: boolean;
 };
 
-export type SearchShadowLog = {
+export type SearchShadowLog = SearchShadowPaging & {
 	message: "search shadow";
 	requestId?: string;
 	/**
@@ -468,7 +507,8 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 		d1,
 		overlap,
 		slo: shadowSlo(args.azure, d1, overlap),
-		attempts
+		attempts,
+		...shadowPaging(args.requestBody)
 	};
 	if (attempts > 1 && retryReason) payload.retryReason = retryReason;
 	if (args.requestId) payload.requestId = args.requestId;
