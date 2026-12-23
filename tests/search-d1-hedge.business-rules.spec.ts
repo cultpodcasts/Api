@@ -35,6 +35,7 @@ function scriptedD1(...legs: Leg[]) {
 	upsertSearchDoc(db, { id: "ep-1", title: "Leaving the group", series_name: "Cult Talk" }, ["Scientology"]);
 	const inner = d1(db);
 	const sessions: number[] = [];
+	const subjectLookups: number[] = [];
 	const binding = {
 		withSession(constraint?: string) {
 			const index = sessions.length;
@@ -42,7 +43,10 @@ function scriptedD1(...legs: Leg[]) {
 			const leg = legs[Math.min(index, legs.length - 1)];
 			const session = inner.withSession(constraint as never);
 			return {
-				prepare: (sql: string) => session.prepare(sql),
+				prepare: (sql: string) => {
+					if (sql.startsWith("SELECT rowid_ref, subject")) subjectLookups.push(index);
+					return session.prepare(sql);
+				},
 				async batch(statements: D1PreparedStatement[]) {
 					if (leg === "hang") return new Promise<never>(() => {});
 					await new Promise((r) => setTimeout(r, leg.ms));
@@ -53,7 +57,7 @@ function scriptedD1(...legs: Leg[]) {
 			};
 		}
 	} as unknown as D1Database;
-	return { binding, sessions };
+	return { binding, sessions, subjectLookups };
 }
 
 const policy = (budget = new HedgeBudget()): D1HedgePolicy => ({ delayMs: DELAY, budget });
@@ -148,6 +152,14 @@ describe("the first answer wins", () => {
 		expect(resp.headers.get(HEDGE_HEADER)).toBe("primary_won");
 		expect(lines(logs, D1_READ_LOG)).toHaveLength(1);
 		expect(lines(logs, D1_READ_LOG)[0]).toMatchObject({ hedge: "primary_won", batchMs: DELAY + 30 });
+	});
+
+	it("does not run the losing read's second round trip once the request is answered", async () => {
+		const { binding, subjectLookups } = scriptedD1({ ms: DELAY + 500 }, { ms: 10 });
+		const pending = run(binding);
+		await vi.advanceTimersByTimeAsync(DELAY * 3);
+		expect((await pending).status).toBe(200);
+		expect(subjectLookups).toEqual([1]);
 	});
 
 	it("waits for the other read when one of them fails", async () => {
@@ -286,6 +298,49 @@ describe("no Azure fallback", () => {
 		await vi.advanceTimersByTimeAsync(DELAY + 10);
 		expect((await pending).status).toBe(200);
 		expect(infos.mock.calls.map((c) => c[0])).toContainEqual(expect.objectContaining({ d1Hedge: "hedge_won" }));
+	});
+});
+
+/** Session n: the first read fails after the hedge has started, then the hedge fails. */
+const slowFail: Leg = { ms: DELAY + 100, fail: "D1_ERROR: lost" };
+const quickFail: Leg = { ms: 5, fail: "D1_ERROR: lost" };
+
+describe("both reads failing reaches the api Worker", () => {
+	const searchLines = (spy: MockInstance) => spy.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((row) => row?.route === "/search");
+
+	it("is on the D1-primary error log line as both_failed", async () => {
+		vi.stubGlobal("fetch", vi.fn());
+		const pending = postSearch(apiEnv(scriptedD1(slowFail, quickFail, slowFail, quickFail).binding));
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS * 3);
+		expect((await pending).status).toBe(502);
+		expect(searchLines(errors)).toEqual([expect.objectContaining({ d1Hedge: "both_failed", attempts: 2 })]);
+	});
+
+	it("is not left on the log line when a later attempt succeeds", async () => {
+		vi.stubGlobal("fetch", vi.fn());
+		const pending = postSearch(apiEnv(scriptedD1(slowFail, quickFail, { ms: 10 }).binding));
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS * 3);
+		expect((await pending).status).toBe(200);
+		expect(searchLines(infos)).toHaveLength(1);
+		expect(searchLines(infos)[0]).not.toHaveProperty("d1Hedge");
+	});
+
+	it("is on the shadow sample and its data point, counted as unavailable", async () => {
+		const pending = runSearchShadow({
+			fetcher: apiEnv(scriptedD1(slowFail, quickFail, slowFail, quickFail).binding).SEARCH,
+			url: "https://search/indexes/episode/docs/search",
+			requestBody: JSON.stringify({ search: "leaving" }),
+			azure: snapshotSearchResponse(200, 100, { value: [{ id: "ep-1" }] }, 10),
+			topN: 10,
+			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS,
+			sleep: async () => {},
+			log: () => {}
+		});
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS * 3);
+		const sample = await pending;
+		expect(sample.d1).toMatchObject({ status: 503, hedge: "both_failed" });
+		expect(sample.slo.d1Unavailable).toBe(true);
+		expect(shadowDataPoint(sample).blobs?.[8]).toBe("both_failed");
 	});
 });
 

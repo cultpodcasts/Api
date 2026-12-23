@@ -195,7 +195,8 @@ export async function fetchD1Search(args: {
 			body: parsed,
 			retryAfter,
 			servedByRegion,
-			sessionConstraint
+			sessionConstraint,
+			hedge
 		};
 	};
 	try {

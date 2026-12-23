@@ -135,7 +135,7 @@ async function docsSearchTraced(
 	const attemptRead = async (attempt: number, hedged: boolean): Promise<SearchRead> => {
 		if (answered) throw new Error("superseded: the request has already been answered");
 		try {
-			return await runSearch(req, env, readSession(env), ranking, attempt, hedged, trace);
+			return await runSearch(req, env, readSession(env), ranking, attempt, hedged, trace, () => answered);
 		} catch (e) {
 			if (isRetryableD1ReadError(e)) sawOverload = true;
 			throw e;
@@ -384,7 +384,9 @@ async function runSearch(
 	ranking: RankingConfig,
 	attempt: number,
 	hedged: boolean,
-	trace: RequestTrace
+	trace: RequestTrace,
+	/** True once the other read has answered: this one then skips its second round trip. */
+	superseded: () => boolean
 ): Promise<SearchRead> {
 	const prepared = prepareSearch(req, ranking);
 	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
@@ -406,6 +408,7 @@ async function runSearch(
 			)
 		: null;
 	const subjectsByDoc = new Map<number, string[]>(); // pragma: allowlist secret
+	if (superseded()) throw new Error("superseded: the request has already been answered");
 	if (docs.length && (!want || want.has("subjects"))) { // pragma: allowlist secret
 		const subjectRows = await trace.timed(RoundTrip.Subjects, attempt, () => db.prepare(
 			// One JSON bind: a page can hold up to MAX_TOP hits, far past D1's 100-parameter limit.

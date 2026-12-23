@@ -13,7 +13,9 @@ Jon, 17 Dec 2026: when the first D1 read is slow, start a second one in parallel
 - A read that fails before 1000 ms is not hedged (overloads keep their retry in `d1-read-retry.ts`).
 - Nothing calls Azure. If neither read answers, the api Worker's own abort applies (shadow: 1.5 s then 5 s;
   D1 primary: 3 s twice, then 504) and counts it as unavailable.
-- The losing read cannot be cancelled (D1 has no abort); it is ignored.
+- The losing read cannot be cancelled (D1 has no abort); it is ignored, and it does not go on to its subjects
+  lookup.
+- In D1 primary, the log line `d1Hedge` describes the api attempt that answered, not an earlier failed one.
 - There is no setting. Turning hedging off is a code change and a search Worker deploy.
 
 ## Bounds on extra load
