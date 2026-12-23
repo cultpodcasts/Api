@@ -54,9 +54,10 @@ az login
     Assert-Az 'az identity show (wrong subscription? az account set --subscription <id>)' $identity.principalId
     if ($identity.tenantId -ne $account.tenantId) { throw 'Stopped: the identity is in another tenant than the sign-in.' }
 
-    $existing = az ad app list --display-name 'cultpodcasts-api-worker' --query 'length(@)' -o tsv
-    Assert-Az 'az ad app list' $existing
-    if ($existing -ne '0') { throw 'Stopped: an app registration named cultpodcasts-api-worker already exists.' }
+    # No parentheses in any --query: az is a batch file, and an unquoted ")" breaks it.
+    $existing = az ad app list --display-name 'cultpodcasts-api-worker' --query '[].appId' -o tsv
+    Assert-Az 'az ad app list'
+    if ($existing) { throw 'Stopped: an app registration named cultpodcasts-api-worker already exists.' }
 
     if ((Read-Host 'Is this the Cult Podcasts tenant and subscription? (yes/no)') -ne 'yes') { throw 'Stopped by you.' }
     $ready = $true
@@ -69,7 +70,9 @@ Single tenant, v2 access tokens, two application roles, and only assigned caller
 
 ```powershell
 . {
+    $appReady = $false
     if (-not $ready) { throw 'Stopped: block 0 did not finish.' }
+    $ready = $false
     $work = New-Item -ItemType Directory -Force (Join-Path $env:TEMP 'cultpodcasts-entra')
     $searchRoleId = [guid]::NewGuid().ToString()
     $heroRoleId = [guid]::NewGuid().ToString()
@@ -94,6 +97,7 @@ Single tenant, v2 access tokens, two application roles, and only assigned caller
     az ad sp update --id $resourceSpId --set appRoleAssignmentRequired=true
     Assert-Az 'az ad sp update'
     "appId = $appId"
+    $appReady = $true
 }
 ```
 
@@ -102,11 +106,14 @@ registration with `az ad app delete --id $appId`, then run blocks 0 to 2 again.
 
 ### 3 and 4. Assign both roles to the Functions' identity and print the values
 
+`user-assigned-identity-data-owner` is attached to all three Function apps (`api`, `discover` and `indexer`), so code in
+any of them can get a token with both roles. Only `api` and `indexer` are given `entra__Scope`.
+
 Safe to run again: an assignment that exists is skipped.
 
 ```powershell
 . {
-    if (-not $resourceSpId) { throw 'Stopped: blocks 1 and 2 did not finish.' }
+    if (-not $appReady) { throw 'Stopped: blocks 1 and 2 did not finish.' }
     $assignedUrl = "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo"
     $bodyFile = Join-Path $work 'assignment.json'
 
