@@ -48,7 +48,7 @@ export enum RoundTrip {
 }
 
 /** One timed D1 round trip. `ok` is false when it threw. */
-export type RoundTripTiming = { name: RoundTrip; attempt: number; ms: number; ok: boolean };
+export type RoundTripTiming = { name: RoundTrip; attempt: number; ms: number; ok: boolean; /** Set on the second, hedged read (d1-hedge.ts). */ hedge?: true };
 
 export enum RequestOutcome {
 	Ok = "ok",
@@ -82,7 +82,7 @@ export class RequestTrace {
 	}
 
 	/** Runs one D1 round trip, recording how long it took and whether it threw. */
-	async timed<T>(name: RoundTrip, attempt: number, read: () => Promise<T>): Promise<T> {
+	async timed<T>(name: RoundTrip, attempt: number, read: () => Promise<T>, hedged = false): Promise<T> {
 		this.phase = name === RoundTrip.Batch ? SearchPhase.Batch : SearchPhase.Subjects;
 		const begin = this.clock();
 		let ok = false;
@@ -91,24 +91,25 @@ export class RequestTrace {
 			ok = true;
 			return value;
 		} finally {
-			this.roundTrips.push({ name, attempt, ms: this.clock() - begin, ok });
+			this.roundTrips.push({ name, attempt, ms: this.clock() - begin, ok, ...(hedged ? { hedge: true as const } : {}) });
 		}
 	}
 
-	/** Duration of the latest round trip with this name, or undefined if it never ran. */
-	private latest(name: RoundTrip): number | undefined {
+	/** Duration of the latest round trip with this name in one read (first or hedged), or undefined. */
+	private latest(name: RoundTrip, hedged: boolean): number | undefined {
 		for (let i = this.roundTrips.length - 1; i >= 0; i -= 1) {
-			if (this.roundTrips[i].name === name) return this.roundTrips[i].ms;
+			const trip = this.roundTrips[i];
+			if (trip.name === name && (trip.hedge === true) === hedged) return trip.ms;
 		}
 		return undefined;
 	}
 
-	/** Fields added to `search: d1 read` and `search: D1 failure` (latest attempt's timings). */
-	fields(): { colo?: string; phase: SearchPhase; batchMs?: number; subjectsMs?: number } {
+	/** Fields added to `search: d1 read` and `search: D1 failure` (latest attempt's timings; `hedged` picks the winning read). */
+	fields(hedged = false): { colo?: string; phase: SearchPhase; batchMs?: number; subjectsMs?: number } {
 		const out: { colo?: string; phase: SearchPhase; batchMs?: number; subjectsMs?: number } = { phase: this.phase };
 		if (this.colo !== undefined) out.colo = this.colo;
-		const batchMs = this.latest(RoundTrip.Batch);
-		const subjectsMs = this.latest(RoundTrip.Subjects);
+		const batchMs = this.latest(RoundTrip.Batch, hedged);
+		const subjectsMs = this.latest(RoundTrip.Subjects, hedged);
 		if (batchMs !== undefined) out.batchMs = batchMs;
 		if (subjectsMs !== undefined) out.subjectsMs = subjectsMs;
 		return out;
@@ -134,7 +135,7 @@ export function logArrival(trace: RequestTrace, context: ArrivalContext): void {
 export function logSlowIfNeeded(
 	trace: RequestTrace,
 	outcome: RequestOutcome,
-	extra: { status: number; attempts?: number } 
+	extra: { status: number; attempts?: number; hedge?: string }
 ): boolean {
 	const durationMs = trace.elapsedMs();
 	if (durationMs < SLOW_REQUEST_MS) return false;
@@ -149,9 +150,10 @@ export function logSlowIfNeeded(
 		phase: trace.phase,
 		durationMs,
 		roundTripMs,
-		/** Handler time spent outside any D1 round trip: parsing, mapping, retry pauses. */
+		/** Handler time spent outside any D1 round trip: parsing, mapping, retry pauses. Negative when a hedge overlapped the first read. */
 		outsideRoundTripsMs: durationMs - roundTripMs,
 		attempts: extra.attempts ?? 1,
+		...(extra.hedge !== undefined ? { hedge: extra.hedge } : {}),
 		roundTrips: trace.roundTrips,
 		handlerStartedAt: new Date(trace.startedAt).toISOString(),
 		slowThresholdMs: SLOW_REQUEST_MS

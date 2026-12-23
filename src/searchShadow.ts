@@ -66,6 +66,8 @@ export type SearchEngineSnapshot = {
 	cacheStatus?: string;
 	servedByRegion?: string;
 	sessionConstraint?: string;
+	/** D1 only: which read answered when the search Worker hedged (RPP #1863); absent otherwise. */
+	hedge?: string;
 };
 
 /** Most of the client's `orderby` kept on a shadow line and data point (Api #421). */
@@ -400,6 +402,7 @@ function snapshotFromD1Fetch(fetched: D1SearchFetchResult, topN: number): Search
 	const snap = snapshotSearchResponse(fetched.status, fetched.latencyMs, fetched.body, topN, error);
 	if (fetched.servedByRegion) snap.servedByRegion = fetched.servedByRegion;
 	if (fetched.sessionConstraint) snap.sessionConstraint = fetched.sessionConstraint;
+	if (fetched.hedge) snap.hedge = fetched.hedge;
 	return snap;
 }
 

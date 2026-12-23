@@ -5,9 +5,20 @@ import {
 	readSession,
 	requestIdFromRequest,
 	SearchWorkerRoute,
+	SearchWorkerEngine,
 	servedBy
 } from "./d1-session";
-import { D1ReadRetryError, DEFAULT_D1_READ_RETRY, withD1ReadRetry, type D1ReadRetryPolicy } from "./d1-read-retry";
+import {
+	DEFAULT_D1_HEDGE,
+	HEDGE_HEADER,
+	HEDGE_LOG,
+	HEDGE_SKIPPED_LOG,
+	HedgeOutcome,
+	HedgeSkip,
+	withHedgedD1Read,
+	type D1HedgePolicy
+} from "./d1-hedge";
+import { D1ReadRetryError, DEFAULT_D1_READ_RETRY, isRetryableD1ReadError, withD1ReadRetry, type D1ReadRetryPolicy } from "./d1-read-retry";
 import type { SearchEnv } from "./env";
 import { badRequest, d1Unavailable, SearchRequestError } from "./errors";
 import { json } from "./health";
@@ -37,7 +48,9 @@ import { DEFAULT_RANKING, rankingSql, relevanceScore, unwrapAzurePhraseBoost, ty
  *
  * Errors: a bad body, filter or facet is 400 `{ error: { code, message } }` like Azure; a D1
  * failure or overload is 503 (retryable). A D1 overload is first retried here, bounded and with
- * jitter, on a fresh read session ({@link withD1ReadRetry}, Api #346); reads only.
+ * jitter, on a fresh read session ({@link withD1ReadRetry}, Api #346); reads only. A read that is
+ * slow rather than failed is hedged with a second read on its own session, first answer wins
+ * ({@link withHedgedD1Read}, RPP #1863). Nothing here ever calls Azure.
  *
  * Reads go through one D1 session per request (SP-1.2, {@link readSession}), so they can be
  * served by the nearest read replica, and each successful request logs where it was served.
@@ -77,7 +90,8 @@ export async function docsSearch(
 	ranking: RankingConfig = DEFAULT_RANKING,
 	retry: D1ReadRetryPolicy = DEFAULT_D1_READ_RETRY,
 	/** Clock for the Api #392 instrumentation only; the retry budget keeps using `started` and `retry.now`. */
-	clock: () => number = Date.now
+	clock: () => number = Date.now,
+	hedge: D1HedgePolicy = DEFAULT_D1_HEDGE
 ): Promise<Response> {
 	const started = Date.now();
 	const requestId = requestIdFromRequest(request);
@@ -86,7 +100,7 @@ export async function docsSearch(
 	logArrival(trace, { environment: env.searchEnvironment, method: request.method });
 	watchCallerAbort(request, trace);
 	try {
-		return await docsSearchTraced(request, env, ranking, retry, started, requestId, trace);
+		return await docsSearchTraced(request, env, ranking, retry, hedge, started, requestId, trace);
 	} finally {
 		trace.finished = true;
 	}
@@ -97,6 +111,7 @@ async function docsSearchTraced(
 	env: SearchEnv,
 	ranking: RankingConfig,
 	retry: D1ReadRetryPolicy,
+	hedge: D1HedgePolicy,
 	started: number,
 	requestId: string | undefined,
 	trace: RequestTrace
@@ -113,16 +128,45 @@ async function docsSearchTraced(
 		logSlowIfNeeded(trace, RequestOutcome.BadRequest, { status: 400 });
 		return badRequest(e, { ...logCtx, durationMs: Date.now() - started });
 	}
+	// The budget clock stops both reads once one has answered; an overload stops the hedge.
+	let answered = false;
+	let sawOverload = false;
+	let bothFailed = false;
+	const attemptRead = async (attempt: number, hedged: boolean): Promise<SearchRead> => {
+		if (answered) throw new Error("superseded: the request has already been answered");
+		try {
+			return await runSearch(req, env, readSession(env), ranking, attempt, hedged, trace);
+		} catch (e) {
+			if (isRetryableD1ReadError(e)) sawOverload = true;
+			throw e;
+		}
+	};
+	const hedgeLine = () => ({
+		requestId,
+		route: SearchWorkerRoute.DocsSearch,
+		environment: env.searchEnvironment ?? "unknown",
+		engine: SearchWorkerEngine.D1,
+		colo: trace.colo,
+		afterMs: hedge.delayMs
+	});
 	try {
-		// One read session per attempt: a retry may reach a less busy replica, and each attempt
-		// still reads one consistent database (page, count, facets and subjects).
-		const { value } = await withD1ReadRetry(
-			(attempt) => runSearch(req, env, readSession(env), ranking, started, requestId, attempt, trace),
-			started,
-			retry
+		// One read session per attempt: a retry or a hedge may reach a less busy replica, and each
+		// attempt still reads one consistent database (page, count, facets and subjects).
+		const { value: read, hedge: outcome } = await withHedgedD1Read<SearchRead>(
+			{
+				primary: async () => (await withD1ReadRetry((attempt) => attemptRead(attempt, false), started, retry)).value,
+				hedge: () => attemptRead(1, true),
+				blocked: () => (request.signal?.aborted ? HedgeSkip.CallerAborted : sawOverload ? HedgeSkip.Overload : undefined),
+				onHedge: () => console.info(HEDGE_LOG, hedgeLine()),
+				onSkip: (reason) => console.info(HEDGE_SKIPPED_LOG, { ...hedgeLine(), reason }),
+				onBothFailed: () => (bothFailed = true)
+			},
+			hedge
 		);
-		return value;
+		answered = true;
+		return respond(env, read, outcome, started, requestId, trace);
 	} catch (e) {
+		answered = true;
 		const durationMs = Date.now() - started;
 		const attempts = e instanceof D1ReadRetryError ? e.attempts : 1;
 		const cause = e instanceof D1ReadRetryError ? e.lastError : e;
@@ -130,8 +174,11 @@ async function docsSearchTraced(
 			logSlowIfNeeded(trace, RequestOutcome.BadRequest, { status: 400, attempts });
 			return badRequest(cause, { ...logCtx, durationMs });
 		}
-		logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503, attempts });
-		return d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1, ...trace.fields() });
+		const hedged = bothFailed ? { hedge: HedgeOutcome.BothFailed } : {};
+		logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503, attempts, ...hedged });
+		const response = d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1, ...trace.fields(), ...hedged });
+		if (bothFailed) response.headers.set(HEDGE_HEADER, HedgeOutcome.BothFailed);
+		return response;
 	}
 }
 
@@ -321,23 +368,30 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	return { page, count, facets, scored: match !== null };
 }
 
-/** `db` is the request's read session: every statement below must use it, never `env.SEARCH_DB`. */
+/** One complete read: what the response and its log line need. Nothing is logged until it wins. */
+type SearchRead = {
+	body: unknown;
+	reads: { meta?: D1Meta }[];
+	attempt: number;
+	hedged: boolean;
+};
+
+/** `db` is this read's session: every statement below must use it, never `env.SEARCH_DB`. */
 async function runSearch(
 	req: ODataSearchRequest,
 	env: SearchEnv,
 	db: D1DatabaseSession,
 	ranking: RankingConfig,
-	started: number,
-	requestId: string | undefined,
 	attempt: number,
+	hedged: boolean,
 	trace: RequestTrace
-): Promise<Response> {
+): Promise<SearchRead> {
 	const prepared = prepareSearch(req, ranking);
 	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
 	if (prepared.count) statements.push(db.prepare(prepared.count.sql).bind(...prepared.count.binds));
 	for (const facet of prepared.facets) statements.push(db.prepare(facet.statement.sql).bind(...facet.statement.binds));
 
-	const results = await trace.timed(RoundTrip.Batch, attempt, () => db.batch(statements));
+	const results = await trace.timed(RoundTrip.Batch, attempt, () => db.batch(statements), hedged);
 	const reads: { meta?: D1Meta }[] = [...results];
 	const docs = results[0].results as unknown as (AzureSearchDocRow & { tier: number; bm: number })[];
 	const total = prepared.count ? (results[1].results[0] as { n: number }).n : undefined;
@@ -358,7 +412,7 @@ async function runSearch(
 			"SELECT rowid_ref, subject FROM doc_subjects WHERE rowid_ref IN (SELECT value FROM json_each(?))" // pragma: allowlist secret
 		)
 			.bind(JSON.stringify(docs.map((d) => d.rowid)))
-			.all<{ rowid_ref: number; subject: string }>());
+			.all<{ rowid_ref: number; subject: string }>(), hedged);
 		reads.push(subjectRows);
 		for (const row of subjectRows.results) {
 			const list = subjectsByDoc.get(row.rowid_ref) ?? []; // pragma: allowlist secret
@@ -386,7 +440,21 @@ async function runSearch(
 			...(prepared.facets.length ? { facets } : {})
 		}
 	);
+	return { body, reads, attempt, hedged };
+}
+
+/** Logs and answers from the read that won. */
+function respond(
+	env: SearchEnv,
+	read: SearchRead,
+	outcome: HedgeOutcome | undefined,
+	started: number,
+	requestId: string | undefined,
+	trace: RequestTrace
+): Response {
+	const { body, reads, attempt, hedged } = read;
 	const summary = servedBy(reads);
+	const hedge = outcome === undefined ? {} : { hedge: outcome };
 	trace.phase = SearchPhase.Respond;
 	logServedBy(SearchWorkerRoute.DocsSearch, env, reads, {
 		requestId,
@@ -394,14 +462,18 @@ async function runSearch(
 		durationMs: Date.now() - started,
 		attempts: attempt,
 		retryCount: attempt - 1,
-		...trace.fields()
+		...trace.fields(hedged),
+		...hedge
 	});
-	logSlowIfNeeded(trace, RequestOutcome.Ok, { status: 200, attempts: attempt });
+	logSlowIfNeeded(trace, RequestOutcome.Ok, { status: 200, attempts: attempt, ...hedge });
 	const headers: Record<string, string> = {
 		"x-search-session-constraint": READ_SESSION_CONSTRAINT
 	};
 	if (summary.servedByRegion) {
 		headers["x-search-served-by-region"] = summary.servedByRegion;
+	}
+	if (outcome !== undefined) {
+		headers[HEDGE_HEADER] = outcome;
 	}
 	return json(body, 200, headers);
 }
