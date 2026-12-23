@@ -104,7 +104,6 @@ import { getSubjects } from "./getSubjects";
 import { homepage } from "./homepage";
 import { homepageSsr } from "./homepageSsr";
 import { searchSuggestions } from "./searchSuggestions";
-import { tvShowLinks } from "./tvShowLinks";
 import { getPodcastBacklogStatusByName, indexPodcastBacklogByName, indexPodcastByName, previewPodcastBacklogByName } from "./indexPodcastByName";
 import { indexNewsOrganisation, indexTvShow } from "./indexCatalogueParent";
 import {
@@ -160,7 +159,6 @@ import {
 	homepageResponseSchema,
 	preProcessedHomepageResponseSchema,
 	searchSuggestionsResponseSchema,
-	tvShowLinksResponseSchema,
 	indexPodcastBacklogAcceptedResponseSchema,
 	indexPodcastBacklogJobStatusResponseSchema,
 	indexPodcastBacklogPreviewResponseSchema,
@@ -430,7 +428,7 @@ export const UpdateTvShowRoute = createOpenApiRoute(updateTvShow, {
 		summary: "Patch TV show publisher fields and IMDb/TheTVDB/TMDB identity ids",
 		description:
 			"`id` is the show guid. Omitted or null fields are unchanged. Same publisher fields, service ids and rules as `PATCH /newsorganisation/{id}` except `additionalYouTubeChannels` / `additionalYouTubeChannelIds` (news organisations only, RPP #1370), " +
-			"plus `imdbId` / `tvdbId` / `tmdbId`. `services` is a per-key patch of the show's watch links (RedditPodcastPoster#1895), published for the public show page. When the show has an IMDb or TMDB id, an empty publisher is filled from TMDB (first named network, else first named production company); a publisher sent or cleared in this PATCH is left alone (RedditPodcastPoster#1436). A change to `imdbId`, `tvdbId` or `tmdbId` is also copied onto every episode of the show as series identity ids (RedditPodcastPoster#1437). `searchTerms`, `language` and `removed` are also copied to every episode of the show (RPP #1053). " +
+			"plus `imdbId` / `tvdbId` / `tmdbId`. `services` is a per-key patch of the show's watch links (RedditPodcastPoster#1895). When the show has an IMDb or TMDB id, an empty publisher is filled from TMDB (first named network, else first named production company); a publisher sent or cleared in this PATCH is left alone (RedditPodcastPoster#1436). A change to `imdbId`, `tvdbId` or `tmdbId` is also copied onto every episode of the show as series identity ids (RedditPodcastPoster#1437). `searchTerms`, `language` and `removed` are also copied to every episode of the show (RPP #1053). " +
 			"Discovery flags (podcast wire names and rules, RPP #1135): `ignoreAllEpisodes`, `bypassShortEpisodeChecking`, `alwaysPromoteAsHero`, `skipEnrichingFromYouTube`, `minimumDuration` (`\"\"` clears), `releaseAuthority` / `unsetReleaseAuthority`, `youTubePublicationDelay` (`\"\"` clears) and the regexes (`titleRegex`, `descriptionRegex`, `episodeMatchRegex`, `episodeIncludeTitleRegex`). An explicit `false` is stored (it is not the same as omitting the field). TV shows have no flag defaults. " +
 			"`removed` cascades like a podcast removal: each episode's `parentRemoved` is set / cleared (its own `removed` is untouched) " +
 			"and on removal every episode's search document is deleted; restored episodes are re-added by the next indexer run. " +
@@ -860,23 +858,6 @@ export const SearchSuggestionsRoute = createOpenApiRoute(searchSuggestions, {
                 ...contentJson(searchSuggestionsResponseSchema)
             },
             404: { description: "Search-suggestions object missing from R2" }
-        }
-    }
-});
-
-export const TvShowLinksRoute = createOpenApiRoute(tvShowLinks, {
-    schema: {
-        tags: [OpenApiTags.Public],
-        summary: "Get TV show watch links",
-        description:
-            "Returns R2 key `tvshow-links` (ContentOptions.TvShowLinksKey): the watch links (service key to URL) " +
-            "of every TV show that has one, by show name (RedditPodcastPoster#1895).",
-        responses: {
-            200: {
-                description: "TV show watch links",
-                ...contentJson(tvShowLinksResponseSchema)
-            },
-            404: { description: "TV show links object missing from R2" }
         }
     }
 });
