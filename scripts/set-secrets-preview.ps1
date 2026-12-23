@@ -80,7 +80,14 @@ try {
         'auth0ClientId'
         'browserRenderingServices'
         'cfAnalyticsReadToken'
+        'entraTenantId'
+        'entraAudience'
+        'entraWriterClientId'
     )
+
+    # Not uploaded when empty or absent, so a run never blanks values set directly
+    # (docs/entra-machine-writers.md).
+    $skipWhenEmpty = @('entraTenantId', 'entraAudience', 'entraWriterClientId')
 
     $mustBeNonEmpty = @(
         'apihost', 'apikey', 'auth0Audience', 'auth0Issuer',
@@ -89,7 +96,14 @@ try {
     )
 
     foreach ($name in $secretNames) {
+        if ($skipWhenEmpty -contains $name -and -not $fromFile.Contains($name) -and $null -eq [Environment]::GetEnvironmentVariable($name)) {
+            continue
+        }
         $value = Get-SecretValue $name $fromFile
+        if ($skipWhenEmpty -contains $name -and [string]::IsNullOrWhiteSpace($value)) {
+            Write-Host "Skipping $name (empty)."
+            continue
+        }
         if ($mustBeNonEmpty -contains $name -and [string]::IsNullOrWhiteSpace($value)) {
             throw "Secret '$name' is empty. Fill it in '$secretsFile' before running."
         }

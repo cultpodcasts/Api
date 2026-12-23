@@ -4,6 +4,7 @@ import type { Env } from "./Env";
 import { hasPermission } from "./hasPermission";
 import { LogCollector } from "./LogCollector";
 import { SEARCH_INDEX_WRITE_PERMISSION } from "./searchIndexWritePermission";
+import { ENTRA_SEARCH_INDEX_WRITE_ROLE } from "./entraWriterRoles";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
@@ -54,14 +55,15 @@ export function searchAdminFetcher(env: Pick<Env, "SEARCH" | "SEARCH_PREVIEW" | 
  */
 function refuse(c: Auth0ActionContext, log: LogCollector): Response | null {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
-	if (!payload) {
+	const entraWriter = c.var.entraWriterRole === ENTRA_SEARCH_INDEX_WRITE_ROLE;
+	if (!payload && !entraWriter) {
 		log.emitError({ event: "search_admin.unauthorised", outcome: "unauthorised", status: 401 });
 		return c.json({ error: "Unauthorised" }, 401);
 	}
-	const refusal = forbiddenReason(payload);
+	const refusal = entraWriter ? null : forbiddenReason(payload!);
 	if (refusal) {
 		// The reason and client id say which half of the Auth0 setup is wrong; never the token or its scope.
-		log.addMessage(`reason=${refusal} azp=${clientId(payload)}`);
+		log.addMessage(`reason=${refusal} azp=${clientId(payload!)}`);
 		log.emitError({ event: "search_admin.forbidden", outcome: "forbidden", status: 403 });
 		return c.json(
 			{ error: `Forbidden: an M2M (client_credentials) token with ${SEARCH_INDEX_WRITE_PERMISSION} is required` },

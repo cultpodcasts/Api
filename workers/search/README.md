@@ -197,6 +197,8 @@ upserts and orphan deletes through `POST /admin/docs`.
   path (Auth0 M2M `write:search-index`), because only the writer reconciles. It forwards `after`
   and `limit` only. D1 failure is **503** (retryable).
 
+The Functions can use a Microsoft Entra token from their managed identity (app role `SearchIndex.Write`) on every `/search/admin/*` route instead: [docs/entra-machine-writers.md](../../docs/entra-machine-writers.md).
+
 ### Auth0 setup for the write path
 
 Terraform, not the dashboard ([Api#284](https://github.com/cultpodcasts/Api/issues/284)):

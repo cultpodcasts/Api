@@ -53,6 +53,12 @@ Process environment variables with the same key names override file values if se
 - `BROWSER` — Cloudflare Browser Rendering binding (`wrangler.jsonc` `browser.binding`)
 - `StreamMeta` — KV namespace for prepare meta cache (`stream-meta:v2:<url>`)
 
+## Entra machine writers
+
+`entraTenantId`, `entraAudience`, `entraWriterClientId`: all three or Entra tokens are not accepted. Optional on every
+Worker; the upload scripts skip an empty one. Where the values come from, and the rollout:
+[entra-machine-writers.md](entra-machine-writers.md).
+
 ## Search shadow soak page
 
 `cfAnalyticsReadToken` — Cloudflare account API token with **only** `Account → Account Analytics → Read`,
