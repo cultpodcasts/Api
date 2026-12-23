@@ -22,6 +22,8 @@ import { Auth0Middleware } from './Auth0Middleware';
 import type { AppContext } from './AppContext';
 import { mcpReadRefusal } from './mcpReadAccess';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
+import { mcpOriginAllowed } from './mcpOrigin';
+import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
 const MCP_PATH = '/mcp';
 const MCP_MAX_BODY_BYTES = 64 * 1024;
@@ -318,6 +320,13 @@ app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
 const mcpApp = new Hono<{ Bindings: Env } & AppContext>();
+// Origin is checked first, on every method, before any token work (cultpodcasts/Api#364).
+mcpApp.use('/', async (c, next) => {
+	if (!mcpOriginAllowed(c.req.header('Origin'))) {
+		return c.json({ error: 'Forbidden: Origin not allowed' }, 403);
+	}
+	await next();
+});
 mcpApp.use('/', Auth0Middleware);
 // Streamable HTTP clients may probe for an SSE stream with GET; this server offers none.
 mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
@@ -326,6 +335,9 @@ mcpApp.post('/', async (c) => {
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
+	}
+	if (await isMcpRateLimited(c.env, payload!, 'mcp')) {
+		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { 'Retry-After': String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
 	// Reject an oversized body before parsing it (the read tools take a few short strings).
 	const declaredLength = Number(c.req.header('Content-Length') ?? '0');
