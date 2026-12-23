@@ -133,7 +133,6 @@ import {
 	SearchAdminRebuildStatusRoute,
 	SearchRoute,
 	SearchSuggestionsRoute,
-	TvShowLinksRoute,
 	StreamingScrapeSurveyRoute,
 	SubmitDiscoveryOutcomeRoute,
 	SubmitDiscoveryRoute,
@@ -208,7 +207,6 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/homepage", HomepageRoute);
 	add("get", "/homepage-ssr", HomepageSsrRoute);
 	add("get", "/search-suggestions", SearchSuggestionsRoute);
-	add("get", "/tvshow-links", TvShowLinksRoute);
 	add("get", "/subjects", GetSubjectsRoute);
 	add("get", "/people", GetPeopleRoute);
 	add("get", "/person/:name", GetPersonByNameRoute);

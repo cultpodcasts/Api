@@ -2294,14 +2294,6 @@ export const searchSuggestionsResponseSchema = z.object({
 	entries: z.array(searchSuggestionEntrySchema)
 });
 
-/** R2 `tvshow-links` — public TV show watch links (RPP #1895). */
-export const tvShowLinksResponseSchema = z.object({
-	shows: z.array(z.object({
-		name: z.string(),
-		urls: z.record(z.string(), z.string().url())
-	}))
-});
-
 /**
  * R2 `homepage-ssr` (PreProcessedHomepageKey) —
  * RedditPodcastPoster.Models.HomePage.PreProcessedHomePageModel (JSON, not HTML).
