@@ -1,4 +1,4 @@
-import type { SearchShadowLog } from "./searchShadow";
+import { shadowComparisonFailed, type SearchShadowLog } from "./searchShadow";
 
 /**
  * Search shadow soak dashboard data (cultpodcasts/Api#304, soak RPP #1323, gate RPP #1316).
@@ -48,6 +48,15 @@ export const SOAK_RAG_OVERLAP_AMBER = 0.97;
 
 const MS_PER_DAY = 86_400_000;
 
+/** Most hit ids per engine kept on a failing sample's data point (Api #421). */
+export const SOAK_FAILING_IDS_LIMIT = 10;
+
+/** Comma-joined capped ids, only for a failing comparison; otherwise empty. */
+function failingIds(log: SearchShadowLog, ids: string[]): string {
+	if (!shadowComparisonFailed(log.slo)) return "";
+	return ids.slice(0, SOAK_FAILING_IDS_LIMIT).map((id) => id.slice(0, 64)).join(",");
+}
+
 function flag(value: boolean | undefined): number {
 	return value ? 1 : 0;
 }
@@ -55,8 +64,10 @@ function flag(value: boolean | undefined): number {
 /**
  * Analytics Engine data point for one shadow sample. Doubles (1-based, as named in SQL):
  * 1 azure.latencyMs, 2 d1.latencyMs, 3 slo.d1Unavailable, 4 slo.bothOk, 5 countWithin present,
- * 6 slo.countWithin, 7 overlapOk present, 8 slo.overlapOk, 9 browse, 10 overlap.matched.
- * Blobs: 1 queryKind, 2 azure.cacheStatus, 3 d1.status, 4 d1.error (truncated). No query text.
+ * 6 slo.countWithin, 7 overlapOk present, 8 slo.overlapOk, 9 browse, 10 overlap.matched,
+ * 11 attempts, 12 skip (0 when not sent), 13 top (0 when not sent).
+ * Blobs: 1 queryKind, 2 azure.cacheStatus, 3 d1.status, 4 d1.error (truncated), 5 retryReason,
+ * 6 orderby, 7 Azure ids and 8 D1 ids (failing comparisons only, capped). No query text.
  */
 export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint {
 	return {
@@ -67,7 +78,11 @@ export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint 
 			log.d1.status === undefined ? "" : String(log.d1.status),
 			(log.d1.error ?? "").slice(0, 200),
 			// Appended (Api #346): existing queries read blob1..4 / double1..10 by position.
-			log.retryReason ?? ""
+			log.retryReason ?? "",
+			// Appended (Api #421).
+			log.orderby ?? "",
+			failingIds(log, log.azure.topIds),
+			failingIds(log, log.d1.topIds)
 		],
 		doubles: [
 			log.azure.latencyMs,
@@ -80,7 +95,9 @@ export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint 
 			flag(log.slo.overlapOk),
 			flag(log.queryKind === "browse"),
 			log.overlap.matched,
-			log.attempts ?? 1
+			log.attempts ?? 1,
+			log.skip ?? 0,
+			log.top ?? 0
 		]
 	};
 }

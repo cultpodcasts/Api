@@ -79,8 +79,8 @@ describe("shadowDataPoint", () => {
 	it("records the per-sample SLO verdicts as doubles and never the query text", () => {
 		const point = shadowDataPoint(shadowLog());
 		expect(point.indexes).toEqual(["search-shadow"]);
-		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 1]);
-		expect(point.blobs).toEqual(["browse", "HIT", "200", "", ""]);
+		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "", "", "", ""]);
 		expect(JSON.stringify(point)).not.toContain("secret user text");
 	});
 
@@ -92,14 +92,36 @@ describe("shadowDataPoint", () => {
 				slo: { d1Ok: false, d1Unavailable: true, bothOk: false }
 			})
 		);
-		expect(point.doubles).toEqual([80, 3000, 1, 0, 0, 0, 0, 0, 0, 1, 1]);
-		expect(point.blobs).toEqual(["text", "HIT", "", "timeout", ""]);
+		expect(point.doubles).toEqual([80, 3000, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0]);
+		expect(point.blobs).toEqual(["text", "HIT", "", "timeout", "", "", "", ""]);
 	});
 
 	it("appends the retry reason as blob5 and attempts as double11 without moving earlier columns (Api #346)", () => {
 		const point = shadowDataPoint(shadowLog({ attempts: 2, retryReason: "transient" }));
-		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "transient"]);
-		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 2]);
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "transient", "", "", ""]);
+		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0]);
+	});
+
+	it("appends orderby, skip and top after the earlier columns (Api #421)", () => {
+		const point = shadowDataPoint(shadowLog({ orderby: "release desc", skip: 20, top: 10 }));
+		expect(point.blobs?.slice(5)).toEqual(["release desc", "", ""]);
+		expect(point.doubles?.slice(11)).toEqual([20, 10]);
+	});
+
+	it.each([
+		["browse overlap", { overlapOk: false, countWithin: true }],
+		["count", { overlapOk: true, countWithin: false }]
+	])("keeps at most 10 ids per engine when the %s verdict fails (Api #421)", (_, verdicts) => {
+		const ids = (prefix: string) => Array.from({ length: 12 }, (_, i) => `${prefix}${i}`);
+		const log = shadowLog();
+		const point = shadowDataPoint({
+			...log,
+			azure: { ...log.azure, topIds: ids("a") },
+			d1: { ...log.d1, topIds: ids("d") },
+			slo: { ...log.slo, ...verdicts }
+		});
+		expect(point.blobs?.[6]).toBe(ids("a").slice(0, 10).join(","));
+		expect(point.blobs?.[7]).toBe(ids("d").slice(0, 10).join(","));
 	});
 
 	it("never throws when the dataset write fails or there is no binding", () => {
