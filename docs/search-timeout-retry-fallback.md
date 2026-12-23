@@ -22,11 +22,10 @@ retry belong to the sampler, not to a user path. The api-to-search call goes ove
 the user's `cf-ray` forwarded as `x-request-id` (`fetchShadowD1Once`); the search Worker reads `x-request-id` then
 `cf-ray` (`requestIdFromRequest`, `workers/search/src/d1-session.ts`).
 
-## D1 primary (`searchPrimaryEngine` = d1): not on `main`
+## D1 primary (`searchPrimaryEngine` = d1): Api PR #318, SP-4.1
 
-`main` has no `searchPrimaryEngine` code at all: `grep` finds it only in docs. The D1-primary path is Api PR #318
-(open, `feat/230-preview-d1-primary`, SP-4.1). On that branch (`src/search.ts` `tryServeD1Primary`,
-`src/searchEngine.ts`):
+The switch is in the code with every env set to `azure`, so no user is served by D1 until a var changes
+(`src/search.ts` `tryServeD1Primary`, `src/searchEngine.ts`):
 
 - Each attempt aborts at `SEARCH_PRIMARY_TIMEOUT_MS` = 3000 ms; `SEARCH_PRIMARY_MAX_ATTEMPTS` = 2.
 - A timeout, a thrown fetch or an HTTP 5xx is retried once; a 400 or other 4xx is not.
