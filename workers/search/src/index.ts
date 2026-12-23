@@ -6,6 +6,7 @@ import { docsSearch, DOCS_SEARCH_PATH } from "./docs-search";
 import type { SearchEnv } from "./env";
 import { SearchWorkerErrorClass, workerErrorResponse } from "./errors";
 import { health } from "./health";
+import { queryCounts, queryDocs, QUERY_COUNTS_PATH, QUERY_DOCS_PATH } from "./query-docs";
 import { docById, DOC_BY_ID_PATH, lookupEpisodeByService, LOOKUP_EPISODE_PATH } from "./lookup";
 
 /**
@@ -22,6 +23,8 @@ import { docById, DOC_BY_ID_PATH, lookupEpisodeByService, LOOKUP_EPISODE_PATH } 
  * (SP-2.2, RPP #1322, `admin-inventory.ts`).
  * `GET /admin/rebuild` and `POST /admin/rebuild/{action}` rebuild the whole index into shadow tables
  * and swap it in with one transaction (SP-2.3, #226, `admin-rebuild.ts`).
+ * `GET /query/docs` and `GET /query/counts` back the `search_docs` and `get_counts` MCP tools
+ * (cultpodcasts/Api#442, `query-docs.ts`).
  *
  * The entry module exports only the handler: workerd rejects any other named export.
  */
@@ -78,6 +81,14 @@ export default {
 				);
 			}
 			return adminDocs(request, env);
+		}
+		if (url.pathname === QUERY_DOCS_PATH || url.pathname === QUERY_COUNTS_PATH) {
+			const docs = url.pathname === QUERY_DOCS_PATH;
+			if (request.method !== "GET") {
+				return workerErrorResponse(405, "MethodNotAllowed", "GET only", SearchWorkerErrorClass.MethodNotAllowed,
+					{ requestId, route: docs ? SearchWorkerRoute.QueryDocs : SearchWorkerRoute.QueryCounts, durationMs: Date.now() - started });
+			}
+			return docs ? queryDocs(request, env) : queryCounts(request, env);
 		}
 		const lookup = url.pathname.match(LOOKUP_EPISODE_PATH);
 		if (lookup) {
