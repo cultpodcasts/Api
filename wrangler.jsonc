@@ -86,6 +86,11 @@
   },
   "vars": {
     "apiEnvironment": "production",
+    // Entra ID app tokens on the machine writer routes (RPP #1918, docs/entra-machine-writers.md).
+    // Not secrets. Entra acceptance stays off until all three are filled in.
+    "entraTenantId": "",
+    "entraAudience": "",
+    "entraWriterClientId": "",
     // SP-3.1: shadow D1 queries (Azure stays the served result).
     // Kill switch: set searchShadowEnabled to "false" (or omit). Rate is a 0–1 fraction.
     // SP-3.2 soak (RPP #1323): on in production at 30% (raised from 10% for the D1 cutover, Q-B option 3, RPP #1863); preview and local stay off.
@@ -182,6 +187,9 @@
       },
       "vars": {
         "apiEnvironment": "preview",
+        "entraTenantId": "",
+        "entraAudience": "",
+        "entraWriterClientId": "",
         "searchShadowEnabled": "false",
         "searchShadowSampleRate": "0.01",
         "searchShadowTopN": "10",
@@ -444,6 +452,9 @@
     "local": {
       "vars": {
         "apiEnvironment": "local",
+        "entraTenantId": "",
+        "entraAudience": "",
+        "entraWriterClientId": "",
         "searchShadowEnabled": "false",
         "searchShadowSampleRate": "0.01",
         "searchShadowTopN": "10",
