@@ -127,7 +127,9 @@ import {
 	RunSearchIndexerRoute,
 	SearchAdminDocsRoute,
 	SearchAdminInventoryRoute,
+	SearchCountsRoute,
 	SearchDocByIdRoute,
+	SearchQueryDocsRoute,
 	SearchLookupEpisodeRoute,
 	SearchAdminRebuildRoute,
 	SearchAdminRebuildStatusRoute,
@@ -218,6 +220,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/search/admin/docs/inventory", SearchAdminInventoryRoute);
 	add("get", "/search/lookup/episode/:service/:id", SearchLookupEpisodeRoute);
 	add("get", "/search/docs/:id", SearchDocByIdRoute);
+	add("get", "/search/lookup/docs", SearchQueryDocsRoute);
+	add("get", "/search/lookup/counts", SearchCountsRoute);
 	add("get", "/search/admin/rebuild", SearchAdminRebuildStatusRoute);
 	add("post", "/search/admin/rebuild/:action", SearchAdminRebuildRoute);
 	add("get", "/submit/lookup", SubmitLookupRoute);

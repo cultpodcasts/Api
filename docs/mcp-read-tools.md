@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The three tools below |
+| `tools/list` | The five tools below |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -34,13 +34,31 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `lookup_episode_by_service_id` | `service` (`spotify`, `apple`, `youtube`), `id` | `GET /search/lookup/episode/{service}/{id}`: returns `{ id, kind, podcastAppleId }`. 404 when none, 409 with `ids` when more than one. |
 | `get_catalogue_item` | `kind` (`film`, `newsreport`), `id` | `GET /search/docs/{id}`: returns the search document; a kind mismatch is reported as not found. **TV shows are refused**: they are not in the search index. |
 | `get_podcast_episode` | `podcast` (name), `episodeId` | `GET /search/docs/{episodeId}?series={podcast}`. The podcast must be given by **name**; the search index holds no podcast ids. |
+| `search_docs` | `filters`, `match`, `order`, `limit` (all optional) | `GET /search/lookup/docs`: `{ items, count, hasMore, truncated }`. See below. |
+| `get_counts` | none | `GET /search/lookup/counts`: `{ total, byKind }`, a fixed `GROUP BY kind`. |
 
 Tool results are text content with the route's JSON body. HTTP errors come back as `isError: true` with
 `HTTP <status>: <body>`.
 
+## `search_docs` (Api#442)
+
+There is no SQL argument. The search Worker (`workers/search/src/query-docs.ts`) holds the allow-lists, builds
+fixed SQL with every value bound, and refuses an unknown or repeated parameter with `400`.
+
+- `filters`: `id`, `kind` (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`), `series` (whole name, compared as in
+  `get_podcast_episode`), `spotifyId`, `appleId`, `youtubeId` (primary upload only), `podcastAppleId`,
+  `newsShowId`, `lang` (`en` includes documents with no language), `releaseFrom` (inclusive), `releaseBefore`
+  (exclusive). Dates are `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`. All given filters must hold.
+- `match`: at most 512 characters, through the same sanitiser as site search (any word matches).
+- `order`: `relevance` (default with `match`, and needs it), `release_desc` (default without), `release_asc`.
+- `limit`: 1 to 50, default 20; a larger value is refused. There is no offset: page with `releaseBefore`.
+- Item keys: `id`, `kind`, `title`, `seriesName`, `release`, `duration`, `lang`, `spotifyId`, `appleId`,
+  `podcastAppleId`, `youtubeId`, `newsShowId`, `newsShowName`. No descriptions; use the get tools for a full document.
+- The body is at most 256 KiB: rows are dropped from the end and `truncated` is `true`.
+
 ## Routes behind the tools
 
-Both routes need the same `read:mcp` M2M token as `/mcp`. They read the D1 search index through the
+All of these routes need the same `read:mcp` M2M token as `/mcp` (or the person token above). They read the D1 search index through the
 `SEARCH` service binding, and the search Worker answers them from `search_docs` (migration
 `workers/search/migrations/0005_lookup_indexes.sql`, which adds indexes on `spotify_id`, `apple_id`
 and `youtube_id`; `0006_series_norm_youtube_alternate_index.sql` adds the `series_name_norm` column and a
@@ -67,7 +85,7 @@ the answer is `429` with `Retry-After: 60`; a tool call over the read limit is a
 | Counter | Counts | Limit |
 |---------|--------|-------|
 | `mcp` | `POST /mcp` | 120 per 60 s |
-| `read` | the two read routes below, called directly or by a tool call | 120 per 60 s |
+| `read` | the read routes above, called directly or by a tool call | 120 per 60 s |
 
 It is the Workers [rate limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 `MCP_RATE_LIMITER` in `wrangler.jsonc` (`ratelimits`, one `namespace_id` per environment), so it ships with

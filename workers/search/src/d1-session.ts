@@ -17,6 +17,8 @@ export enum SearchWorkerRoute {
 	AdminRebuild = "/admin/rebuild",
 	LookupEpisode = "/lookup/episode",
 	Doc = "/docs/{id}",
+	QueryDocs = "/query/docs",
+	QueryCounts = "/query/counts",
 	Unknown = "unknown"
 }
 

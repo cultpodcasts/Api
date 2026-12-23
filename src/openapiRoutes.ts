@@ -53,7 +53,7 @@ import {
 } from "./stagedSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
-import { searchDocById, searchLookupEpisode } from "./searchLookups";
+import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
 import { addBookmark } from "./addBookmark";
 import { createPerson } from "./createPerson";
 import { createSubject } from "./createSubject";
@@ -223,6 +223,9 @@ import {
 	searchRebuildStatusSchema,
 	searchAdminInventoryQuerySchema,
 	searchDocSchema,
+	searchDocsQueryParam,
+	searchDocsQueryResponseSchema,
+	searchCountsResponseSchema,
 	searchLookupServiceParam,
 	searchLookupConflictSchema,
 	searchDocIdParam,
@@ -2856,6 +2859,44 @@ export const SearchLookupEpisodeRoute = createOpenApiRoute(searchLookupEpisode, 
 			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
 			502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
 			503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) },
+			...authResponses
+		}
+	}
+});
+
+const mcpReadRouteErrors = {
+	429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds (cultpodcasts/Api#364)", ...contentJson(errorSchema) },
+	502: { description: "Search Worker unreachable over the service binding. Retryable", ...contentJson(searchUpstreamErrorSchema) },
+	503: { description: "D1 unavailable or no search binding. Retryable", ...contentJson(searchWorkerErrorSchema) }
+};
+
+export const SearchQueryDocsRoute = createOpenApiRoute(searchQueryDocs, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "List or search documents (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#442); the route behind the `search_docs` MCP tool. Same callers as `GET /search/docs/{id}`. " +
+			"Parameters are an allow-list: an unknown or repeated one is 400.",
+		request: { query: searchDocsQueryParam },
+		responses: {
+			200: { description: "Matching documents", ...contentJson(searchDocsQueryResponseSchema) },
+			400: { description: "Unknown, repeated or bad parameter", ...contentJson(searchWorkerErrorSchema) },
+			...mcpReadRouteErrors,
+			...authResponses
+		}
+	}
+});
+
+export const SearchCountsRoute = createOpenApiRoute(searchQueryCounts, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "Count documents by kind (read-only, read:mcp)",
+		description: "Read-only (cultpodcasts/Api#442); the route behind the `get_counts` MCP tool. Same callers as `GET /search/docs/{id}`.",
+		responses: {
+			200: { description: "Total and per-kind counts", ...contentJson(searchCountsResponseSchema) },
+			...mcpReadRouteErrors,
 			...authResponses
 		}
 	}

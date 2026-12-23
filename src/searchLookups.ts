@@ -49,6 +49,19 @@ export async function searchLookupEpisode(c: Auth0ActionContext): Promise<Respon
 	return relaySearchGet(c, `/lookup/episode/${encodeURIComponent(service)}/${encodeURIComponent(id)}`);
 }
 
+export async function searchQueryDocs(c: Auth0ActionContext): Promise<Response> {
+	const refused = await searchLookupRefusal(c);
+	if (refused) return refused;
+	// The search Worker holds the parameter allow-list and refuses anything else.
+	return relaySearchGet(c, `/query/docs${new URL(c.req.url).search}`);
+}
+
+export async function searchQueryCounts(c: Auth0ActionContext): Promise<Response> {
+	const refused = await searchLookupRefusal(c);
+	if (refused) return refused;
+	return relaySearchGet(c, "/query/counts");
+}
+
 export async function searchDocById(c: Auth0ActionContext): Promise<Response> {
 	const refused = await searchLookupRefusal(c);
 	if (refused) return refused;

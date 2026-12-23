@@ -2960,6 +2960,54 @@ export const searchDocSchema = z.looseObject({
 	title: z.string().nullable().optional()
 });
 
+/** `GET /search/lookup/docs` query (cultpodcasts/Api#442). The search Worker refuses any other parameter. */
+export const searchDocsQueryParam = z.object({
+	id: z.string().optional().describe("Document id."),
+	kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]).optional(),
+	series: z.string().optional().describe("Whole series name; case- and accent-insensitive."),
+	spotifyId: z.string().optional(),
+	appleId: z.string().optional(),
+	youtubeId: z.string().optional().describe("Primary YouTube id."),
+	podcastAppleId: z.string().optional(),
+	newsShowId: z.string().optional(),
+	lang: z.string().optional(),
+	releaseFrom: z.string().optional().describe("On or after: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ."),
+	releaseBefore: z.string().optional().describe("Before: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ."),
+	match: z.string().min(1).max(512).optional().describe("Full-text search, Azure simple syntax."),
+	order: z.enum(["relevance", "release_desc", "release_asc"]).optional().describe("`relevance` needs `match`."),
+	limit: z.string().optional().describe("1 to 50; default 20.")
+});
+
+/** 200 of `GET /search/lookup/docs`: allow-listed columns only, at most 256 KiB. */
+export const searchDocsQueryResponseSchema = z.object({
+	items: z.array(
+		z.object({
+			id: z.string(),
+			kind: z.string(),
+			title: z.string().nullable(),
+			seriesName: z.string().nullable(),
+			release: z.string(),
+			duration: z.string(),
+			lang: z.string().nullable().describe("Null means English."),
+			spotifyId: z.string().nullable(),
+			appleId: z.string().nullable(),
+			podcastAppleId: z.string().nullable(),
+			youtubeId: z.string().nullable(),
+			newsShowId: z.string().nullable(),
+			newsShowName: z.string().nullable()
+		})
+	),
+	count: z.number().int().describe("Number of items returned."),
+	hasMore: z.boolean().describe("More documents match than were returned."),
+	truncated: z.boolean().describe("Rows were dropped to keep the body within 256 KiB.")
+});
+
+/** 200 of `GET /search/lookup/counts`. */
+export const searchCountsResponseSchema = z.object({
+	total: z.number().int(),
+	byKind: z.record(z.string(), z.number().int())
+});
+
 /** 409 of `GET /search/lookup/episode/{service}/{id}`: more than one document has the id; `ids` names up to two. */
 export const searchLookupConflictSchema = z.object({
 	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
