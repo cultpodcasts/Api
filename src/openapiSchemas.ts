@@ -2294,6 +2294,14 @@ export const searchSuggestionsResponseSchema = z.object({
 	entries: z.array(searchSuggestionEntrySchema)
 });
 
+/** R2 `tvshow-links` — public TV show watch links (RPP #1895). */
+export const tvShowLinksResponseSchema = z.object({
+	shows: z.array(z.object({
+		name: z.string(),
+		urls: z.record(z.string(), z.string().url())
+	}))
+});
+
 /**
  * R2 `homepage-ssr` (PreProcessedHomepageKey) —
  * RedditPodcastPoster.Models.HomePage.PreProcessedHomePageModel (JSON, not HTML).
@@ -2594,6 +2602,8 @@ export const tvShowDtoSchema = z.object({
 	tmdbId: z.number().int().optional().nullable(),
 	trailers: z.array(tvShowTrailerDtoSchema).optional().nullable()
 		.describe("Trailers attached from podcast episodes, in display order (RPP #1412). Omitted when the show has none."),
+	services: z.record(z.string(), serviceLinkDtoSchema).optional().nullable()
+		.describe("Watch links for the show by service key, e.g. netflix, hboMax (RPP #1895). Omitted when there are none."),
 	...optionalShape(publisherFieldsDtoExtras),
 	...serviceIdsDtoShape
 });
@@ -2620,6 +2630,8 @@ export const tvShowEpisodeDtoSchema = z.object({
  * `searchTerms` / `language` / `removed` are also copied to every episode of the show (removal cascades).
  */
 export const tvShowChangeRequestSchema = z.object({
+	services: z.record(z.string(), filmServiceLinkChangeSchema).optional().nullable()
+		.describe("Watch links, per key as the film PATCH (RPP #1895): the key is resolved from the URL (netflix, hboMax, …); blank url and image removes the key; a URL must be absolute http(s)."),
 	imdbId: z.string().optional().nullable().describe("IMDb title id: `tt` + 7–10 digits. `\"\"` clears."),
 	tvdbId: z.number().int().optional().nullable().describe("TheTVDB series id. `0` clears; negative is a 400."),
 	tmdbId: z.number().int().optional().nullable().describe("TMDB series id. `0` clears; negative is a 400."),

@@ -74,6 +74,7 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	"get /homepage": { kind: "public" },
 	"get /homepage-ssr": { kind: "public" },
 	"get /search-suggestions": { kind: "public" },
+	"get /tvshow-links": { kind: "public" },
 	"post /search": { kind: "public" },
 	"get /hero-curation": { kind: "public" },
 	"get /pagedetails/{podcastName}/{episodeId}": { kind: "public" },
