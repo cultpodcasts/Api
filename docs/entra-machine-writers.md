@@ -289,10 +289,16 @@ user-secrets store, so this is done once.
     az login
     if ($LASTEXITCODE -ne 0) { throw 'Stopped: az login failed.' }
     $tenantId = az account show --query tenantId -o tsv
-    $appId = az ad app list --display-name cultpodcasts-api-worker --query '[0].appId' -o tsv
-    if (-not $tenantId -or -not $appId) { throw 'Stopped: no tenant or app registration found. Is this the Cult Podcasts tenant?' }
+    if ($LASTEXITCODE -ne 0 -or -not $tenantId) { throw 'Stopped: az account show failed.' }
+    $json = az ad app list --filter "displayName eq 'cultpodcasts-api-worker'" -o json
+    if ($LASTEXITCODE -ne 0 -or -not $json) { throw 'Stopped: az ad app list failed.' }
+    $apps = @($json | ConvertFrom-Json)
+    if ($apps.Count -ne 1) { throw 'Stopped: there is not exactly one cultpodcasts-api-worker registration. Is this the Cult Podcasts tenant?' }
+    $appId = $apps[0].appId
     dotnet user-secrets set 'entra:Scope' "api://$appId/.default" --project Console-Apps/Index
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: setting entra:Scope failed. Nothing was removed.' }
     dotnet user-secrets set 'entra:TenantId' $tenantId --project Console-Apps/Index
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: setting entra:TenantId failed. Nothing was removed.' }
     dotnet user-secrets remove 'auth0client:ClientId' --project Console-Apps/Index
     dotnet user-secrets remove 'auth0client:ClientSecret' --project Console-Apps/Index
 }
