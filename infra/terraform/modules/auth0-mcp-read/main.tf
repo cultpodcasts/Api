@@ -13,7 +13,8 @@ locals {
   # A PERSON's permission for the connector sign-in path (cultpodcasts/Api#416). Written, not applied by an agent.
   use_permission = "use:mcp"
   # The MCP audience: derived from the Api identifier exactly as the Worker does (src/mcpReadAccess.ts mcpAudience), unless overridden.
-  mcp_identifier = coalesce(var.mcp_identifier, "${trimsuffix(var.api_identifier, "/")}/mcp")
+  mcp_identifier     = coalesce(var.mcp_identifier, "${trimsuffix(var.api_identifier, "/")}/mcp")
+  preview_host_count = var.preview_host_mcp_identifier == null ? 0 : 1
 }
 
 resource "auth0_resource_server_scope" "read_mcp" {
@@ -215,6 +216,97 @@ resource "auth0_client_grant" "mcp_connector" {
   audience     = auth0_resource_server.mcp.identifier
   subject_type = "user"
   scopes       = [auth0_resource_server_scope.mcp_use_mcp.scope, auth0_resource_server_scope.mcp_admin.scope]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- STAGING ONLY: the preview Worker's own MCP resource (cultpodcasts/Api#416) ---
+# api-preview shares the Api audience with production, so the derived MCP audience named the PRODUCTION host and the
+# connector could not be tested on staging. This second MCP API (audience = api-preview's /mcp URI, the Worker's
+# auth0McpAudience) exists only where var.preview_host_mcp_identifier is set: the preview root. Production: count 0.
+
+resource "auth0_resource_server" "mcp_preview_host" {
+  count = local.preview_host_count
+
+  name        = "Cult Podcasts MCP (api-preview)"
+  identifier  = var.preview_host_mcp_identifier
+  signing_alg = "RS256"
+
+  enforce_policies     = true
+  token_dialect        = "access_token_authz"
+  allow_offline_access = true
+  token_lifetime       = 3600
+
+  skip_consent_for_verifiable_first_party_clients = false
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_resource_server_scope" "preview_host_use_mcp" {
+  count = local.preview_host_count
+
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  scope                      = local.use_permission
+  description                = "A person may use the read-only MCP tools on api-preview"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_resource_server_scope" "preview_host_admin" {
+  count = local.preview_host_count
+
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  scope                      = "admin"
+  description                = "The admin API role, mirrored for the api-preview MCP audience"
+
+  depends_on = [auth0_resource_server_scope.preview_host_use_mcp]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "preview_host_use_mcp" {
+  count = local.preview_host_count
+
+  role_id                    = auth0_role.mcp_connector.id
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  permission                 = auth0_resource_server_scope.preview_host_use_mcp[0].scope
+
+  depends_on = [auth0_role_permission.mcp_connector_mcp_admin]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "preview_host_admin" {
+  count = local.preview_host_count
+
+  role_id                    = auth0_role.mcp_connector.id
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  permission                 = auth0_resource_server_scope.preview_host_admin[0].scope
+
+  depends_on = [auth0_role_permission.preview_host_use_mcp]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_client_grant" "mcp_connector_preview_host" {
+  count = local.preview_host_count
+
+  client_id    = auth0_client.mcp_connector.client_id
+  audience     = auth0_resource_server.mcp_preview_host[0].identifier
+  subject_type = "user"
+  scopes       = [auth0_resource_server_scope.preview_host_use_mcp[0].scope, auth0_resource_server_scope.preview_host_admin[0].scope]
 
   lifecycle {
     prevent_destroy = true

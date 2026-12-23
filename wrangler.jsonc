@@ -186,6 +186,9 @@
       },
       "vars": {
         "apiEnvironment": "preview",
+        // Api #416: api-preview's own MCP audience (staging Auth0 only), so its protected-resource metadata and
+        // 401 challenge name this host. Production leaves it unset and derives <auth0Audience>/mcp.
+        "auth0McpAudience": "https://api-preview.cultpodcasts.com/mcp",
         // SP-4.1 (Api #230): the served engine on api-preview. Default azure (option B, Jon,
         // 18 Dec 2026), so publishing this code changes nothing. Set "d1" deliberately when the
         // preview soak starts; Workers Builds then republishes the shared api-preview host.

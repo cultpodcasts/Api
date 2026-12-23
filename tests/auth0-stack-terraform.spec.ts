@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseJsonc } from "./jsonc";
 // @ts-ignore - plain .mjs CLI helpers
 import { AUTH0_PROTECTED_RESOURCE_TYPES, findCreates, findForbiddenChanges, findForgets, parseArgs, STACKS } from "../infra/terraform/scripts/plan-guard.mjs";
 // @ts-ignore - plain .mjs CLI helpers
@@ -348,6 +349,12 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		["auth0_client", "mcp_connector"],
 		["auth0_client_credentials", "mcp_connector"],
 		["auth0_client_grant", "mcp_connector"],
+		["auth0_resource_server", "mcp_preview_host"],
+		["auth0_resource_server_scope", "preview_host_use_mcp"],
+		["auth0_resource_server_scope", "preview_host_admin"],
+		["auth0_role_permission", "preview_host_use_mcp"],
+		["auth0_role_permission", "preview_host_admin"],
+		["auth0_client_grant", "mcp_connector_preview_host"],
 		["auth0_client", "mcp_read"],
 		["auth0_client_credentials", "mcp_read"],
 		["auth0_client_grant", "mcp_read"]
@@ -365,9 +372,22 @@ describe("Auth0 Terraform: MCP read module (read:mcp, cultpodcasts/Api#359)", ()
 		for (const [type, name] of MCP_RESOURCES) {
 			expect(block(type, name), `${type}.${name}`).toMatch(/lifecycle\s*\{[^}]*prevent_destroy\s*=\s*true/);
 		}
-		expect([...mcpReadTf.matchAll(/(resource|data) "auth0_resource_server"\s+"([a-z_]+)"/g)].map((m) => m[2])).toEqual(["mcp"]);
+		expect([...mcpReadTf.matchAll(/(resource|data) "auth0_resource_server"\s+"([a-z_]+)"/g)].map((m) => m[2])).toEqual(["mcp", "mcp_preview_host"]);
 		expect(block("auth0_resource_server", "mcp")).toMatch(/identifier\s*=\s*local\.mcp_identifier/);
 		expect(mcpReadTf).toMatch(/mcp_identifier\s*=\s*coalesce\(var\.mcp_identifier, "\$\{trimsuffix\(var\.api_identifier, "\/"\)\}\/mcp"\)/);
+	});
+
+	it("the api-preview MCP API is staging only: every resource is counted off the preview variable, which only the preview root sets", () => {
+		for (const [type, name] of MCP_RESOURCES.filter(([, n]) => n.includes("preview_host"))) {
+			expect(block(type, name), name).toMatch(/count\s*=\s*local\.preview_host_count/);
+		}
+		expect(mcpReadTf).toMatch(/preview_host_count\s*=\s*var\.preview_host_mcp_identifier == null \? 0 : 1/);
+		expect(mcpReadTf).toMatch(/variable "preview_host_mcp_identifier"\s*\{[\s\S]*?default\s*=\s*null/);
+		expect(readTf("infra/terraform/auth0/production")).not.toMatch(/preview_host_mcp_identifier|api-preview\.cultpodcasts\.com\/mcp/);
+		const identifier = readTf("infra/terraform/auth0/preview").match(/preview_host_mcp_identifier\s*=\s*"([^"]+)"/)![1];
+		const wrangler = parseJsonc(readFileSync(resolve(root, "wrangler.jsonc"), "utf8")) as any;
+		expect(wrangler.env.preview.vars.auth0McpAudience).toBe(identifier);
+		expect(wrangler.vars?.auth0McpAudience).toBeUndefined();
 	});
 
 	it("the permission is read:mcp, the client is M2M and the grant names exactly [read:mcp]", () => {

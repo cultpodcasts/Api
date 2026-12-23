@@ -25,6 +25,17 @@ variable "mcp_identifier" {
   }
 }
 
+variable "preview_host_mcp_identifier" {
+  description = "STAGING root only: the api-preview Worker's MCP URI (its auth0McpAudience in wrangler.jsonc). Creates a second MCP API for it. Null (production): nothing is created."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.preview_host_mcp_identifier == null || can(regex("^https://api-preview\\..+/mcp$", var.preview_host_mcp_identifier))
+    error_message = "preview_host_mcp_identifier, when set, must be the api-preview MCP URI, e.g. https://api-preview.cultpodcasts.com/mcp."
+  }
+}
+
 variable "mcp_connector_client_name" {
   description = "Name of the fixed pre-registered connector application (Claude and Cursor) in this tenant."
   type        = string

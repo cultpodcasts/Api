@@ -80,6 +80,16 @@ merge, on Jon's approval. **Merging deploys production api (Worker 2.43.0). Noth
 legacy scope). Every resource is `prevent_destroy` and the plan guard forbids deletes, so if this PR is abandoned or reworked
 those resources **cannot be removed by the pipeline**; removing them needs a deliberate, Jon-run change.
 
+## Staging has its own MCP audience
+
+`api-preview` shares the Api audience with production, so the derived MCP audience named the **production** host: the
+preview's metadata and `401` challenge sent a client to `api.cultpodcasts.com`. Staging therefore has a second MCP API,
+`Cult Podcasts MCP (api-preview)` (identifier `https://api-preview.cultpodcasts.com/mcp`), with its own `use:mcp` and
+`admin` scopes, the same `MCP Connector` role and client, and a second user grant. The Worker on `api-preview` uses it
+through `auth0McpAudience` (`env.preview.vars` in `wrangler.jsonc`). Only the preview Terraform root sets
+`preview_host_mcp_identifier`; production leaves it null, so its plan gains nothing from this. Like the rest it is
+`prevent_destroy`: the pipeline cannot remove it.
+
 ## Production hold (Jon)
 
 Production Auth0 is **ON HOLD** until all of:
@@ -138,11 +148,23 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 3. Assign the **MCP Connector** role to yourself (a user who also holds the Api `admin` role). Nobody else.
 4. If the connect attempt fails on the audience, enable the **Resource Parameter Compatibility Profile** (Tenant Settings,
    Advanced) or set a tenant default audience of `https://api.cultpodcasts.com/mcp`. Only if needed.
-5. Read the client id from the Terraform output `mcp_connector_client_id` (not a secret). In Claude: Settings, Connectors, add a
+5. Production, after the staging test: read the client id from the Terraform output `mcp_connector_client_id` (not a secret). In Claude: Settings, Connectors, add a
    custom connector with URL `https://api.cultpodcasts.com/mcp`, Advanced settings: OAuth client id = that value, secret blank.
    In Cursor: `mcp.json` server entry with `url` and `auth: { "CLIENT_ID": "<id>", "scopes": ["use:mcp", "admin"] }`.
 6. After the first successful connect, correct any callback marked UNVERIFIED that Auth0 reports as mismatched
    (variable `mcp_connector_callbacks`; Auth0 shows the exact redirect URI in its error).
+
+## Staging connector test (before any production step)
+
+1. Staging Auth0 dashboard: check APIs > `Cult Podcasts MCP (api-preview)` has RBAC and "Add Permissions in the Access
+   Token" on; assign the **MCP Connector** role to your user (who also holds the Api `admin` role); check the
+   `mcp-connector` application has a login connection enabled and copy its Client ID.
+2. Claude: Settings, Connectors, add a custom connector, URL `https://api-preview.cultpodcasts.com/mcp`, Advanced
+   settings: OAuth client id = that value, secret blank. Cursor `mcp.json`: `url` as above and
+   `auth: { "CLIENT_ID": "<id>", "scopes": ["use:mcp", "admin"] }`.
+3. If Auth0 rejects the audience, enable the **Resource Parameter Compatibility Profile** (Tenant Settings, Advanced).
+   Do not rely on a tenant default audience: there are now two MCP APIs on staging.
+4. Test while `api-preview` still runs this branch; a later Api branch build replaces it.
 
 ## Follow-up (not done here)
 
