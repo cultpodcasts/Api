@@ -29,6 +29,7 @@ The switch is in the code with every env set to `azure`, so no user is served by
 
 - Each attempt aborts at `SEARCH_PRIMARY_TIMEOUT_MS` = 3000 ms; `SEARCH_PRIMARY_MAX_ATTEMPTS` = 2.
 - A timeout, a thrown fetch or an HTTP 5xx is retried once; a 400 or other 4xx is not.
+- Inside each attempt the search Worker hedges a slow D1 read ([hedged D1 read](./search-hedged-d1-read.md)).
 - After the last attempt: 504 on timeout, 502 otherwise (`UpstreamSearchError`, stamped `@search.engine` d1); a D1 4xx
   is forwarded (429 with `Retry-After`).
 - **There is no Azure fallback in d1-primary mode, by design**: the code comment reads "the selected D1 Worker is the
@@ -36,14 +37,15 @@ The switch is in the code with every env set to `azure`, so no user is served by
   the flip". The shadow sampler is skipped, so nothing runs Azure at all. Rollback is flipping the setting back to
   azure and redeploying (RPP runbook draft), not a per-request fallback.
 
+Jon decided this on 17 Dec 2026 (RPP #1863, Q-C): a hedged D1 read only, no Azure fallback.
+
 A D1 timeout in d1-primary mode therefore returns a 504 to the user after up to about 6 s (2 x 3000 ms plus backoff).
 Whether that is acceptable, or the flip should add a per-request Azure fallback (which keeps Azure Search alive and
 conflicts with retiring it), is Jon's decision and is raised on RPP#2000. No code was changed for it.
 
 ## Flip checklist additions
 
-1. Before the flip, decide d1-primary behaviour on a D1 timeout / 5xx: 504 or 502 as in PR #318 (current design), or an
-   Azure fallback (needs Azure Search kept and a second code path).
+1. Decided (Q-C): no Azure fallback; the hedged read is in the search Worker and needs a search Worker deploy before the re-soak clock starts.
 2. The 1500 / 5000 ms timeouts are shadow-only. At the flip the user path uses PR #318's 3000 ms x 2.
 3. Search Worker traceability (#392, `workers/search/src/request-trace.ts`, merged 17 Dec): `search: request arrival`,
    `search: slow request` (>= 1000 ms), `search: caller aborted` carry the `requestId`. Production `search` deploys run in

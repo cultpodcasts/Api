@@ -80,7 +80,7 @@ describe("shadowDataPoint", () => {
 		const point = shadowDataPoint(shadowLog());
 		expect(point.indexes).toEqual(["search-shadow"]);
 		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
-		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "", "", "", ""]);
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "", "", "", "", ""]);
 		expect(JSON.stringify(point)).not.toContain("secret user text");
 	});
 
@@ -93,18 +93,18 @@ describe("shadowDataPoint", () => {
 			})
 		);
 		expect(point.doubles).toEqual([80, 3000, 1, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0]);
-		expect(point.blobs).toEqual(["text", "HIT", "", "timeout", "", "", "", ""]);
+		expect(point.blobs).toEqual(["text", "HIT", "", "timeout", "", "", "", "", ""]);
 	});
 
 	it("appends the retry reason as blob5 and attempts as double11 without moving earlier columns (Api #346)", () => {
 		const point = shadowDataPoint(shadowLog({ attempts: 2, retryReason: "transient" }));
-		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "transient", "", "", ""]);
+		expect(point.blobs).toEqual(["browse", "HIT", "200", "", "transient", "", "", "", ""]);
 		expect(point.doubles).toEqual([80, 40, 0, 1, 1, 1, 1, 1, 1, 1, 2, 0, 0]);
 	});
 
 	it("appends orderby, skip and top after the earlier columns (Api #421)", () => {
 		const point = shadowDataPoint(shadowLog({ orderby: "release desc", skip: 20, top: 10 }));
-		expect(point.blobs?.slice(5)).toEqual(["release desc", "", ""]);
+		expect(point.blobs?.slice(5)).toEqual(["release desc", "", "", ""]);
 		expect(point.doubles?.slice(11)).toEqual([20, 10]);
 	});
 

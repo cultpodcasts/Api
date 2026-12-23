@@ -67,7 +67,7 @@ function flag(value: boolean | undefined): number {
  * 6 slo.countWithin, 7 overlapOk present, 8 slo.overlapOk, 9 browse, 10 overlap.matched,
  * 11 attempts, 12 skip (0 when not sent), 13 top (0 when not sent).
  * Blobs: 1 queryKind, 2 azure.cacheStatus, 3 d1.status, 4 d1.error (truncated), 5 retryReason,
- * 6 orderby, 7 Azure ids and 8 D1 ids (failing comparisons only, capped). No query text.
+ * 6 orderby, 7 Azure ids and 8 D1 ids (failing comparisons only, capped), 9 d1.hedge. No query text.
  */
 export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint {
 	return {
@@ -82,7 +82,9 @@ export function shadowDataPoint(log: SearchShadowLog): AnalyticsEngineDataPoint 
 			// Appended (Api #421).
 			log.orderby ?? "",
 			failingIds(log, log.azure.topIds),
-			failingIds(log, log.d1.topIds)
+			failingIds(log, log.d1.topIds),
+			// Appended (RPP #1863): the last attempt's hedge outcome, empty when it did not hedge.
+			log.d1.hedge ?? ""
 		],
 		doubles: [
 			log.azure.latencyMs,

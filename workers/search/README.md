@@ -613,6 +613,9 @@ are returned to the client with the same stamp. The `SEARCH` binding is required
 binds `SEARCH_PREVIEW`. The search Worker uses 400 for unsupported facet/filter syntax
 (see [Api#231](https://github.com/cultpodcasts/Api/issues/231)).
 
+A read that is slow rather than failed is hedged inside this Worker: after 1000 ms a second read starts on its own
+session and the first answer wins ([`docs/search-hedged-d1-read.md`](../../docs/search-hedged-d1-read.md), RPP #1863).
+
 1. **api Worker (primary).** `src/rewriteLegacyPodcastNameInSearchRequest.ts` rewrites
    `podcastName` to `seriesName` in `filter`, `orderby`, `select` and `facets` before the body
    goes anywhere. Azure and the D1 shadow query (and, after the switch, the D1 engine) get the same

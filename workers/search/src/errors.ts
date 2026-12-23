@@ -34,6 +34,8 @@ export type SearchWorkerErrorContext = {
 	phase?: string;
 	batchMs?: number;
 	subjectsMs?: number;
+	/** RPP #1863: `both_failed` when a hedged read ran and also failed. */
+	hedge?: string;
 };
 
 /** Same cap as the api Worker's upstream error logging (UPSTREAM_ERROR_LOG_LIMIT, #268). */
@@ -103,7 +105,8 @@ export function d1Unavailable(e: unknown, context: SearchWorkerErrorContext = {}
 		colo: context.colo,
 		phase: context.phase,
 		batchMs: context.batchMs,
-		subjectsMs: context.subjectsMs
+		subjectsMs: context.subjectsMs,
+		hedge: context.hedge
 	});
 	const headers =
 		errorClass === SearchWorkerErrorClass.D1Overloaded

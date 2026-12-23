@@ -455,6 +455,7 @@ so failures before the clock restarted do not keep it red. With nothing judged y
 | `blob5` | `retryReason` (`timeout` / `transient`), empty when not retried (Api #346) |
 | `blob6` | `orderby`, at most 200 characters (Api #421) |
 | `blob7`, `blob8` | Azure ids and D1 ids, comma-separated, at most 10 each, **only** when `slo.overlapOk` or `slo.countWithin` is false; otherwise empty (Api #421) |
+| `blob9` | `d1.hedge` (`primary_won` / `hedge_won` / `both_failed`), empty when the last attempt did not hedge (RPP #1863, [hedged D1 read](./search-hedged-d1-read.md)) |
 | `double1`, `double2` | `azure.latencyMs`, `d1.latencyMs` |
 | `double3`, `double4` | `slo.d1Unavailable`, `slo.bothOk` (1/0) |
 | `double5`, `double6` | `slo.countWithin` present, `slo.countWithin` |

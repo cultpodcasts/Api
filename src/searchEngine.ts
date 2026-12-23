@@ -109,6 +109,8 @@ export type D1SearchFetchSuccess = {
 	latencyMs: number;
 	servedByRegion?: string;
 	sessionConstraint?: string;
+	/** `x-search-hedge`: present when the search Worker hedged the read (RPP #1863). */
+	hedge?: string;
 };
 
 export type D1SearchFetchFailure = {
@@ -123,6 +125,8 @@ export type D1SearchFetchFailure = {
 	retryAfter?: string;
 	servedByRegion?: string;
 	sessionConstraint?: string;
+	/** `x-search-hedge`: present when the search Worker hedged the read (RPP #1863). */
+	hedge?: string;
 };
 
 export type D1SearchFetchResult = D1SearchFetchSuccess | D1SearchFetchFailure;
@@ -162,25 +166,26 @@ export async function fetchD1Search(args: {
 		const retryAfter = response.headers.get("retry-after") ?? undefined;
 		const servedByRegion = response.headers.get("x-search-served-by-region") ?? undefined;
 		const sessionConstraint = response.headers.get("x-search-session-constraint") ?? undefined;
+		const hedge = response.headers.get("x-search-hedge") ?? undefined;
 		let raw: string;
 		try {
 			raw = await response.text();
 		} catch {
-			return { ok: false, error: D1SearchFetchError.UnreadableBody, status: response.status, latencyMs, retryAfter, servedByRegion, sessionConstraint };
+			return { ok: false, error: D1SearchFetchError.UnreadableBody, status: response.status, latencyMs, retryAfter, servedByRegion, sessionConstraint, hedge };
 		}
 		let parsed: unknown;
 		if (raw) {
 			try {
 				parsed = JSON.parse(raw);
 			} catch {
-				return { ok: false, error: D1SearchFetchError.NonJsonBody, status: response.status, latencyMs, retryAfter, servedByRegion, sessionConstraint };
+				return { ok: false, error: D1SearchFetchError.NonJsonBody, status: response.status, latencyMs, retryAfter, servedByRegion, sessionConstraint, hedge };
 			}
 		}
 		if (response.status === 200) {
 			if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-				return { ok: true, status: 200, body: parsed as Record<string, unknown>, latencyMs, servedByRegion, sessionConstraint };
+				return { ok: true, status: 200, body: parsed as Record<string, unknown>, latencyMs, servedByRegion, sessionConstraint, hedge };
 			}
-			return { ok: false, error: D1SearchFetchError.NonObjectBody, status: 200, latencyMs, body: parsed, retryAfter, servedByRegion, sessionConstraint };
+			return { ok: false, error: D1SearchFetchError.NonObjectBody, status: 200, latencyMs, body: parsed, retryAfter, servedByRegion, sessionConstraint, hedge };
 		}
 		return {
 			ok: false,
@@ -190,7 +195,8 @@ export async function fetchD1Search(args: {
 			body: parsed,
 			retryAfter,
 			servedByRegion,
-			sessionConstraint
+			sessionConstraint,
+			hedge
 		};
 	};
 	try {

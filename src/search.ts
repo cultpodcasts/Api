@@ -442,6 +442,8 @@ async function tryServeD1Primary(
 			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS,
 			requestId: searchLog.requestId
 		});
+		// The log line describes the attempt that answered: clear an earlier attempt's hedge outcome.
+		searchLog.add({ d1Hedge: result.hedge });
 		if (result.ok) {
 			return serveSearchSuccess(c, searchLog, result.body, SearchEngine.D1, started);
 		}
