@@ -43,7 +43,7 @@ himself, instead of the read tools being reachable only with an M2M client secre
 Two `/mcp` protections from Api#364 ([mcp-read-tools.md](mcp-read-tools.md)) apply to a person too:
 
 - **Any `Origin` header is `403`**, before the token is read. Claude and Cursor are expected to send none from their MCP
-  client; this is **UNVERIFIED**. If the first staging connect fails with `403 Forbidden: Origin not allowed`, add the exact
+  client. Reported for Claude by the 23 Dec staging test (it connected and ran a tool); **UNVERIFIED** for Cursor. If a connect fails with `403 Forbidden: Origin not allowed`, add the exact
   origin to an allow-list in `src/mcpOrigin.ts`.
 - **Rate limit per Auth0 client (`azp`)**: everyone signing in through the one fixed client shares one counter.
 
@@ -93,8 +93,8 @@ through `auth0McpAudience` (`env.preview.vars` in `wrangler.jsonc`). Only the pr
 ## Production hold (Jon)
 
 Production Auth0 is **ON HOLD** until all of:
-- (a) an end-to-end connector test on **staging**, including the UNVERIFIED items (Cursor callbacks, RFC 8707 `resource` as the audience
-  via the Resource Parameter Compatibility Profile or a default audience, `cursor://` on a native client);
+- (a) an end-to-end connector test on **staging**: Claude reported passed on 23 Dec (see "Staging connector test"); the UNVERIFIED
+  Cursor items (callbacks, `cursor://` on a native client) are still open;
 - (b) Jon grants `create:resource_servers` and `update:resource_servers` to the **production** tenant's Terraform management app by his
   own hand **before any production apply** (the failed first staging run left a half-applied state, so do not let production start without them);
 - (c) the production plan and the plan-guard output have been reviewed;
@@ -126,14 +126,14 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 **UNVERIFIED** (treat as open until the first real connect attempt):
 - Cursor's three callback URLs above, and that Cursor's static `auth` block (`CLIENT_ID`, optional `CLIENT_SECRET`, `scopes`)
   works against Auth0 with a public client.
-- That Auth0 accepts `resource=https://api.cultpodcasts.com/mcp` (RFC 8707) as the audience. Auth0 normally wants an
-  `audience` parameter; if a client sends only `resource`, the tenant may need the Resource Parameter Compatibility Profile
-  or a default audience. Not confirmed on the Auth0 pages read. This is the likeliest first failure; the fix is an Auth0
-  tenant setting, which is Jon's apply.
 - Auth0's `custom scheme` callback (`cursor://`) acceptance for a `native` client (standard, but not tested here).
-- That Claude and Cursor send no `Origin` header on `/mcp` (the Worker refuses any).
-- The `scope` Claude actually requests (it reads `scopes_supported`: `use:mcp admin`); Auth0 RBAC must grant both.
+- That Cursor sends no `Origin` header on `/mcp` (the Worker refuses any).
 - That Auth0 RBAC is on for the MCP API and permissions come only through roles (set in Terraform: `enforce_policies`).
+
+**Reported from the 23 Dec 2026 staging test with Claude** (by another session; not re-checked here): the consent screen showed
+`use:mcp` and `admin`, and `lookup_episode_by_service_id` returned data. Auth0 accepts the RFC 8707 `resource` as the audience
+**only with the Resource Parameter Compatibility Profile on** (Settings > Advanced); with it off every token was
+`jwt_invalid`. It is a tenant setting outside Terraform, so each tenant needs it set by hand.
 
 ## Manual Auth0 steps Jon applies (nothing here is done by an agent)
 
@@ -146,8 +146,8 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 2. In the Auth0 dashboard confirm: Dynamic Client Registration is **off** (tenant setting, do not enable); the new API
    `Cult Podcasts MCP` shows RBAC enabled and "Add Permissions in the Access Token" on.
 3. Assign the **MCP Connector** role to yourself (a user who also holds the Api `admin` role). Nobody else.
-4. If the connect attempt fails on the audience, enable the **Resource Parameter Compatibility Profile** (Tenant Settings,
-   Advanced) or set a tenant default audience of `https://api.cultpodcasts.com/mcp`. Only if needed.
+4. **REQUIRED, before the first production connect:** on the **production** tenant turn **Resource Parameter Compatibility
+   Profile** on (Settings > Advanced). Without it every connector token is refused (`jwt_invalid`). Terraform does not set it.
 5. Production, after the staging test: read the client id from the Terraform output `mcp_connector_client_id` (not a secret). In Claude: Settings, Connectors, add a
    custom connector with URL `https://api.cultpodcasts.com/mcp`, Advanced settings: OAuth client id = that value, secret blank.
    In Cursor: `mcp.json` server entry with `url` and `auth: { "CLIENT_ID": "<id>", "scopes": ["use:mcp", "admin"] }`.
@@ -162,8 +162,8 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 2. Claude: Settings, Connectors, add a custom connector, URL `https://api-preview.cultpodcasts.com/mcp`, Advanced
    settings: OAuth client id = that value, secret blank. Cursor `mcp.json`: `url` as above and
    `auth: { "CLIENT_ID": "<id>", "scopes": ["use:mcp", "admin"] }`.
-3. If Auth0 rejects the audience, enable the **Resource Parameter Compatibility Profile** (Tenant Settings, Advanced).
-   Do not rely on a tenant default audience: there are now two MCP APIs on staging.
+3. **REQUIRED:** **Resource Parameter Compatibility Profile** on (Settings > Advanced; reported on since 23 Dec). A tenant
+   default audience is not a substitute: there are two MCP APIs on staging.
 4. Test while `api-preview` still runs this branch; a later Api branch build replaces it.
 
 ## Follow-up (not done here)
