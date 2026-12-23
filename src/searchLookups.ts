@@ -1,18 +1,22 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { mcpReadRefusal } from "./mcpReadAccess";
+import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from "./mcpRateLimit";
 
 /**
  * Read-only search Worker lookups for the MCP read tools (cultpodcasts/Api#359). Each route refuses
- * unless the caller is the read:mcp M2M client (see mcpReadAccess.ts), then relays the search
+ * unless the caller is the read:mcp M2M client (see mcpReadAccess.ts) within its rate limit (mcpRateLimit.ts), then relays the search
  * Worker's answer over the `SEARCH` service binding (status and JSON body, never cached).
  */
 
-export function searchLookupRefusal(c: Auth0ActionContext): Response | null {
+export async function searchLookupRefusal(c: Auth0ActionContext): Promise<Response | null> {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
+	}
+	if (await isMcpRateLimited(c.env, payload!, "read")) {
+		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { "Retry-After": String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
 	if (!c.env.SEARCH) {
 		return c.json({ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }, 503);
@@ -37,7 +41,7 @@ async function relaySearchGet(c: Auth0ActionContext, upstreamPath: string): Prom
 export const SEARCH_LOOKUP_SERVICES = ["spotify", "apple", "youtube"] as const;
 
 export async function searchLookupEpisode(c: Auth0ActionContext): Promise<Response> {
-	const refused = searchLookupRefusal(c);
+	const refused = await searchLookupRefusal(c);
 	if (refused) return refused;
 	const service = c.req.param("service") ?? "";
 	const id = c.req.param("id") ?? "";
@@ -45,7 +49,7 @@ export async function searchLookupEpisode(c: Auth0ActionContext): Promise<Respon
 }
 
 export async function searchDocById(c: Auth0ActionContext): Promise<Response> {
-	const refused = searchLookupRefusal(c);
+	const refused = await searchLookupRefusal(c);
 	if (refused) return refused;
 	const id = c.req.param("id") ?? "";
 	const series = new URL(c.req.url).searchParams.get("series");

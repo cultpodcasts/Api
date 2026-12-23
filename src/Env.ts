@@ -27,6 +27,8 @@ export type Env = {
 	 * and always by the `/search/admin/*` routes there (searchAdminDocs.ts).
 	 */
 	SEARCH_PREVIEW?: Fetcher;
+	/** Rate limiting binding for `/mcp` and the `read:mcp` search routes (cultpodcasts/Api#364, mcpRateLimit.ts). */
+	MCP_RATE_LIMITER?: RateLimit;
 	auth0Issuer: string;
 	auth0Audience: string;
 	auth0ClientId: string;
