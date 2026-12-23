@@ -174,6 +174,9 @@ sequenceDiagram
   permission is checked. A missing or invalid token is 401; a token without the permission, or a
   person's (non-client_credentials) token even with it, is 403. No new secret on either Worker:
   the api Worker already verifies Auth0 tokens with `auth0Issuer` / `auth0Audience`.
+- **api-preview:** every `/search/admin/*` route there uses `SEARCH_PREVIEW` (`search-preview`), never the
+  production index, whatever `searchD1Index` says, and answers 503 without that binding. Its searches may
+  still read the production index (Jon, 24 Nov 2026).
 - **Log:** each applied request logs `search: admin write` with the four counts.
 
 ## Inventory: `GET /admin/docs/inventory` (SP-2.2)
