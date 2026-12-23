@@ -1,6 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { ActionContext } from "./ActionContext";
 import { LogCollector } from "./LogCollector";
+import { toRevalidatingResponse } from "./revalidatedR2Response";
 
 export async function searchSuggestions(c: ActionContext): Promise<Response> {
 	const logCollector = new LogCollector();
@@ -13,7 +14,7 @@ export async function searchSuggestions(c: ActionContext): Promise<Response> {
 		logCollector.emit({ event: "search_suggestions.cache_hit", outcome: "success" });
 		const hitHeaders = new Headers(cached.headers);
 		hitHeaders.set("X-Search-Suggestions-Cache", "HIT");
-		return new Response(cached.body, { status: cached.status, headers: hitHeaders });
+		return toRevalidatingResponse(c, new Response(cached.body, { status: cached.status, headers: hitHeaders }));
 	}
 
 	let object: R2ObjectBody | null = null;
@@ -26,11 +27,12 @@ export async function searchSuggestions(c: ActionContext): Promise<Response> {
 		logCollector.emitError({ event: "search_suggestions.not_found", outcome: "not_found" });
 		return c.notFound();
 	}
-	AddResponseHeaders(c, { cacheControlMaxAge: 3600, etag: object.etag, methods: ["GET", "OPTIONS"] });
+	// Edge TTL only: clients get no-cache + ETag via toRevalidatingResponse (Api #184).
+	AddResponseHeaders(c, { cacheControlMaxAge: 3600, etag: object.httpEtag, methods: ["GET", "OPTIONS"] });
 	logCollector.emit({ event: "search_suggestions.r2_hit", outcome: "success" });
 
 	const response = new Response(object.body, { status: 200, headers: new Headers(c.res.headers) });
 	response.headers.set("X-Search-Suggestions-Cache", "MISS");
 	await cache.put(cacheKey, response.clone());
-	return response;
+	return toRevalidatingResponse(c, response);
 }

@@ -16,6 +16,8 @@ export enum Endpoint {
     pushSubscriptions,
     searchIndexer,
     discoverySchedule,
+    eliminationTerms,
+    xPostOrder,
     supportedLanguages,
     titleCasingRules,
     tvShow,
@@ -26,5 +28,6 @@ export enum Endpoint {
     newsOrganisation,
     newsReport,
     catalogueIdentityLookup,
-    newsShow
+    newsShow,
+    stagedSubmissions
 }

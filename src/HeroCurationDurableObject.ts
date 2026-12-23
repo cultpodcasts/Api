@@ -104,7 +104,7 @@ export class HeroCurationDurableObject extends DurableObject<Env> {
 		allowedEpisodeIds: string[],
 		allowedRailSubjects?: string[],
 		dayCount?: number
-	): Promise<{ state: HeroCurationState; pruned: boolean }> {
+	): Promise<{ state: HeroCurationState; pruned: boolean; removedEpisodeIds: string[] }> {
 		const current = await this.loadOrMigrate();
 		const result = mergePruneToAllowed(
 			current,

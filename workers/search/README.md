@@ -37,6 +37,10 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   filter/facet keys, `seriesName` staying the organisation). `news_show_name` is retrievable and
   filterable (`newsShowName eq ...`) but unindexed (a scan) and outside `search_fts`; the show hub
   should filter on the indexed `newsShowId`.
+  Since migration `0007` it also carries `podcast_spotify_id` / `podcast_youtube_id` (RPP #1706: the
+  parent podcast's Spotify show id and main YouTube channel id, JSON keys `podcastSpotifyId` /
+  `podcastYouTubeId`). Nullable, unindexed, outside `search_fts`; written by `POST /admin/docs` and the
+  rebuild, not yet returned by search or the lookups.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
@@ -330,6 +334,39 @@ grouped by `servedByRegion`; the SP-3.2 soak dashboard charts it. The line is un
 ever matters, set `observability.head_sampling_rate` in `wrangler.search.jsonc`. Whether to keep it
 after cutover is for SP-3.2 to decide.
 
+### Request tracing for Worker-to-D1 stalls (Api #392)
+
+Logging only; no response, retry, query, header or cache change (`src/request-trace.ts`). Context:
+RPP #1863 found that failed shadow samples left no `search` Worker line, that the failing query is a
+trivial one-row lookup, and that slow requests lose their time outside SQL (1-2 ms of
+`sql_duration_ms`) in 1-3 minute bursts. `docs/search` now writes, all carrying the same `requestId`
+(the api Worker's `cf-ray`, sent as `x-request-id`, the same id its `search shadow` line logs):
+
+| Line | When | Fields |
+|------|------|--------|
+| `search: request arrival` (`console.info`) | The moment the handler starts, before any D1 work. Unsampled, one per `docs/search` request. | `requestId`, `route`, `environment`, `engine`, `method`, `colo` (`request.cf.colo`: the colo running this Worker), `handlerStartedAt` (ISO UTC, compare with the api Worker's `search shadow` timestamp for the gap between the caller sending and the handler starting) |
+| `search: caller aborted` (`console.warn`) | The caller aborted before the handler finished (the api Worker's shadow timeout). Best effort: the runtime may cancel the handler without running it. | `requestId`, `route`, `colo`, `phase`, `elapsedMs`, `roundTrips`, `handlerStartedAt` |
+| `search: slow request` (`console.warn`) | Once, when a request reaches **1000 ms** of handler time, whatever its outcome (`ok`, `d1-failure`, `bad-request`). | `requestId`, `route`, `outcome`, `status`, `colo`, `phase`, `durationMs`, `roundTripMs`, `outsideRoundTripsMs`, `attempts`, `roundTrips` (`[{ name: "batch" or "subjects", attempt, ms, ok }]`), `handlerStartedAt`, `slowThresholdMs` |
+| `search: d1 read` | Unchanged, plus new fields | `colo`, `phase`, `batchMs` (page + count + facets in one `db.batch`), `subjectsMs` (the page's subject lookup, a second sequential round trip; absent when no subject lookup ran) |
+| `search: D1 failure` | Unchanged, plus new fields | `colo`, `phase` (the round trip in flight when it failed: `batch` or `subjects`), `batchMs`, `subjectsMs` |
+
+How to find a failed shadow sample: take the `requestId` from the api Worker's `search shadow` line
+(`d1.error = "timeout"`) and search the search Worker for it. An arrival line with **no** `search: d1 read`,
+`search: D1 failure` or `search: bad request` line means the request never finished on this side: the
+handler was stuck (see `phase` on a `caller aborted` line, if present) or the request never reached it
+(no arrival line at all). `roundTripMs` far above `sqlDurationMs` on a `d1 read` or slow line is the time
+lost between this Worker and D1 rather than in SQL; `outsideRoundTripsMs` is handler time outside any
+D1 round trip (parsing, mapping, retry pauses). `colo` here is the Worker's; `servedByColo` is D1's.
+
+Volume and cost: the arrival line is the only unsampled addition (one `console.info` line per
+`docs/search` request, which today is shadow traffic: the api Worker samples 30% of production
+searches). It is deliberately not sampled, because a sampled arrival line cannot show a missing
+completion. The slow line is thresholded at 1000 ms (below the api Worker's 1.5 s first shadow
+attempt, above the soak's p99), so healthy traffic writes none. If volume ever matters, set
+`observability.head_sampling_rate` in `wrangler.search.jsonc`, as for `search: d1 read`. The
+constants are `ARRIVAL_LOG`, `SLOW_LOG`, `CALLER_ABORT_LOG` and `SLOW_REQUEST_MS` in `request-trace.ts`.
+Only `docs/search` is traced; the lookup, doc-by-id and admin routes are unchanged.
+
 ### `search shadow` log (SP-3.1)
 
 The api Worker can also sample a fraction of `POST /search` traffic and send the same rewritten
@@ -345,7 +382,7 @@ Kill switch and rate are non-secret wrangler vars on the api Worker (`wrangler.j
 | Var | Meaning | Default |
 |-----|---------|---------|
 | `searchShadowEnabled` | `"true"` / `"false"` kill switch | production `"true"` (SP-3.2 soak); preview and local `"false"` |
-| `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.1"`; preview and local `"0.01"` |
+| `searchShadowSampleRate` | Fraction of `/search` requests to sample (0–1) | production `"0.3"`; preview and local `"0.01"` |
 | `searchShadowTopN` | Leading hit ids compared | `"10"` |
 | `searchShadowTimeoutMs` | Abort the first shadow D1 attempt after this many ms (100–30000) | `"1500"` |
 | `searchShadowRetryTimeoutMs` | Abort the one retry (after a timeout or a transient 503 / 429 / overload) after this many ms (100–30000, never below the first); a retry that times out is logged as `d1.error = "timeout"`, `slo.d1Unavailable = true` | `"5000"` |
@@ -379,7 +416,8 @@ over a service binding.
 
 - **Indexed, not returned:** full descriptions are indexed uncapped and returned in full. `guests`
   and the hidden curator terms are searchable but, as in Azure, never returned.
-- **Stored, not FTS:** `news_show_id` / `news_show_name`, `youtube_alternates` (migration 0003) and
+- **Stored, not FTS:** `news_show_id` / `news_show_name`, `podcast_spotify_id` / `podcast_youtube_id`
+  (migration 0007), `youtube_alternates` (migration 0003) and
   the identity ids are retrievable / filter / facet columns, not part of the FTS column list
   (a change there needs a shadow rebuild, SP-2.3). The show hub filters on `news_show_id`, so it
   never needs to search the show name's text.
@@ -436,6 +474,107 @@ over a service binding.
   then reports top-10 overlap with Azure and whether each exact title/AKA case ranks first, for
   the baseline, `DEFAULT_RANKING` and a weight grid. Output: `harness/out/ranking-report.md`
   (gitignored with the `harness/.cache/` corpus). Cases: `harness/cases.ts`.
+- **Live phrase-first proof (Api#394, cutover T1; evidence for RPP #1317 / SP-1.8):**
+  `npm run search:ranking:live` (`harness/live-proof.live.ts`, `harness/live/`) runs the real
+  `docsSearch` with `DEFAULT_RANKING` over the **production** search D1 through a read-only adapter
+  (`live/read-only-d1.ts`: one SELECT / EXPLAIN per statement, a SELECT-led `WITH` allowed, every write
+  keyword, `PRAGMA`, `;`-chained statement refused at `prepare()` and again in the transport; `run`,
+  `raw`, `exec` and `dump` do not exist). It is opt-in and never part of CI: `npm test` only includes
+  `tests/**`, `search:ranking` only `*.harness.ts`, and this entry point is `*.live.ts` under its own
+  config. CI covers the adapter, the gating and the report format with fakes only (`tests/search-ranking-live.spec.ts`).
+  It is harness tooling, not shipped Worker code, so no Worker version bump.
+
+  Cases: every Film title and every Film alternative title (read from D1: `SELECT ... WHERE kind = 'Film'`)
+  unquoted, plus the curated exact-title / exact-AKA / quoted cases in `harness/cases.ts`. Pass = the first
+  hit's title or AKA is the query (a different document sharing the exact title also passes); quoted cases
+  pass when every hit shows the quoted phrase, else `review` (guests and curator terms are not returned, so a
+  person looks).
+
+  Run it (needs an authenticated Cloudflare API token that can read D1; use a read-only D1 token, never commit
+  it, never paste it into a log). From the Api clone, with the token already in your shell:
+
+  ```
+  SEARCH_RANKING_LIVE=1
+  CLOUDFLARE_ACCOUNT_ID=<account id>
+  CLOUDFLARE_API_TOKEN=<token>                 # from your environment / secret store
+  SEARCH_LIVE_D1_ID=f3d9b5b2-7cfd-4194-8a85-e22d36aab42d   # cultpodcasts-search (production)
+  SEARCH_LIVE_CONFIRM=<same value as SEARCH_LIVE_D1_ID>   # refuses to run without it
+  SEARCH_LIVE_WORKER_VERSION=<version id>      # recorded in the report: `cf workers deployments list --worker search`
+  SEARCH_LIVE_FILM_LIMIT=5                     # optional, a quick first run
+  npm run search:ranking:live
+  ```
+
+  With the live variables absent the suite is skipped (a note goes to stderr) and vitest exits 0, so a
+  zero exit is not evidence: read the report. The verdict line is `PARTIAL` when `SEARCH_LIVE_FILM_LIMIT`
+  truncated the films, `INCONCLUSIVE` when no Film rows were found, and always counts `review` rows; a
+  failed D1 read fails the run with no report.
+
+  Output: `harness/out/live-proof.md` (attach to #1317 / Api#225) and `harness/out/live-proof.json`
+  (gitignored). The report states the database, Worker version label, `search_meta.schema_version`
+  and document counts by kind, a pass/fail/review count per group, and one row per case (query,
+  expected title, status, rank of the expected title in the top 10, hit count, top 3). `Verdict: no
+  failing case` means every exact-title and AKA query ranked its document first and every quoted
+  query kept phrase semantics (or is marked `review`). Caveat to record on #1317: this proves the engine
+  **code in this commit** over production data through a read-only adapter, not the deployed Worker's
+  bytes (production still runs the 3 Dec Worker until the search stack is applied), so repeat after that
+  apply and through the D1-primary preview. The run issues roughly three read queries per case against
+  the Cloudflare API, sequentially and spaced.
+- **Typed-search replay (Api#396, cutover T3; evidence for RPP #1317, covers the thin text-sample caveat of the soak):**
+  `npm run search:replay:live` (`harness/live-replay.live.ts`, `harness/live/replay.ts`) replays captured real
+  typed queries through the real `docsSearch` (`DEFAULT_RANKING`) over the **production** search D1, reusing the
+  read-only adapter and the opt-in gate of the live proof above unchanged (`SEARCH_RANKING_LIVE=1`, the D1 id
+  confirm, the token from the environment). It **never calls Azure and never handles an Azure key**: the Azure side is
+  a snapshot carried in the input file. It also needs `SEARCH_REPLAY_INPUT`, so it is skipped (note on stderr, exit 0:
+  a zero exit is not evidence, read the report) without it, and CI runs it with fakes only
+  (`tests/search-replay-live.spec.ts`). A refused write stops the whole run (it is never recorded as a failed query).
+  Harness tooling only, no Worker version bump.
+
+  **Input** (JSONL, one object per line; strict, the whole file is refused on any bad line):
+  `{"query": "...", "filter": "<OData filter, optional>", "expectedTopIds": ["id", ...]}`. `expectedTopIds` is Azure's
+  ordered top ids for that query; absent = no Azure baseline (the query runs on D1 only), `[]` = Azure returned nothing.
+  The field is `filter` (the OData string the API already sends), not a `filters` object. A synthetic sample for tests
+  lives in `harness/fixtures/replay-sample.jsonl` (no real queries are committed).
+
+  **Producing the input from the soak:** no captured set is committed. The shadow sampler logs one `search shadow` line
+  per sampled production search with `queryKind = "text"`, `queryText`, `filter` and `azure.topIds` (see
+  `docs/search-shadow-soak.md`, "Text and browse samples"). In Workers Observability on the `api` Worker, filter
+  `message = "search shadow"` and `queryKind = "text"` over the soak window, export the lines, and map each to
+  `{query: queryText, filter, expectedTopIds: azure.topIds}` (skip lines where `azure.status` is not 200 or `azure.error` is set;
+  keep a line with an empty `azure.topIds` as `[]`). The shadow rate is 30%, so this is a sample, not every search.
+  Captured queries are user-typed text: keep the file and the report out of git and public threads.
+
+  **Run** (an authenticated agent or Jon; read-only token, as for the live proof):
+
+  ```
+  SEARCH_RANKING_LIVE=1
+  CLOUDFLARE_ACCOUNT_ID=<account id>
+  CLOUDFLARE_API_TOKEN=<token>                 # from your environment / secret store
+  SEARCH_LIVE_D1_ID=f3d9b5b2-7cfd-4194-8a85-e22d36aab42d   # cultpodcasts-search (production)
+  SEARCH_LIVE_CONFIRM=<same value as SEARCH_LIVE_D1_ID>
+  SEARCH_LIVE_WORKER_VERSION=<version id>      # recorded in the report
+  SEARCH_REPLAY_INPUT=<path to the JSONL>
+  SEARCH_REPLAY_K=10                           # optional, 1..50, default 10
+  SEARCH_REPLAY_LIMIT=20                       # optional, a quick first run
+  npm run search:replay:live
+  ```
+
+  **Output:** `harness/out/replay-report.md` and `replay-report.json` (gitignored): per query D1 top ids, Azure top ids,
+  matched count, overlap@k, top-hit agreement and a status (`agree`, `diverge`, `no-baseline`, `error`), then metrics
+  (agreement rate, mean overlap@k over non-empty Azure pages, top-hit agreement, identical order). `agree` is the soak's
+  overlap rule (at least `min(max(k-1,1), Azure ids)` of Azure's top k are in D1's top k; both empty also agrees); it is
+  deliberately not a ranking-equality test. Verdict, strongest first: `INCONCLUSIVE` (no queries, any query failed to
+  read, or nothing had an Azure snapshot), `DIVERGENCES PRESENT`, `PARTIAL` (`SEARCH_REPLAY_LIMIT` truncated the run, or some
+  queries had no snapshot), else `no divergence`. Only the last is a pass, and it speaks only for the captured queries.
+  Live Azure comparison (running the queries against Azure now, for a fresher snapshot) is a **manual follow-up**: do it
+  outside this tool with the existing public ranking harness (`npm run search:ranking`) or by exporting fresh shadow
+  lines, and feed the ids in as `expectedTopIds`.
+- **Load test (SP-3.3):** `npm run search:load-test` (`harness/load-test.mjs`) posts browse
+  (subject/series filter families) and free-text bodies concurrently at the public `POST /search`
+  surface. It refuses to run against any non-local host unless `SEARCH_LOAD_CONFIRM=<host>` is set,
+  because api-preview and production can both hit the production D1 search database. Records
+  status codes, latency, `@search.engine`, and 502/503/504 rates; fails if the gateway-error rate
+  exceeds `SEARCH_LOAD_STORM_PCT` (default 5%). Docs:
+  [`docs/search-d1-load-test.md`](../../docs/search-d1-load-test.md).
 
 Tests: `tests/search-query-engine.spec.ts` (translator, OData, response shape, and the route over
 the migrated schema in `node:sqlite`); `tests/search-d1-session.spec.ts` (Sessions API read path,
@@ -456,7 +595,7 @@ flowchart LR
 ```
 
 D1 is the served `/search` engine on api-preview when `searchPrimaryEngine` is `d1` (SP-4.1,
-[Api#230](https://github.com/cultpodcasts/Api/issues/230); preview wrangler default). `searchD1Index` chooses
+[Api#230](https://github.com/cultpodcasts/Api/issues/230); the preview wrangler default is `azure` until the preview soak starts). `searchD1Index` chooses
 which Worker: `production` (default today, Worker `search` / `cultpodcasts-search`) or `preview`
 (`search-preview` / `cultpodcasts-search-preview`). Production `api` stays on Azure until SP-4.2
 ([Api#231](https://github.com/cultpodcasts/Api/issues/231)). When primary is D1, the shadow sampler is skipped

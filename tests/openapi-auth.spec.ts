@@ -74,6 +74,7 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	"get /homepage": { kind: "public" },
 	"get /homepage-ssr": { kind: "public" },
 	"get /search-suggestions": { kind: "public" },
+	"get /tvshow-links": { kind: "public" },
 	"post /search": { kind: "public" },
 	"get /hero-curation": { kind: "public" },
 	"get /pagedetails/{podcastName}/{episodeId}": { kind: "public" },
@@ -212,9 +213,57 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"delete /discovery-submissions/{id}/subject-suggestions/{suggestionId}": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /discovery-submissions/{id}/state": {
 		kind: "authorised",
 		anyOf: ["admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"get /staged-submissions": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit", "supervise"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"get /staged-submissions/{id}": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit", "supervise"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/commit-high-confidence": {
+		kind: "authorised",
+		anyOf: ["curate"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/commit": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/discard": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised", "submit"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/approve": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /staged-submissions/{id}/return": {
+		kind: "authorised",
+		anyOf: ["supervise", "admin"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
@@ -260,6 +309,7 @@ const curatePaths = [
 	"get /film/{identifier}{.+}",
 	"patch /film/{id}",
 	"post /catalogue/identity/lookup",
+	"get /newsorganisation/{id}/shows",
 	"get /newsorganisation/{identifier}{.+}",
 	"patch /newsorganisation/{id}",
 	"post /newsorganisation/{id}/reports/move",
@@ -267,6 +317,7 @@ const curatePaths = [
 	"get /newsshow/{id}",
 	"patch /newsshow/{id}",
 	"post /newsshow/{id}/reports/move",
+	"post /newsshow/reports/clear",
 	"post /newsorganisation/index/{identifier}{.+}",
 	"post /tvshow/index/{identifier}{.+}",
 	"get /newsreport/{id}",
@@ -280,6 +331,9 @@ const curatePaths = [
 	"get /discovery-curation",
 	"post /discovery-curation",
 	"post /discovery-curation/submit-outcome",
+	"get /discovery-curation/holds",
+	"post /discovery-curation/holds/{id}/resolve",
+	"post /discovery-curation/holds/{id}/dismiss",
 	"post /discovery-curation/{resultId}/ban",
 	"get /discovery-curation/session",
 	"post /discovery-curation/session/vote",
@@ -287,6 +341,7 @@ const curatePaths = [
 	"post /discovery-curation/session/include",
 	"post /discovery-curation/session/clear-votes",
 	"get /discovery-curation/session/ws",
+	"get /hero-curation/episodes",
 	"put /hero-curation",
 	"post /hero-curation/episodes",
 	"delete /hero-curation/episodes",
@@ -295,6 +350,7 @@ const curatePaths = [
 
 const adminPaths = [
 	"delete /episode/{podcastId}/{episodeId}",
+	"post /episode/{podcastId}/{episodeId}/undo-attach",
 	"delete /tvshowepisode/{id}",
 	"delete /film/{id}",
 	"delete /newsorganisation/{id}",
@@ -303,6 +359,11 @@ const adminPaths = [
 	"post /publish/homepage",
 	"get /discovery-schedule",
 	"put /discovery-schedule",
+	"get /elimination-terms",
+	"post /elimination-terms",
+	"delete /elimination-terms/{term}",
+	"get /x-post-order",
+	"put /x-post-order",
 	"get /supported-languages",
 	"get /supported-languages/cultures",
 	"post /supported-languages",
@@ -320,6 +381,7 @@ const adminPaths = [
 	"post /film/name/{identifier}{.+}",
 	"post /pushsubscription",
 	"get /podcast/index/{name}/backlog/preview",
+	"get /podcast/index/{name}/backlog/status",
 	"post /podcast/index/{name}/backlog",
 	"post /episode/{podcastId}/{episodeId}/podcast"
 ] as const;

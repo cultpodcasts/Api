@@ -21,6 +21,8 @@ export const AzureResourcePaths = {
 	[Endpoint.pushSubscriptions]: "/api/pushsubscription",
 	[Endpoint.searchIndexer]: "/api/searchindex/run",
 	[Endpoint.discoverySchedule]: "/api/discovery-schedule",
+	[Endpoint.eliminationTerms]: "/api/elimination-terms",
+	[Endpoint.xPostOrder]: "/api/x-post-order",
 	[Endpoint.supportedLanguages]: "/api/supported-languages",
 	[Endpoint.titleCasingRules]: "/api/title-casing-rules",
 	[Endpoint.tvShow]: "/api/tvshow",
@@ -31,5 +33,6 @@ export const AzureResourcePaths = {
 	[Endpoint.newsOrganisation]: "/api/newsorganisation",
 	[Endpoint.newsShow]: "/api/newsshow",
 	[Endpoint.newsReport]: "/api/newsreport",
-	[Endpoint.catalogueIdentityLookup]: "/api/catalogue/identity/lookup"
+	[Endpoint.catalogueIdentityLookup]: "/api/catalogue/identity/lookup",
+	[Endpoint.stagedSubmissions]: "/api/StagedSubmissions"
 } as const satisfies Record<Endpoint, string>;

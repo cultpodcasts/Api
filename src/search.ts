@@ -439,7 +439,8 @@ async function tryServeD1Primary(
 			fetcher,
 			url,
 			requestBody,
-			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS
+			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS,
+			requestId: searchLog.requestId
 		});
 		if (result.ok) {
 			return serveSearchSuccess(c, searchLog, result.body, SearchEngine.D1, started);

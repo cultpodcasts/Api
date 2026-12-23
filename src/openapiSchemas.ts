@@ -169,7 +169,30 @@ const submitUrlLookupContentFields = {
 		.boolean()
 		.optional()
 		.describe("True when Azure would reject this URL on submit (e.g. a BBC News page with `submitContentTypes` on); a POST /submit returns 400."),
-	message: z.string().optional().describe("Why the URL is rejected, for the submitter (with `rejected: true`).")
+	message: z.string().optional().describe("Why the URL is rejected, for the submitter (with `rejected: true`)."),
+	staged: z
+		.object({
+			id: z.string().uuid(),
+			kind: z.string().optional().describe("The staged guess's content kind (`Episode`, `TvShowEpisode`, `Film`, `NewsReport`); omitted when the item has no guess.")
+		})
+		.optional()
+		.describe(
+			"RPP #1813, only with `submitStaging:Enabled`: the active staged item for this URL, shown only to its own submitter or a curator. " +
+			"Per caller, so the response is `Cache-Control: private, no-store`. GET `/staged-submissions/{id}` for the item."
+		),
+	owner: z
+		.object({
+			title: z.string().nullable().optional().describe("The YouTube channel title; null or omitted for Spotify and Apple owners."),
+			ids: z.object({
+				spotifyShowId: z.string().optional(),
+				applePodcastId: z.number().int().optional(),
+				youTubeChannelId: z.string().optional()
+			})
+		})
+		.optional()
+		.describe(
+			"RPP #1813, only with `submitStaging:Enabled`: the server-derived channel / show owner of an unknown Spotify, Apple or YouTube link that no podcast, news organisation or TV show claims, so the client can offer to create one."
+		)
 };
 
 /**
@@ -258,9 +281,28 @@ const discoveryCreateDecisionFields = {
 	)
 };
 
+/** Api.Dtos.DiscoverySubjectSuggestionInputDto: an advisory subject suggestion sent with a supervised submit (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionInputSchema = z.object({
+	resultId: z.string().uuid().describe("A result in the submitted reports (accepted or not)."),
+	subject: z.string().describe("Required, non-blank, max 200 characters (trimmed)."),
+	reason: z.string().describe("Required, non-blank, max 1000 characters (trimmed)."),
+	matchedTerms: z.array(z.string()).describe("Terms matched in the source material. [] allowed; max 20, each non-blank and max 200 characters; stored trimmed and de-duplicated (case-insensitive).")
+});
+
+/** Api.Dtos.DiscoverySubjectSuggestionDto: a stored advisory subject suggestion on a held result (RPP #1995 / #1984). */
+export const discoverySubjectSuggestionSchema = z.object({
+	id: z.string().uuid().describe("Server-assigned; used to remove the suggestion."),
+	subject: z.string(),
+	reason: z.string(),
+	matchedTerms: z.array(z.string())
+});
+
 export const discoverySubmitRequestSchema = z.object({
 	ids: z.array(z.string().uuid()),
 	resultIds: z.array(z.string().uuid()),
+	subjectSuggestions: z.array(discoverySubjectSuggestionInputSchema).optional().nullable().describe(
+		"Advisory subject suggestions; honoured only on a curate:supervised submit (ignored otherwise). Max 10 per result, 100 per submission, no duplicate subject (case-insensitive) per result. Any rule failure is 400 { message } and nothing is held."
+	),
 	...discoveryCreateDecisionFields
 });
 
@@ -292,6 +334,43 @@ const supportedLanguageSchema = z.object({
 
 export const supportedLanguageAddRequestSchema = z.object({
 	name: z.string().min(1)
+});
+
+/**
+ * Api.Dtos.EliminationTermsResponse (RPP #1975). Hand-written until the contracts package that exports it is adopted.
+ * Lower-cased, de-duplicated, ordinal-sorted terms the indexer drops episodes for.
+ */
+export const eliminationTermsResponseSchema = z.object({
+	terms: z.array(z.string())
+});
+
+/** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
+export const eliminationTermAddRequestSchema = z.object({
+	term: z.string().min(1)
+});
+
+/** Api.Dtos.ContentKindDto (RPP #1990): the catalogue content kinds an X post order can reference. */
+export const xPostOrderKindSchema = z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]);
+
+/**
+ * Api.Dtos.XPostOrderResponse (RPP #1990 / #1947). Hand-written until the contracts package that exports it is adopted.
+ * The stored order, or an empty list when none was written. Entries may be stale (tweeted or aged out).
+ */
+export const xPostOrderResponseSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema,
+		rank: z.number().int()
+	})),
+	updatedUtc: z.string().datetime().optional()
+});
+
+/** Api.Dtos.XPostOrderUpdateRequest (RPP #1990): the complete ordered list, first item posts first, at most 100. */
+export const xPostOrderUpdateRequestSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema
+	})).max(100)
 });
 
 export const supportedLanguagesResponseSchema = z.object({
@@ -374,6 +453,11 @@ export const heroCurationResponseSchema = z.object({
 	)
 });
 
+/** GET /hero-curation/episodes query (curate). */
+export const heroCurationEpisodesResponseSchema = z.object({
+	episodeIds: z.array(z.string().uuid()).describe("Ordered hero episode UUIDs.")
+});
+
 /** GET /discovery-curation — mirrors Api.Dtos.DiscoveryResponse. */
 const discoveryResultUrlsSchema = z.object({
 	spotify: z.string().url().optional().nullable(),
@@ -424,7 +508,45 @@ const discoveryCurationItemSchema = z.object({
 	acceptProbability: z.number().optional().nullable(),
 	autoHidden: z.boolean(),
 	containsSyntheticMedia: z.boolean().optional().nullable(),
-	guests: z.array(z.string()).optional().nullable()
+	guests: z.array(z.string()).optional().nullable(),
+	subjectSuggestions: z.array(discoverySubjectSuggestionSchema).optional().nullable().describe(
+		"Advisory subjects suggested for this result by the supervised submitter (GET /discovery-submissions/{id} only; omitted when none). Never applied to subjects or subjectMatches."
+	)
+});
+
+/**
+ * Api.Dtos.DiscoveryIdentityHoldCandidateDto (RPP #1703). Hand-written until the contracts package that exports the hold
+ * DTOs is installed here; swap for the generated schemas then.
+ */
+export const discoveryIdentityHoldCandidateSchema = z.object({
+	podcastId: z.string().uuid(),
+	name: z.string().optional()
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldDto: one ambiguous shared-channel video waiting for a podcast choice. `id` is the discovery result id. */
+export const discoveryIdentityHoldSchema = z.object({
+	id: z.string().uuid().describe("The discovery result id; use it in the resolve and dismiss routes."),
+	discoveryResultsDocumentId: z.string().uuid().describe("The discovery report that holds the result."),
+	createdUtc: isoDateTime,
+	videoId: z.string().optional(),
+	videoUrl: z.string().url().optional(),
+	title: z.string().optional(),
+	thumbnailUrl: z.string().url().optional(),
+	channelId: z.string().optional(),
+	channelTitle: z.string().optional(),
+	candidates: z.array(discoveryIdentityHoldCandidateSchema).describe("The podcasts that share the channel; the curator's choice is one of these."),
+	preselectedPodcastId: z.string().uuid().optional().describe("The candidate to select by default; omitted when none is obvious.")
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldsResponse: open holds oldest first; `count` is the Discovery tab badge. */
+export const discoveryIdentityHoldsResponseSchema = z.object({
+	count: z.number().int(),
+	holds: z.array(discoveryIdentityHoldSchema)
+});
+
+/** Api.Dtos.DiscoveryIdentityHoldResolveRequest: the chosen candidate podcast. */
+export const discoveryIdentityHoldResolveRequestSchema = z.object({
+	podcastId: z.string().uuid()
 });
 
 /** Api.Dtos.DiscoveryAwaitingReviewDto — a report held for supervisor review. */
@@ -525,7 +647,19 @@ export const episodeTvShowMoveResponseSchema = z.object({
 		.uuid()
 		.optional()
 		.nullable()
-		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
+		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `tv/{name}` redirect that blocked creating the TV show (RPP #1794). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /**
@@ -658,7 +792,19 @@ export const episodeNewsMoveResponseSchema = z.object({
 		.optional()
 		.describe("Requested ids that are already a TV episode, a film, or a news report of another organisation. Any of these refuses the whole request (409)."),
 	error: z.string().optional(),
-	failureIndexing: z.boolean().optional()
+	failureIndexing: z.boolean().optional(),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `news/{name}` redirect that blocked creating the news organisation (RPP #1788). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 export const podcastRenameRequestSchema = z.object({
@@ -782,6 +928,11 @@ export const episodeChangeRequestSchema = z.object({
 	description: z.string().optional().nullable(),
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	/** Same as tweeted: true sets the legacy Bluesky posted flag; true → false deletes the Bluesky post. */
 	blueskyPosted: z.boolean().optional().nullable(),
 	/** `unBluesky: true` is a backward-compat Bluesky delete alias for `blueskyPosted: false`. */
@@ -860,6 +1011,13 @@ export const podcastChangeRequestSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	clearYouTubeIndexingHints: z
@@ -1004,6 +1162,13 @@ export const podcastDtoSchema = z.object({
 	episodeIncludeTitleRegex: z.string().optional().nullable(),
 	defaultSubject: z.string().optional().nullable(),
 	ignoreAllEpisodes: z.boolean().optional().nullable(),
+	carriesFilms: z
+		.boolean()
+		.optional()
+		.nullable()
+		.describe(
+			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
+		),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	youTubePlaylistIdHistory: z
@@ -1210,7 +1375,7 @@ export const discoverySubmissionHistorySchema = z.object({
 	actorSubject: z.string().nullable().optional(),
 	action: z.enum([
 		"Submitted", "ReviewSaved", "ApplyStarted", "Applied", "PartiallyApplied", "ApplyFailed", "ApplyConflict",
-		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "StateChanged"
+		"RetryStarted", "ItemsAbandoned", "ReleaseStarted", "Released", "SubjectSuggestionRemoved", "StateChanged"
 	])
 ,
 	fromStatus: discoverySubmissionStatusSchema.nullable().optional().describe("StateChanged only: previous status."),
@@ -1381,6 +1546,38 @@ export const indexPodcastBacklogPreviewResponseSchema = z.object({
 		"Freshness note when previewExpiresUtc is set: confirm saves exactly these episodes.")
 });
 
+/**
+ * Backlog-confirm job DTOs (RPP #1668 / Api #388). Hand-written because `@cultpodcasts/contracts` 0.1.4 carries neither;
+ * shapes mirror RPP `Api.Dtos.IndexPodcastBacklogAcceptedResponse` and `IndexPodcastBacklogJobStatusResponse`.
+ */
+
+/** Api.Dtos.IndexPodcastBacklogAcceptedResponse: 202 on POST backlog confirm (CQRS: no indexed episodes). */
+export const indexPodcastBacklogAcceptedResponseSchema = z.object({
+	status: z.string().describe("Queued."),
+	jobId: z.string().uuid().optional().nullable(),
+	enqueuedUtc: isoDateTime.optional(),
+	resumedFromEpisode: z.number().int().nonnegative().optional().describe(
+		"Episodes an earlier job of the same preview already saved, which this job skips. Omitted when 0."),
+	statusPath: z.string().optional().nullable().describe(
+		"Relative path clients poll for progress (GET podcast/index/{name}/backlog/status).")
+});
+
+/** Api.Dtos.IndexPodcastBacklogJobStatusResponse: the read model of GET backlog/status. */
+export const indexPodcastBacklogJobStatusResponseSchema = z.object({
+	status: z.enum(["Idle", "Queued", "Running", "Completed", "Failed"]),
+	jobId: z.string().uuid().optional(),
+	totalEpisodes: z.number().int().nonnegative().describe(
+		"Episodes the job works through (the preview's set); 0 until the worker has taken it."),
+	processedEpisodes: z.number().int().nonnegative().describe("Leading episodes already enriched and saved (the resume point)."),
+	savedEpisodes: z.number().int().nonnegative(),
+	batchSize: z.number().int().nonnegative().optional(),
+	failureReason: z.string().optional(),
+	enqueuedUtc: isoDateTime.optional(),
+	startedUtc: isoDateTime.optional(),
+	lastProgressUtc: isoDateTime.optional(),
+	completedUtc: isoDateTime.optional()
+});
+
 /** Api.Dtos.CatalogueIndexRejection with `reason: "indexingInProgress"`: 409 when a curator index is already running. */
 export const podcastIndexBusySchema = z.object({
 	reason: z.literal("indexingInProgress"),
@@ -1494,7 +1691,19 @@ export const episodeFilmMoveResponseSchema = z.object({
 		.uuid()
 		.optional()
 		.nullable()
-		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move.")
+		.describe("Move of a news report only (POST /newsreport/:id/tvshow or /film): the source news organisation when the move took its last report, so the client can offer to retire it (PATCH /newsorganisation/:id with removed: true). Omitted when reports remain, the organisation is already removed or missing, the count failed, or on a re-send of a completed move."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /**
@@ -1556,7 +1765,19 @@ export const filmCreateResponseSchema = z.object({
 	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
 		.describe("Present on 200 when authority search is ambiguous; nothing was created. Re-POST with identityDecision + selectedIdentityKey."),
 	cancelled: z.boolean().optional()
-		.describe("True on 200 when the curator cancelled the identity prompt; nothing was created.")
+		.describe("True on 200 when the curator cancelled the identity prompt; nothing was created."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** EpisodeTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTrailerAttachRequest. */
@@ -1588,7 +1809,19 @@ export const episodeTrailerAttachResponseSchema = z.object({
 	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
 		.describe("createFilm only: present on 200 when the new film's IMDb/TMDB match is ambiguous; nothing was written. Re-POST with identityDecision + selectedIdentityKey."),
 	cancelled: z.boolean().optional()
-		.describe("createFilm only: true on 200 when the curator cancelled the identity prompt; nothing was written.")
+		.describe("createFilm only: true on 200 when the curator cancelled the identity prompt; nothing was written."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409 with createFilm: the live `film/{name}` redirect that blocked creating the film (RPP #1791). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** EpisodeTvShowTrailerAttachRequest — RedditPodcastPoster Api.Dtos.EpisodeTvShowTrailerAttachRequest (#1412). */
@@ -1614,7 +1847,19 @@ export const episodeTvShowTrailerAttachResponseSchema = z.object({
 	tvShowName: z.string().optional().nullable().describe("Show name; the /tv/{name} slug."),
 	error: z.string().optional(),
 	failureIndexing: z.boolean().optional(),
-	showCreated: z.boolean().optional().describe("True when createShow created the show on this call.")
+	showCreated: z.boolean().optional().describe("True when createShow created the show on this call."),
+	retryable: z
+		.boolean()
+		.optional()
+		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+	redirectKey: z
+		.string()
+		.optional()
+		.describe("On a 409: the live `tv/{name}` redirect that blocked creating the TV show (RPP #1794). Nothing was written; pick another name or remove the redirect."),
+	redirectTarget: z
+		.string()
+		.optional()
+		.describe("Where `redirectKey` currently redirects to. Only with redirectKey.")
 });
 
 /** Api.Dtos.CatalogueIdentityIdsBody */
@@ -1718,6 +1963,21 @@ export const submitUrlResponseSchema = z.object({
 	cancelled: z.boolean().optional()
 		.describe("True when the curator chose `cancel` on a service-link conflict; nothing was written.")
 });
+
+/**
+ * POST /submit 200 when the client sent `X-Submit-Staging: 1` and `submitStaging:Enabled` is on (RPP #1813): a command
+ * acknowledgement naming the staged item and nothing else (CQRS). The old `success` body is never mixed in.
+ */
+export const submitUrlStagedResponseSchema = z.object({
+	staged: z.object({
+		id: z.string().uuid(),
+		kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]),
+		confidence: z.enum(["Low", "Medium", "High"])
+	})
+}).strict();
+
+/** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
+export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 
 /** Delete episode 400 body when a tweeted episode blocks delete. */
 export const episodeDeleteBlockedSchema = z.object({
@@ -1841,6 +2101,10 @@ export const searchIndexDocSchema = z.object({
 	spotifyId: z.string().nullable().optional(),
 	appleId: z.string().nullable().optional(),
 	podcastAppleId: z.string().nullable().optional(),
+	podcastSpotifyId: z.string().nullable().optional()
+		.describe("Parent podcast's Spotify show id (RPP #1706). Stored, not searchable; not returned by search yet."),
+	podcastYouTubeId: z.string().nullable().optional()
+		.describe("Parent podcast's main YouTube channel id (RPP #1706). Stored, not searchable; not returned by search yet."),
 	youtubeId: z.string().nullable().optional(),
 	bbc: z.string().nullable().optional(),
 	internetArchive: z.string().nullable().optional(),
@@ -2031,6 +2295,14 @@ export const searchSuggestionsResponseSchema = z.object({
 	entries: z.array(searchSuggestionEntrySchema)
 });
 
+/** R2 `tvshow-links` — public TV show watch links (RPP #1895). */
+export const tvShowLinksResponseSchema = z.object({
+	shows: z.array(z.object({
+		name: z.string(),
+		urls: z.record(z.string(), z.string().url())
+	}))
+});
+
 /**
  * R2 `homepage-ssr` (PreProcessedHomepageKey) —
  * RedditPodcastPoster.Models.HomePage.PreProcessedHomePageModel (JSON, not HTML).
@@ -2128,6 +2400,11 @@ const guestsChange = z.array(z.string()).optional().nullable();
 const postStatusChangeShape = {
 	posted: z.boolean().optional().nullable(),
 	tweeted: z.boolean().optional().nullable(),
+	/**
+	 * RPP #1934: clears the tweeted state and the stored tweet post id WITHOUT calling X (for a tweet already deleted
+	 * on X, or when X's delete quota is exhausted). Idempotent; wins over `tweeted: false`; Posted and Bluesky are untouched.
+	 */
+	markUnTweeted: z.boolean().optional(),
 	blueskyPosted: z.boolean().optional().nullable(),
 	unBluesky: z.boolean().optional().nullable()
 };
@@ -2326,6 +2603,8 @@ export const tvShowDtoSchema = z.object({
 	tmdbId: z.number().int().optional().nullable(),
 	trailers: z.array(tvShowTrailerDtoSchema).optional().nullable()
 		.describe("Trailers attached from podcast episodes, in display order (RPP #1412). Omitted when the show has none."),
+	services: z.record(z.string(), serviceLinkDtoSchema).optional().nullable()
+		.describe("Watch links for the show by service key, e.g. netflix, hboMax (RPP #1895). Omitted when there are none."),
 	...optionalShape(publisherFieldsDtoExtras),
 	...serviceIdsDtoShape
 });
@@ -2352,6 +2631,8 @@ export const tvShowEpisodeDtoSchema = z.object({
  * `searchTerms` / `language` / `removed` are also copied to every episode of the show (removal cascades).
  */
 export const tvShowChangeRequestSchema = z.object({
+	services: z.record(z.string(), filmServiceLinkChangeSchema).optional().nullable()
+		.describe("Watch links, per key as the film PATCH (RPP #1895): the key is resolved from the URL (netflix, hboMax, …); blank url and image removes the key; a URL must be absolute http(s)."),
 	imdbId: z.string().optional().nullable().describe("IMDb title id: `tt` + 7–10 digits. `\"\"` clears."),
 	tvdbId: z.number().int().optional().nullable().describe("TheTVDB series id. `0` clears; negative is a 400."),
 	tmdbId: z.number().int().optional().nullable().describe("TMDB series id. `0` clears; negative is a 400."),
@@ -2400,6 +2681,26 @@ export const episodeYouTubeAlternateAttachResponseSchema = z.object({
 	name: z.string().optional().nullable(),
 	error: z.string().optional().nullable(),
 	failureIndexing: z.boolean().optional()
+});
+
+/** RPP #1876 undo-attach. `episode` is the raw downloader-dump row, open on purpose: the Worker forwards it untouched. */
+export const episodeUndoAttachRequestSchema = z.object({
+	attachKind: z.enum(["YouTubeAlternate", "FilmTrailer", "TvShowTrailer"]),
+	targetKind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport", "TvShow"]),
+	targetId: z.string().uuid(),
+	episode: z.record(z.string(), z.unknown())
+});
+
+export const episodeUndoAttachResponseSchema = z.object({
+	episodeId: z.string().uuid().optional().nullable(),
+	targetId: z.string().uuid().optional().nullable(),
+	name: z.string().optional().nullable(),
+	failureIndexing: z.boolean().optional(),
+	targetReverted: z.boolean().optional(),
+	unrevertedTargetLinks: z.array(z.string()).optional().nullable(),
+	unrevertedTargetSubjects: z.array(z.string()).optional().nullable(),
+	reason: z.string().optional().nullable(),
+	error: z.string().optional().nullable()
 });
 
 /**
@@ -2639,6 +2940,9 @@ export const newsShowReportsMoveRequestSchema = z.object({
 	reportIds: z.array(z.string().uuid()).min(1).max(500)
 });
 
+/** POST /newsshow/reports/clear body (inverse of move): 1-500 report guids. */
+export const newsShowReportsClearRequestSchema = newsShowReportsMoveRequestSchema;
+
 /** `GET /search/lookup/episode/{service}/{id}` path (cultpodcasts/Api#359, read:mcp). */
 export const searchLookupServiceParam = z.object({
 	service: z.enum(["spotify", "apple", "youtube"]).describe("Which service id `id` is."),
@@ -2669,3 +2973,122 @@ export const searchLookupConflictSchema = z.object({
 	error: z.object({ code: z.literal("Ambiguous"), message: z.string() }),
 	ids: z.array(z.string()).describe("The ids of the matching documents (at most two).")
 });
+
+/**
+ * Staged submissions (cultpodcasts/Api#351, RPP #1211). Hand-written because `@cultpodcasts/contracts` 0.1.4 carries none
+ * of them. Shapes mirror RPP `Api.Dtos.StagedSubmissionDto` and `StagedSubmissionCommands` (camelCase `JsonPropertyName`s).
+ */
+
+/** Api.Dtos.StagedSubmissionReturnDto: a supervisor return, oldest first (who returned it is not exposed). */
+export const stagedSubmissionReturnSchema = z.object({
+	returnedAt: isoDateTime,
+	reason: z.string()
+});
+
+/** Api.Dtos.StagedSubmissionSubmittedByDto (RPP #1867): subject and permission only; no name or email is stored. */
+export const stagedSubmissionSubmittedBySchema = z.object({
+	subject: z.string().describe("Opaque Auth0 subject of the submitter (a stable identifier, not a name or email)."),
+	permission: z.string().describe("The permission the submit was made under: `curate`, `curate:supervised` or `submit`.")
+});
+
+/** Api.Dtos.StagedSubmissionDto: the read model of GET /staged-submissions and /{id}. */
+export const stagedSubmissionSchema = z.object({
+	id: z.string().uuid(),
+	state: z.string().describe("Staged, AwaitingSupervisorReview, Committing, Committed or Discarded."),
+	source: z.string().describe("Website or Discovery."),
+	submittedUrl: z.string(),
+	normalisedUrls: z.array(z.string()),
+	etag: z.string().optional().describe(
+		"The item's Cosmos ETag (RPP #1817). Send it back verbatim as `If-Match` on commit, approve and return. Omitted when the stored item has none. The single GET also sends it as the `ETag` response header."
+	),
+	service: z.string().optional(),
+	createdAt: isoDateTime,
+	updatedAt: isoDateTime,
+	expiresAt: isoDateTime,
+	discardReason: z.string().optional(),
+	submittedBy: stagedSubmissionSubmittedBySchema.optional().describe(
+		"RPP #1867: who submitted the item. Sent only to a caller who reads any subject's items (`curate`, `curate:supervised` or `supervise`); omitted (never null) for a `submit`-only caller, even on their own item. The Worker forwards it verbatim."
+	),
+	returns: z.array(stagedSubmissionReturnSchema)
+});
+
+export const stagedSubmissionListResponseSchema = z.array(stagedSubmissionSchema);
+
+/** Api.Dtos.StagedSubmissionCommitRequest `parent`: an existing parent by id, or a new one by draft name. */
+export const stagedSubmissionCommitParentSchema = z.discriminatedUnion("mode", [
+	z.object({ mode: z.literal("existing"), id: z.string().uuid() }),
+	z.object({ mode: z.literal("new"), draft: z.object({ name: z.string().min(1) }) })
+]);
+
+/**
+ * Api.Dtos.StagedSubmissionCommitRequest (RPP #1861). No auto-index field: a parent created by steering never indexes all episodes (server rule).
+ * `parent` is optional on the wire. The server derives the parent kind from `kind` (Episode: podcast, TvShowEpisode: TV show,
+ * NewsReport: news organisation), so `parent` is required for those three kinds and a missing one is refused with 400 `InvalidDecision`.
+ * A Film takes no parent: sending one is refused with 400 `InvalidDecision` ("A film has no parent."). The Worker forwards the body as sent
+ * and passes the refusal through. The identity candidate key (`selectedIdentityKey`) is not accepted on commit yet (deferred in RPP).
+ */
+export const stagedSubmissionCommitRequestSchema = z.object({
+	kind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]).describe("The content kind, by RPP `ContentKind` name."),
+	parent: stagedSubmissionCommitParentSchema.optional().describe(
+		"Required for Episode, TvShowEpisode and NewsReport (existing by id, or new by draft name). Omit for a Film: a Film has no parent and a parent on a Film is refused with 400 InvalidDecision."
+	),
+	edits: z.object({
+		title: z.string().optional(),
+		description: z.string().optional()
+	}).optional(),
+	languageDecision: z.enum(["add", "continue", "cancel"]).optional().describe("Answer to the language gate."),
+	identityDecision: z.enum(["select", "continue", "cancel"]).optional().describe(
+		"Answer to the identity gate, as RPP defines: select, continue or cancel. The candidate key (selectedIdentityKey) is not accepted on commit yet, so the website offers only continue."
+	)
+});
+
+/** Api.Dtos.StagedSubmissionDiscardRequest: also the body of return. The reason is required and non-blank. */
+export const stagedSubmissionReasonRequestSchema = z.object({
+	reason: z.string().min(1)
+});
+
+/** Api.Dtos.StagedSubmissionCommitUrlDto: the outcome of one stored URL other than the submitted one. */
+export const stagedSubmissionCommitUrlSchema = z.object({
+	url: z.string(),
+	outcome: z.enum(["Attached", "Conflict", "NotMatched", "Failed"]),
+	message: z.string().optional()
+});
+
+/**
+ * Api.Dtos.StagedSubmissionCommitOutcomeDto: the command outcome of commit, approve and return. Never the staged document
+ * (CQRS): the caller GETs the item. The same shape comes back on the non-202 refusals (403, 404, 409, 412, 422).
+ */
+export const stagedSubmissionCommitOutcomeSchema = z.object({
+	outcome: z.string().describe(
+		"RPP StagedCommitOutcomeKind: Committed, AlreadyCommitted, AlreadyExists, Cancelled, AwaitingSupervisorReview, Returned, NotFound, Conflict, InProgress, NotStaged, NotPermitted, DecisionRequired, InvalidDecision, ParentNotFound, ParentRemoved, Rejected, ReasonRequired, Disabled, NotAttempted."
+	),
+	kind: z.string().optional(),
+	parentId: z.string().uuid().optional(),
+	childId: z.string().uuid().optional(),
+	claimantId: z.string().uuid().optional().describe(
+		"On the 422 Rejected outcome for a claimed owner (RPP #1861): the id of the one podcast or parent that already holds the new parent's Spotify, Apple or YouTube owner, so the client can link to it. Absent otherwise, and when several hold the owner."
+	),
+	claimantKind: z.enum(["Podcast", "TvShow", "NewsOrganisation", "NewsShow"]).optional().describe("What claimantId is. Absent with no claimantId."),
+	parentCreated: z.boolean(),
+	message: z.string().optional(),
+	urls: z.array(stagedSubmissionCommitUrlSchema).optional().describe(
+		"One outcome per stored URL other than the submitted one. Absent for a single-URL item. A URL that is not attached never undoes the commit."
+	)
+});
+
+/** Azure `{ Message }` body on 400, 409, 412 and 428 (and a 404/409 from discard). */
+export const stagedSubmissionMessageSchema = z.object({
+	Message: z.string().optional(),
+	message: z.string().optional()
+});
+
+/** One row of POST /staged-submissions/commit-high-confidence. */
+export const stagedSubmissionBulkItemSchema = z.object({
+	stagedSubmissionId: z.string().uuid(),
+	outcome: z.string().optional(),
+	committed: z.boolean(),
+	skipped: z.boolean(),
+	reason: z.string().optional()
+});
+
+export const stagedSubmissionBulkResponseSchema = z.array(stagedSubmissionBulkItemSchema);

@@ -5,6 +5,7 @@ import {
 	errorSchema,
 	heroCurationAppendRequestSchema,
 	heroCurationDeleteEpisodesRequestSchema,
+	heroCurationEpisodesResponseSchema,
 	heroCurationResponseSchema,
 	heroCurationUpdateRequestSchema,
 	jsonBody
@@ -28,6 +29,24 @@ export const getHeroCurationOpenApiSchema: OpenAPIRouteSchema = {
 			...contentJson(heroCurationResponseSchema)
 		},
 		...serverErrorResponse
+	}
+};
+
+/** OpenAPI for GET /hero-curation/episodes. Query, curate permission, no-store. */
+export const getHeroCurationEpisodesOpenApiSchema: OpenAPIRouteSchema = {
+	tags: heroTag,
+	summary: "Get the current hero episode ids (curate)",
+	description:
+		"Query. Requires permission curate (the same permission as POST /hero-curation/episodes, so the Azure M2M client can read what it appends). " +
+		"Returns only the ordered hero episode ids, as GET /hero-curation holds them; an empty list when none are set (never 404). " +
+		"Responses send Cache-Control: no-store. Use GET /hero-curation for the public document with rails and updatedAt.",
+	responses: {
+		200: {
+			description: "Ordered hero episode ids. Cache-Control: no-store.",
+			...contentJson(heroCurationEpisodesResponseSchema)
+		},
+		...serverErrorResponse,
+		...authResponses
 	}
 };
 

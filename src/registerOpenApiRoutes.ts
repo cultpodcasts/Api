@@ -5,7 +5,11 @@ import {
 	AttachEpisodeAsTrailerRoute,
 	AttachEpisodeAsTvShowTrailerRoute,
 	AttachEpisodeYouTubeAlternateRoute,
+	UndoEpisodeAttachRoute,
 	BanDiscoveryChannelRoute,
+	DismissDiscoveryIdentityHoldRoute,
+	GetDiscoveryIdentityHoldsRoute,
+	ResolveDiscoveryIdentityHoldRoute,
 	CatalogueIdentityLookupRoute,
 	CreatePersonRoute,
 	CreateSubjectRoute,
@@ -15,6 +19,7 @@ import {
 	DeleteNewsOrganisationRoute,
 	DeleteNewsReportRoute,
 	DeletePodcastEpisodeRoute,
+	DeleteEliminationTermsRoute,
 	DeleteSupportedLanguagesRoute,
 	DeleteTitleCasingRulesIgnoredSubjectRoute,
 	DeleteTitleCasingRulesKnownTermRoute,
@@ -27,16 +32,21 @@ import {
 	GetDiscoveryInfoRoute,
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
+	GetEliminationTermsRoute,
+	GetXPostOrderRoute,
+	DeleteDiscoverySubmissionSubjectSuggestionRoute,
 	GetDiscoverySubmissionRoute,
 	GetDiscoverySubmissionsRoute,
 	GetEpisodeRoute,
 	CreateFilmRoute,
 	GetFilmRoute,
 	GetFlairsRoute,
+	GetHeroCurationEpisodesRoute,
 	GetHeroCurationRoute,
 	GetLanguagesRoute,
 	GetNeutralCulturesRoute,
 	GetNewsOrganisationRoute,
+	GetNewsOrganisationShowsRoute,
 	GetNewsReportRoute,
 	GetOgShareImageRoute,
 	GetOutgoingRoute,
@@ -58,6 +68,7 @@ import {
 	HomepageRoute,
 	HomepageSsrRoute,
 	IndexNewsOrganisationRoute,
+	GetPodcastBacklogStatusByNameRoute,
 	IndexPodcastBacklogByNameRoute,
 	IndexPodcastByNameRoute,
 	PreviewPodcastBacklogByNameRoute,
@@ -72,6 +83,7 @@ import {
 	CreateNewsShowRoute,
 	UpdateNewsShowRoute,
 	MoveNewsShowReportsRoute,
+	ClearNewsShowReportsRoute,
 	MoveNewsReportToFilmRoute,
 	MoveNewsReportToTvShowRoute,
 	MovePodcastEpisodesToNewsRoute,
@@ -84,6 +96,15 @@ import {
 	PostDiscoverySubmissionReleaseRoute,
 	PostDiscoverySubmissionRetryRoute,
 	PostDiscoverySubmissionStateRoute,
+	GetStagedSubmissionRoute,
+	GetStagedSubmissionsRoute,
+	PostStagedSubmissionApproveRoute,
+	PostStagedSubmissionCommitRoute,
+	PostStagedSubmissionDiscardRoute,
+	PostStagedSubmissionReturnRoute,
+	PostStagedSubmissionsCommitHighConfidenceRoute,
+	PostEliminationTermsRoute,
+	PutXPostOrderRoute,
 	PostSupportedLanguagesRoute,
 	PostTitleCasingRulesIgnoredSubjectRoute,
 	PostTitleCasingRulesLowerCaseTermRoute,
@@ -112,6 +133,7 @@ import {
 	SearchAdminRebuildStatusRoute,
 	SearchRoute,
 	SearchSuggestionsRoute,
+	TvShowLinksRoute,
 	StreamingScrapeSurveyRoute,
 	SubmitDiscoveryOutcomeRoute,
 	SubmitDiscoveryRoute,
@@ -186,6 +208,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/homepage", HomepageRoute);
 	add("get", "/homepage-ssr", HomepageSsrRoute);
 	add("get", "/search-suggestions", SearchSuggestionsRoute);
+	add("get", "/tvshow-links", TvShowLinksRoute);
 	add("get", "/subjects", GetSubjectsRoute);
 	add("get", "/people", GetPeopleRoute);
 	add("get", "/person/:name", GetPersonByNameRoute);
@@ -216,6 +239,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/episode/:podcastId/:episodeId/trailer", AttachEpisodeAsTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow-trailer", AttachEpisodeAsTvShowTrailerRoute);
 	add("post", "/episode/:podcastId/:episodeId/youtube-alternate", AttachEpisodeYouTubeAlternateRoute);
+	add("post", "/episode/:podcastId/:episodeId/undo-attach", UndoEpisodeAttachRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow", MoveEpisodeToTvShowRoute);
 	add("post", "/episode/:podcastId/:episodeId/news", MoveEpisodeToNewsRoute);
 	add("get", "/episode/:id", GetEpisodeRoute);
@@ -236,6 +260,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("patch", "/film/:id", UpdateFilmRoute);
 	add("delete", "/film/:id", DeleteFilmRoute);
 	add("post", "/catalogue/identity/lookup", CatalogueIdentityLookupRoute);
+	// Before the greedy identifier route, or `<guid>/shows` is read as an organisation name (Api #411).
+	add("get", "/newsorganisation/:id/shows", GetNewsOrganisationShowsRoute);
 	add("get", "/newsorganisation/:identifier{.+}", GetNewsOrganisationRoute);
 	add("patch", "/newsorganisation/:id", UpdateNewsOrganisationRoute);
 	add("delete", "/newsorganisation/:id", DeleteNewsOrganisationRoute);
@@ -244,6 +270,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/newsshow", CreateNewsShowRoute);
 	add("patch", "/newsshow/:id", UpdateNewsShowRoute);
 	add("post", "/newsshow/:id/reports/move", MoveNewsShowReportsRoute);
+	add("post", "/newsshow/reports/clear", ClearNewsShowReportsRoute);
 	add("post", "/newsorganisation/name/:identifier{.+}", RenameNewsOrganisationRoute);
 	add("post", "/tvshow/name/:identifier{.+}", RenameTvShowRoute);
 	add("post", "/film/name/:identifier{.+}", RenameFilmRoute);
@@ -255,6 +282,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/newsreport/:id/tvshow", MoveNewsReportToTvShowRoute);
 	add("post", "/newsreport/:id/film", MoveNewsReportToFilmRoute);
 	add("get", "/podcast/index/:name/backlog/preview", PreviewPodcastBacklogByNameRoute);
+	add("get", "/podcast/index/:name/backlog/status", GetPodcastBacklogStatusByNameRoute);
 	add("post", "/podcast/index/:name/backlog", IndexPodcastBacklogByNameRoute);
 	add("post", "/podcast/index/:name", IndexPodcastByNameRoute);
 	add("get", "/subject/:name", GetSubjectByNameRoute);
@@ -263,6 +291,9 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/discovery-curation", GetDiscoveryReportsRoute);
 	add("post", "/discovery-curation", SubmitDiscoveryRoute);
 	add("post", "/discovery-curation/submit-outcome", SubmitDiscoveryOutcomeRoute);
+	add("get", "/discovery-curation/holds", GetDiscoveryIdentityHoldsRoute);
+	add("post", "/discovery-curation/holds/:id/resolve", ResolveDiscoveryIdentityHoldRoute);
+	add("post", "/discovery-curation/holds/:id/dismiss", DismissDiscoveryIdentityHoldRoute);
 	add("post", "/discovery-curation/:resultId/ban", BanDiscoveryChannelRoute);
 	add("get", "/discovery-curation/session", GetDiscoveryCurationSessionRoute);
 	add("post", "/discovery-curation/session/vote", PostDiscoverySessionVoteRoute);
@@ -277,12 +308,26 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/discovery-submissions/:id/retry", PostDiscoverySubmissionRetryRoute);
 	add("post", "/discovery-submissions/:id/release", PostDiscoverySubmissionReleaseRoute);
 	add("post", "/discovery-submissions/:id/state", PostDiscoverySubmissionStateRoute);
+	add("delete", "/discovery-submissions/:id/subject-suggestions/:suggestionId", DeleteDiscoverySubmissionSubjectSuggestionRoute);
 	add("post", "/discovery-reports/:id/release", PostDiscoveryReportReleaseRoute);
+	// commit-high-confidence is a one-segment POST and the id routes are `:id/<verb>`: no clash.
+	add("get", "/staged-submissions", GetStagedSubmissionsRoute);
+	add("get", "/staged-submissions/:id", GetStagedSubmissionRoute);
+	add("post", "/staged-submissions/commit-high-confidence", PostStagedSubmissionsCommitHighConfidenceRoute);
+	add("post", "/staged-submissions/:id/commit", PostStagedSubmissionCommitRoute);
+	add("post", "/staged-submissions/:id/discard", PostStagedSubmissionDiscardRoute);
+	add("post", "/staged-submissions/:id/approve", PostStagedSubmissionApproveRoute);
+	add("post", "/staged-submissions/:id/return", PostStagedSubmissionReturnRoute);
 	add("get", "/discovery-info", GetDiscoveryInfoRoute);
 	add("post", "/searchindex/run", RunSearchIndexerRoute);
 	add("post", "/publish/homepage", PublishHomepageRoute);
 	add("get", "/discovery-schedule", GetDiscoveryScheduleRoute);
 	add("put", "/discovery-schedule", PutDiscoveryScheduleRoute);
+	add("get", "/elimination-terms", GetEliminationTermsRoute);
+	add("post", "/elimination-terms", PostEliminationTermsRoute);
+	add("delete", "/elimination-terms/:term", DeleteEliminationTermsRoute);
+	add("get", "/x-post-order", GetXPostOrderRoute);
+	add("put", "/x-post-order", PutXPostOrderRoute);
 	add("get", "/supported-languages", GetSupportedLanguagesRoute);
 	add("get", "/supported-languages/cultures", GetNeutralCulturesRoute);
 	add("post", "/supported-languages", PostSupportedLanguagesRoute);
@@ -296,6 +341,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("delete", "/title-casing-rules/:language/ignored-subjects/:term", DeleteTitleCasingRulesIgnoredSubjectRoute);
 	add("get", "/hero-curation", GetHeroCurationRoute);
 	add("put", "/hero-curation", PutHeroCurationRoute);
+	add("get", "/hero-curation/episodes", GetHeroCurationEpisodesRoute);
 	add("post", "/hero-curation/episodes", AppendHeroCurationEpisodesRoute);
 	add("delete", "/hero-curation/episodes", DeleteHeroCurationEpisodesRoute);
 	add("post", "/podcast/name/:name", RenamePodcastRoute);

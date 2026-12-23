@@ -199,8 +199,8 @@ describe("wrangler SP-4.1 switches", () => {
 		expect(config.vars.searchShadowTimeoutMs).toBe("1500");
 	});
 
-	it("enables D1 as the served engine on api-preview, defaulting to the production index", () => {
-		expect(config.env.preview.vars.searchPrimaryEngine).toBe(SearchEngine.D1);
+	it("keeps Azure as the default served engine on api-preview, with both D1 bindings ready for the switch", () => {
+		expect(config.env.preview.vars.searchPrimaryEngine).toBe(SearchEngine.Azure);
 		expect(config.env.preview.vars.searchD1Index).toBe(SearchD1Index.Production);
 		expect(config.env.preview.vars.searchPrimaryTimeoutMs).toBeUndefined();
 		expect(config.env.preview.services?.some((s: { binding: string; service: string }) => s.binding === "SEARCH" && s.service === "search")).toBe(true);
@@ -247,6 +247,15 @@ describe("POST /search primary engine (SP-4.1)", () => {
 		expect(infos).toEqual(expect.arrayContaining([
 			expect.objectContaining({ engine: SearchEngine.D1, results: 1 })
 		]));
+	});
+
+	it("sends the request id to the D1 search Worker so both Workers' log lines join", async () => {
+		stubAzure(envelope(["azure-1"]));
+		const d1 = d1Fetcher(envelope(["d1-1"], SearchEngine.D1));
+		vi.spyOn(console, "info").mockImplementation(() => { });
+		await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }), { headers: { "cf-ray": "ray-1" } });
+		const init = (d1.fetch as ReturnType<typeof vi.fn>).mock.calls[0][1] as RequestInit;
+		expect((init.headers as Record<string, string>)["x-request-id"]).toBe("ray-1");
 	});
 
 	it("uses SEARCH_PREVIEW when searchD1Index is preview", async () => {

@@ -84,9 +84,9 @@
     "searchD1Index": "production",
     // SP-3.1: shadow D1 queries when primary is Azure.
     // Kill switch: set searchShadowEnabled to "false" (or omit). Rate is a 0–1 fraction.
-    // SP-3.2 soak (RPP #1323): on in production at 10%; preview and local stay off.
+    // SP-3.2 soak (RPP #1323): on in production at 30% (raised from 10% for the D1 cutover, Q-B option 3, RPP #1863); preview and local stay off.
     "searchShadowEnabled": "true",
-    "searchShadowSampleRate": "0.1",
+    "searchShadowSampleRate": "0.3",
     "searchShadowTopN": "10",
     "searchShadowTimeoutMs": "1500",
     "searchShadowRetryTimeoutMs": "5000",
@@ -178,10 +178,10 @@
       },
       "vars": {
         "apiEnvironment": "preview",
-        // SP-4.1 (Api #230): serve D1 on api-preview. Workers Builds redeploys the
-        // shared api-preview host on every push to this PR's branch, and also when
-        // the branch merges to main. Keep this "azure" to merge without enabling D1.
-        "searchPrimaryEngine": "d1",
+        // SP-4.1 (Api #230): the served engine on api-preview. Default azure (option B, Jon,
+        // 18 Dec 2026), so publishing this code changes nothing. Set "d1" deliberately when the
+        // preview soak starts; Workers Builds then republishes the shared api-preview host.
+        "searchPrimaryEngine": "azure",
         // 24 Nov 2026: api-preview may use the production index; preview index stays available.
         "searchD1Index": "production",
         "searchShadowEnabled": "false",
@@ -238,7 +238,7 @@
         {
           // SP-4.1 (Api #230, Jon 24 Nov 2026): api-preview may use the production
           // search index (Worker search / cultpodcasts-search). SEARCH is that
-          // production Worker. The 16 Nov rule is superseded for this preview flip;
+          // production Worker. The 16 Nov rule is superseded for the preview D1 switch;
           // the choice is switchable via searchD1Index (preview default: production).
           "binding": "SEARCH",
           "service": "search"

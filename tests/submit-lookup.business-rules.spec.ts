@@ -15,9 +15,12 @@ import {
 import { handlerApp, invokeRoute, jwtPayload, testEnv } from "./support/honoRoute";
 import {
 	submitUrlCases,
+	submitUrlStagedCases,
 	submitUrlUrls,
 	lookupKnownUnique,
+	SUBMIT_STAGING_HEADER,
 	type SubmitUrlActor,
+	type SubmitUrlCase,
 	type SubmitUrlHttpStep
 } from "./fixtures/submit-url-contract";
 
@@ -83,7 +86,8 @@ async function invokeStep(
 	const auth = jwtForActor(actor);
 	const headers = {
 		...authHeaders(actor),
-		...(step.method === "POST" ? { "Content-Type": "application/json" } : {})
+		...(step.method === "POST" ? { "Content-Type": "application/json" } : {}),
+		...(step.requestHeaders ?? {})
 	};
 	const url = `https://api.test${step.path}`;
 	if (step.workerRoute === "lookup") {
@@ -288,7 +292,7 @@ describe("submit / lookup Azure vs D1 business rules", () => {
 		}).success?.episode).toBe("Created");
 	});
 
-	for (const tourCase of submitUrlCases) {
+	for (const tourCase of [...submitUrlCases, ...submitUrlStagedCases] as SubmitUrlCase[]) {
 		it(tourCase.rule, async () => {
 			const env = testEnv();
 			for (const step of tourCase.http) {
@@ -318,6 +322,10 @@ describe("submit / lookup Azure vs D1 business rules", () => {
 					expect(submissionsCreate).not.toHaveBeenCalled();
 					const [azureUrl, init] = fetchMock.mock.calls[0];
 					expect(init?.method).toBe(step.method);
+					// Staging is opt-in: the header reaches Azure only on a staged step, and only as `1`.
+					expect(new Headers(init?.headers).get(SUBMIT_STAGING_HEADER)).toBe(
+						step.forwardsStagingHeader ? "1" : null
+					);
 					if (step.workerRoute === "lookup") {
 						expect(String(azureUrl)).toBe(`${AZURE_SUBMIT}?url=${encodeURIComponent(tourCase.url)}`);
 					} else if (step.workerRoute === "submit") {

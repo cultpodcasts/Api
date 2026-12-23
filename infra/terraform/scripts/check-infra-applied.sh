@@ -37,7 +37,7 @@ emit() { # $1=true|false $2=message (one line: it goes into $GITHUB_OUTPUT)
 
 # Same file set as detect-terraform-change.sh (Markdown and the Auth0 stacks do not run this workflow).
 if ! tf_sha="$(git log -1 --format=%H "$ref" -- infra/terraform ':(exclude,glob)**/*.md' \
-  ':(exclude)infra/terraform/auth0' ':(exclude)infra/terraform/modules/auth0-search-index-writer' \
+  ':(exclude)infra/terraform/auth0' ':(exclude)infra/terraform/modules/auth0-search-index-writer' ':(exclude)infra/terraform/modules/auth0-mcp-read' \
   .github/workflows/search-stack.yml 2>/dev/null)"; then
   emit false "could not read the git history of $ref."
 fi

@@ -57,6 +57,26 @@ export async function putDiscoverySubmissionReview(c: Auth0ActionContext): Promi
 }
 
 /**
+ * Command (supervise or admin): remove one advisory subject suggestion (RPP #1995 / #1984).
+ * Azure answers an empty 202 (also when the suggestion is already absent); the client re-GETs the submission.
+ */
+export async function deleteDiscoverySubmissionSubjectSuggestion(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["DELETE", "OPTIONS"] });
+	c.header("Cache-Control", "no-store");
+	const suggestionId = encodeURIComponent(c.req.param("suggestionId") ?? "");
+	return proxyToAzure(c, {
+		permission: discoverySupervisePermissions,
+		endpoint: Endpoint.discoverySubmissions,
+		method: "DELETE",
+		pathSuffix: `${idSuffix(c, "subject-suggestions")}/${suggestionId}`,
+		successStatuses: [202],
+		emptyAcknowledgement: true,
+		forwardStatuses,
+		logName
+	});
+}
+
+/**
  * Apply and retry answer 202 once the ingest is queued (RPP #1415); a preflight decision, a no-op or release is 200.
  * The submission document is the job status: poll GET /discovery-submissions/{id} until it leaves Applying.
  */

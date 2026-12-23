@@ -67,6 +67,10 @@ export type SearchDocUpsert = {
 	spotifyId?: string | null;
 	appleId?: string | null;
 	podcastAppleId?: string | null;
+	/** Parent podcast's Spotify show id (RPP #1706). Stored, not searchable. */
+	podcastSpotifyId?: string | null;
+	/** Parent podcast's main YouTube channel id (RPP #1706). Stored, not searchable. */
+	podcastYouTubeId?: string | null;
 	youtubeId?: string | null;
 	bbc?: string | null;
 	internetArchive?: string | null;
@@ -130,6 +134,8 @@ type DocRow = {
 	spotify_id: string | null;
 	apple_id: string | null;
 	podcast_apple_id: string | null;
+	podcast_spotify_id: string | null;
+	podcast_youtube_id: string | null;
 	youtube_id: string | null;
 	bbc: string;
 	internet_archive: string;
@@ -167,6 +173,8 @@ const ROW_COLUMNS = [
 	"spotify_id",
 	"apple_id",
 	"podcast_apple_id",
+	"podcast_spotify_id",
+	"podcast_youtube_id",
 	"youtube_id",
 	"bbc",
 	"internet_archive",
@@ -341,6 +349,8 @@ const STRING_FIELDS = [
 	"spotifyId",
 	"appleId",
 	"podcastAppleId",
+	"podcastSpotifyId",
+	"podcastYouTubeId",
 	"youtubeId",
 	"bbc",
 	"internetArchive",
@@ -466,6 +476,8 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		spotify_id: doc.spotifyId ?? null,
 		apple_id: doc.appleId ?? null,
 		podcast_apple_id: doc.podcastAppleId ?? null,
+		podcast_spotify_id: doc.podcastSpotifyId ?? null,
+		podcast_youtube_id: doc.podcastYouTubeId ?? null,
 		youtube_id: doc.youtubeId ?? null,
 		bbc: doc.bbc ?? "",
 		internet_archive: doc.internetArchive ?? "",

@@ -940,7 +940,8 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 		["Terraform HCL", ["infra/terraform/search/production/main.tf"], "true"],
 		["a Terraform helper script", ["infra/terraform/scripts/plan-guard.mjs"], "true"],
 		["Terraform README only (documentation)", ["infra/terraform/README.md"], "false"],
-		["an Auth0 stack only (own workflow)", ["infra/terraform/auth0/main.tf", "infra/terraform/modules/auth0-search-index-writer/main.tf"], "false"],
+		["an Auth0 stack only (own workflow)", ["infra/terraform/auth0/main.tf", "infra/terraform/modules/auth0-search-index-writer/main.tf", "infra/terraform/modules/auth0-mcp-read/main.tf"], "false"],
+		["the Auth0 MCP read module mixed with a search module", ["infra/terraform/modules/auth0-mcp-read/main.tf", "infra/terraform/modules/search-stack/main.tf"], "true"],
 		["the workflow itself", [".github/workflows/search-stack.yml"], "true"],
 		["another workflow", [".github/workflows/test.yml"], "false"],
 		["code plus Terraform", ["workers/search/src/index.ts", "infra/terraform/modules/search-stack/main.tf"], "true"]
@@ -965,6 +966,18 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 		const head = r.move(from, to);
 		expect(detectIn(r.dir, "pull_request", base, head).output).toBe("terraform=true");
 		expect(detectIn(r.dir, "push", base, head).output).toBe("terraform=true");
+	});
+
+	it("every Auth0 module the paths: filter excludes is also excluded by both scripts (no drift)", () => {
+		const excluded = [...workflow.matchAll(/^\s+- "!(infra\/terraform\/(?:auth0|modules\/auth0-[a-z-]+))\/\*\*"$/gm)].map((m) => m[1]);
+		expect(excluded).toContain("infra/terraform/modules/auth0-mcp-read");
+		expect(excluded).toContain("infra/terraform/modules/auth0-search-index-writer");
+		const detectSrc = readFileSync(detect, "utf8");
+		const appliedSrc = readFileSync(applied, "utf8");
+		for (const dir of new Set(excluded)) {
+			expect(detectSrc, `detect-terraform-change.sh: ${dir}`).toContain(`${dir}/*`);
+			expect(appliedSrc, `check-infra-applied.sh: ${dir}`).toContain(`':(exclude)${dir}'`);
+		}
 	});
 
 	it("the workflow paths: filter and is_terraform_path agree (filter semantics: last matching pattern wins)", () => {
@@ -994,6 +1007,7 @@ describe("detect-terraform-change.sh + check-infra-applied.sh (#367)", () => {
 			["infra/terraform/scripts/plan-guard.mjs", true, true],
 			["infra/terraform/auth0/main.tf", false, false],
 			["infra/terraform/modules/auth0-search-index-writer/main.tf", false, false],
+			["infra/terraform/modules/auth0-mcp-read/main.tf", false, false],
 			[".github/workflows/search-stack.yml", true, true],
 			["workers/search/x.ts", true, false],
 			["workers/search/README.md", false, false],
@@ -1079,6 +1093,19 @@ if [ -n "$expr" ]; then jq -r "$expr" "$f"; else cat "$f"; fi
 	it("applied guard: no Terraform in the history -> ok without calling the API", () => {
 		const r = repo();
 		r.commit("workers/search/src/index.ts");
+		const res = appliedIn(r.dir, [], { fail: true });
+		expect(res.status).toBe(0);
+		expect(res.output).toMatch(/^infra_applied=true\n/);
+	});
+
+	it.each([
+		["the Auth0 MCP read module", "infra/terraform/modules/auth0-mcp-read/main.tf"],
+		["the Auth0 search-index writer module", "infra/terraform/modules/auth0-search-index-writer/main.tf"],
+		["the Auth0 stack", "infra/terraform/auth0/preview/main.tf"]
+	])("applied guard: a last Terraform commit touching only %s is not counted (this workflow never runs for it)", (_name, file) => {
+		const r = repo();
+		r.commit("workers/search/src/index.ts");
+		r.commit(file);
 		const res = appliedIn(r.dir, [], { fail: true });
 		expect(res.status).toBe(0);
 		expect(res.output).toMatch(/^infra_applied=true\n/);

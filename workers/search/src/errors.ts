@@ -29,6 +29,11 @@ export type SearchWorkerErrorContext = {
 	durationMs?: number;
 	attempts?: number;
 	retryCount?: number;
+	/** Api #392: request-trace.ts fields, additive on `search: D1 failure`. */
+	colo?: string;
+	phase?: string;
+	batchMs?: number;
+	subjectsMs?: number;
 };
 
 /** Same cap as the api Worker's upstream error logging (UPSTREAM_ERROR_LOG_LIMIT, #268). */
@@ -37,6 +42,12 @@ const ERROR_LOG_LIMIT = 500;
 export const SERVICE_UNAVAILABLE = {
 	error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." }
 } as const;
+
+/**
+ * Hint for callers (SP-3.3) when D1 reports overload: wait this long before trying again.
+ * The api Worker's shadow sampler keeps its own jittered backoff and does not read it.
+ */
+export const D1_OVERLOAD_RETRY_AFTER_SECONDS = "3";
 
 export function classifyD1Error(message: string): SearchWorkerErrorClass {
 	if (/overloaded|too many resources consumed|too many requests queued/i.test(message)) {
@@ -88,9 +99,17 @@ export function d1Unavailable(e: unknown, context: SearchWorkerErrorContext = {}
 		errorMessage: message,
 		attempts: context.attempts ?? 1,
 		retryCount: context.retryCount ?? 0,
-		durationMs: context.durationMs
+		durationMs: context.durationMs,
+		colo: context.colo,
+		phase: context.phase,
+		batchMs: context.batchMs,
+		subjectsMs: context.subjectsMs
 	});
-	return json(SERVICE_UNAVAILABLE, 503);
+	const headers =
+		errorClass === SearchWorkerErrorClass.D1Overloaded
+			? { "retry-after": D1_OVERLOAD_RETRY_AFTER_SECONDS }
+			: undefined;
+	return json(SERVICE_UNAVAILABLE, 503, headers);
 }
 
 export function workerErrorResponse(
