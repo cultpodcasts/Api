@@ -23,7 +23,8 @@ export type Env = {
 	SEARCH: Fetcher;
 	/**
 	 * Preview D1 search Worker (`search-preview` / `cultpodcasts-search-preview`).
-	 * Required on api-preview (the only env that binds it). Used when `searchD1Index` is `preview`.
+	 * Required on api-preview (the only env that binds it). Used when `searchD1Index` is `preview`,
+	 * and always by the `/search/admin/*` routes there (searchAdminDocs.ts).
 	 */
 	SEARCH_PREVIEW?: Fetcher;
 	auth0Issuer: string;
@@ -44,7 +45,8 @@ export type Env = {
 	apiEnvironment?: string;
 	/**
 	 * SP-4.1 served-engine switch (`azure` / `d1`, enum SearchEngine). Default azure.
-	 * Preview wrangler sets `d1`; production stays azure until SP-4.2.
+	 * Every wrangler env sets `azure`; api-preview is switched to `d1` deliberately when the preview
+	 * soak starts, and production stays azure until SP-4.2.
 	 */
 	searchPrimaryEngine?: string;
 	/**
