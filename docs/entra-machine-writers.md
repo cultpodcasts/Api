@@ -25,103 +25,97 @@ Signing keys are cached for 24 hours and refetched on an unknown `kid` at most e
 PowerShell 7 (`pwsh`) and the Azure CLI. You need to be able to register applications and grant app roles
 (for example Cloud Application Administrator) and to read the `AutomatedInfra` resource group.
 
-Paste each block whole, in one PowerShell session. A block is a single `. { ... }` statement, so the first failed
-check stops all of it (pasted line by line, PowerShell would carry on past an error) and its variables stay in the
-session for the next block.
+Paste each block whole, in order. A block is a single `. { ... }` statement, so the first failed check stops all of it
+(pasted line by line, PowerShell would carry on past an error). Blocks 1 and 2 stand on their own: each can be run in
+a new window, and run again.
 
-### 0. Sign in and check the tenant and subscription
-
-Creates nothing. It shows where you are signed in, stops unless the Functions' identity is there and no
-registration with this name exists, and asks you to confirm.
+### Sign in
 
 ```powershell
 az login
 ```
+
+### Block 1: create or complete the registration
+
+It shows the tenant and subscription and asks you to type `yes` before changing anything. Then it makes sure of: a
+single-tenant app registration `cultpodcasts-api-worker` with v2 access tokens and two application roles; its service
+principal, which only assigned callers can get a token for; and both roles on the Functions' identity. Whatever
+already exists is kept, so after a failure, wait a minute (a new object can take that long to be found) and paste it
+again.
+
+`user-assigned-identity-data-owner` is attached to all three Function apps (`api`, `discover` and `indexer`), so code in
+any of them can get a token with both roles. Only `api` and `indexer` are given `entra__Scope`.
 
 ```powershell
 . {
     function Assert-Az([string]$Step, $Value = 'no output expected') {
         if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace("$Value")) { throw "Stopped: $Step failed. Nothing after it ran." }
     }
-    $ready = $false
+    # No parentheses in any az argument: az is a batch file, and an unquoted ")" breaks it.
 
     $account = az account show -o json | ConvertFrom-Json
     Assert-Az 'az account show' $account.tenantId
-    "tenant       = $($account.tenantId) ($($account.tenantDefaultDomain))"
-    "subscription = $($account.id) ($($account.name))"
+    "tenant       = $($account.tenantId) - $($account.tenantDefaultDomain)"
+    "subscription = $($account.id) - $($account.name)"
 
     $identity = az identity show -g AutomatedInfra -n user-assigned-identity-data-owner -o json | ConvertFrom-Json
     Assert-Az 'az identity show (wrong subscription? az account set --subscription <id>)' $identity.principalId
     if ($identity.tenantId -ne $account.tenantId) { throw 'Stopped: the identity is in another tenant than the sign-in.' }
 
-    # No parentheses in any --query: az is a batch file, and an unquoted ")" breaks it.
-    $existing = az ad app list --display-name 'cultpodcasts-api-worker' --query '[].appId' -o tsv
-    Assert-Az 'az ad app list'
-    if ($existing) { throw 'Stopped: an app registration named cultpodcasts-api-worker already exists.' }
-
     if ((Read-Host 'Is this the Cult Podcasts tenant and subscription? (yes/no)') -ne 'yes') { throw 'Stopped by you.' }
-    $ready = $true
-}
-```
 
-### 1 and 2. Register the app and its service principal
+    $work = New-Item -ItemType Directory -Force (Join-Path ([IO.Path]::GetTempPath()) 'cultpodcasts-entra')
 
-Single tenant, v2 access tokens, two application roles, and only assigned callers can get a token.
+    # App registration.
+    $json = az ad app list --filter "displayName eq 'cultpodcasts-api-worker'" -o json
+    Assert-Az 'az ad app list' $json
+    $apps = @($json | ConvertFrom-Json)
+    if ($apps.Count -gt 1) { throw 'Stopped: more than one app registration is named cultpodcasts-api-worker.' }
+    if ($apps.Count -eq 0) {
+        $rolesFile = Join-Path $work 'app-roles.json'
+        ConvertTo-Json -Depth 4 -InputObject @(
+            @{ id = [guid]::NewGuid().ToString(); value = 'SearchIndex.Write'; displayName = 'SearchIndex.Write'
+               description = 'Write the search index through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true },
+            @{ id = [guid]::NewGuid().ToString(); value = 'HeroCuration.Write'; displayName = 'HeroCuration.Write'
+               description = 'Read and append hero episodes through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true }
+        ) | Set-Content -Path $rolesFile -Encoding utf8NoBOM -ErrorAction Stop
+        $json = az ad app create --display-name 'cultpodcasts-api-worker' --sign-in-audience AzureADMyOrg `
+            --requested-access-token-version 2 --app-roles "@$rolesFile" -o json
+        Assert-Az 'az ad app create' $json
+        $app = $json | ConvertFrom-Json
+    }
+    else { $app = $apps[0] }
+    $appId = $app.appId
+    $roleIds = foreach ($name in 'SearchIndex.Write', 'HeroCuration.Write') {
+        $role = @($app.appRoles | Where-Object { $_.value -eq $name })
+        if ($role.Count -ne 1) { throw "Stopped: the existing registration $appId has no $name role. It is not the one this block makes." }
+        $role[0].id
+    }
 
-```powershell
-. {
-    $appReady = $false
-    if (-not $ready) { throw 'Stopped: block 0 did not finish.' }
-    $ready = $false
-    $work = New-Item -ItemType Directory -Force (Join-Path $env:TEMP 'cultpodcasts-entra')
-    $searchRoleId = [guid]::NewGuid().ToString()
-    $heroRoleId = [guid]::NewGuid().ToString()
-    $rolesFile = Join-Path $work 'app-roles.json'
-    ConvertTo-Json -Depth 4 -InputObject @(
-        @{ id = $searchRoleId; value = 'SearchIndex.Write'; displayName = 'SearchIndex.Write'
-           description = 'Write the search index through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true },
-        @{ id = $heroRoleId; value = 'HeroCuration.Write'; displayName = 'HeroCuration.Write'
-           description = 'Read and append hero episodes through the api Worker'; allowedMemberTypes = @('Application'); isEnabled = $true }
-    ) | Set-Content -Path $rolesFile -Encoding utf8NoBOM -ErrorAction Stop
-
-    $appId = az ad app create --display-name 'cultpodcasts-api-worker' --sign-in-audience AzureADMyOrg `
-        --requested-access-token-version 2 --app-roles "@$rolesFile" --query appId -o tsv
-    Assert-Az 'az ad app create' $appId
-
-    az ad app update --id $appId --identifier-uris "api://$appId"
+    az ad app update --id $appId --identifier-uris "api://$appId" --requested-access-token-version 2
     Assert-Az 'az ad app update'
 
-    $resourceSpId = az ad sp create --id $appId --query id -o tsv
-    Assert-Az 'az ad sp create' $resourceSpId
-
+    # Service principal, assigned callers only.
+    $resourceSpId = az ad sp list --filter "appId eq '$appId'" --query '[].id' -o tsv
+    Assert-Az 'az ad sp list'
+    if (-not $resourceSpId) {
+        $resourceSpId = az ad sp create --id $appId --query id -o tsv
+        Assert-Az 'az ad sp create' $resourceSpId
+    }
     az ad sp update --id $resourceSpId --set appRoleAssignmentRequired=true
     Assert-Az 'az ad sp update'
-    "appId = $appId"
-    $appReady = $true
-}
-```
+    $required = az ad sp show --id $resourceSpId --query appRoleAssignmentRequired -o tsv
+    Assert-Az 'az ad sp show' $required
+    if ($required -ne 'true') { throw 'Stopped: appRoleAssignmentRequired is not true, so no role was assigned.' }
 
-If this stops after `az ad app create` succeeded (a new object can take a minute to be found), remove the half-made
-registration with `az ad app delete --id $appId`, then run blocks 0 to 2 again.
-
-### 3 and 4. Assign both roles to the Functions' identity and print the values
-
-`user-assigned-identity-data-owner` is attached to all three Function apps (`api`, `discover` and `indexer`), so code in
-any of them can get a token with both roles. Only `api` and `indexer` are given `entra__Scope`.
-
-Safe to run again: an assignment that exists is skipped.
-
-```powershell
-. {
-    if (-not $appReady) { throw 'Stopped: blocks 1 and 2 did not finish.' }
+    # Both roles for the Functions' identity.
     $assignedUrl = "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo"
     $bodyFile = Join-Path $work 'assignment.json'
-
-    foreach ($roleId in @($searchRoleId, $heroRoleId)) {
-        $current = az rest --method GET --url $assignedUrl -o json | ConvertFrom-Json
-        Assert-Az 'reading role assignments' $current
-        if ($current.value | Where-Object { $_.principalId -eq $identity.principalId -and $_.appRoleId -eq $roleId }) { continue }
-
+    $json = az rest --method GET --url $assignedUrl -o json
+    Assert-Az 'reading role assignments' $json
+    $assigned = @(($json | ConvertFrom-Json).value | Where-Object { $_.principalId -eq $identity.principalId })
+    foreach ($roleId in $roleIds) {
+        if ($assigned.appRoleId -contains $roleId) { continue }
         @{ principalId = $identity.principalId; resourceId = $resourceSpId; appRoleId = $roleId } |
             ConvertTo-Json | Set-Content -Path $bodyFile -Encoding utf8NoBOM -ErrorAction Stop
         $assignment = az rest --method POST --url $assignedUrl --headers 'Content-Type=application/json' `
@@ -129,22 +123,51 @@ Safe to run again: an assignment that exists is skipped.
         Assert-Az 'assigning a role' $assignment
     }
 
-    # None of these is a secret.
-    "entraTenantId       = $($account.tenantId)"
-    "entraAudience       = $appId"
-    "entraWriterClientId = $($identity.clientId)"
-    "RPP scope           = api://$appId/.default"
+    'Block 1 finished. Now run block 2.'
 }
 ```
 
-Check the registration and both assignments:
+### Block 2: print the four values
+
+Reads only. It checks that block 1 finished, then prints exactly four lines and keeps them in `$entraValues` for this
+window. None of them is a password or key.
 
 ```powershell
-az ad app show --id $appId --query '{uris:identifierUris, version:api.requestedAccessTokenVersion, roles:appRoles[].value}'
-az rest --method GET --url "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo"
-```
+. {
+    function Assert-Az([string]$Step, $Value) {
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace("$Value")) { throw "Stopped: $Step failed. Run block 1, then this block again." }
+    }
+    $entraValues = $null
 
-Expect `version` 2, both roles, and two assignments for `user-assigned-identity-data-owner`.
+    $account = az account show -o json | ConvertFrom-Json
+    Assert-Az 'az account show' $account.tenantId
+    $identity = az identity show -g AutomatedInfra -n user-assigned-identity-data-owner -o json | ConvertFrom-Json
+    Assert-Az 'az identity show' $identity.clientId
+
+    $json = az ad app list --filter "displayName eq 'cultpodcasts-api-worker'" -o json
+    Assert-Az 'az ad app list' $json
+    $apps = @($json | ConvertFrom-Json)
+    if ($apps.Count -ne 1) { throw 'Stopped: there is not exactly one cultpodcasts-api-worker registration. Run block 1 first.' }
+    $appId = $apps[0].appId
+    if ($apps[0].identifierUris -notcontains "api://$appId") { throw 'Stopped: block 1 has not finished - identifier URI.' }
+
+    $sp = az ad sp list --filter "appId eq '$appId'" -o json | ConvertFrom-Json
+    Assert-Az 'az ad sp list' $sp.id
+    if (-not $sp.appRoleAssignmentRequired) { throw 'Stopped: block 1 has not finished - appRoleAssignmentRequired.' }
+    $json = az rest --method GET --url "https://graph.microsoft.com/v1.0/servicePrincipals/$($sp.id)/appRoleAssignedTo" -o json
+    Assert-Az 'reading role assignments' $json
+    $assigned = @(($json | ConvertFrom-Json).value | Where-Object { $_.principalId -eq $identity.principalId })
+    if ($assigned.Count -lt 2) { throw 'Stopped: block 1 has not finished - both roles are not assigned.' }
+
+    $entraValues = [ordered]@{
+        entraTenantId       = $account.tenantId
+        entraAudience       = $appId
+        entraWriterClientId = $identity.clientId
+        entraApiScope       = "api://$appId/.default"
+    }
+    foreach ($name in $entraValues.Keys) { "{0,-19} = {1}" -f $name, $entraValues[$name] }
+}
+```
 
 ## Where each value goes
 
