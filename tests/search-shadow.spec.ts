@@ -23,6 +23,8 @@ import {
 	searchQueryKind,
 	shadowSlo,
 	searchShadowUrl,
+	SEARCH_SHADOW_ORDERBY_LIMIT,
+	shadowPaging,
 	shouldSampleShadow,
 	snapshotSearchResponse,
 	type SearchShadowLog
@@ -264,6 +266,45 @@ describe("runSearchShadow", () => {
 		expect(fetcher.fetch).toHaveBeenCalledTimes(1);
 		expect(logs).toHaveLength(1);
 		expect(JSON.stringify(payload)).not.toMatch(/ipAddress|userAgent|cf-connecting-ip/i);
+	});
+});
+
+describe("shadowPaging (Api #421)", () => {
+	it("keeps the sort and paging the engines were asked for", () => {
+		expect(shadowPaging(JSON.stringify({ search: "*", orderby: "release desc", skip: 20, top: 10 }))).toEqual({
+			orderby: "release desc",
+			skip: 20,
+			top: 10
+		});
+		expect(shadowPaging(JSON.stringify({ skip: "0" }))).toEqual({ orderby: "", skip: 0 });
+	});
+
+	it("records an empty or missing orderby as an empty string and leaves unsent paging out", () => {
+		expect(shadowPaging(JSON.stringify({ orderby: "" }))).toEqual({ orderby: "" });
+		expect(shadowPaging(JSON.stringify({ search: "x" }))).toEqual({ orderby: "" });
+	});
+
+	it("caps a long orderby, ignores bad paging values and an unparsable body", () => {
+		const paging = shadowPaging(JSON.stringify({ orderby: "a".repeat(500), skip: -1, top: "ten" }));
+		expect(paging).toEqual({ orderby: "a".repeat(SEARCH_SHADOW_ORDERBY_LIMIT) });
+		expect(shadowPaging("not json")).toEqual({});
+		expect(shadowPaging("[]")).toEqual({});
+	});
+
+	it("puts orderby, skip and top on the shadow line", async () => {
+		const logs: SearchShadowLog[] = [];
+		const fetcher = {
+			fetch: vi.fn(async () => new Response(JSON.stringify(azureDoc(["a"])), { status: 200 }))
+		} as unknown as Fetcher;
+		await runSearchShadow({
+			fetcher,
+			url: "https://search/indexes/test/docs/search",
+			requestBody: JSON.stringify({ search: "*", orderby: "", skip: 10, top: 10 }),
+			azure: snapshotSearchResponse(200, 20, azureDoc(["a"]), 10),
+			topN: 10,
+			log: (row) => logs.push(row)
+		});
+		expect(logs[0]).toMatchObject({ orderby: "", skip: 10, top: 10 });
 	});
 });
 
