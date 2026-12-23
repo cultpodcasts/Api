@@ -16,7 +16,8 @@ The token must be signed by the tenant and have `iss` = `https://login.microsoft
 route's role in `roles`. A token that fails a check is 401; a valid token without the role is 403. On every other
 route an Entra token is refused like any token Auth0 did not issue.
 
-Entra acceptance is **off** unless all three Worker vars are set. Code: `src/entraToken.ts`, `src/entraWriterAuth.ts`.
+Entra acceptance is **off** unless all three Worker secrets (`entraTenantId`, `entraAudience`, `entraWriterClientId`)
+are set; without them the Worker deploys and runs as before. Code: `src/entraToken.ts`, `src/entraWriterAuth.ts`.
 Signing keys are cached for 24 hours and refetched on an unknown `kid` at most every 5 minutes. A read times out after
 5 seconds, and requests that need keys at the same time share it.
 
@@ -130,7 +131,7 @@ any of them can get a token with both roles. Only `api` and `indexer` are given 
 ### Block 2: print the four values
 
 Reads only. It checks that block 1 finished, then prints exactly four lines and keeps them in `$entraValues` for this
-window. None of them is a password or key.
+window for blocks 3 and 4. None of them is a password or key, and none is committed to a repository.
 
 ```powershell
 . {
@@ -169,31 +170,82 @@ window. None of them is a password or key.
 }
 ```
 
+### Block 3: set the three secrets on the production `api` Worker
+
+Run it in the window where block 2 printed the values, after `Set-Location` to your clone of cultpodcasts/Api
+(`npm ci` done, and `npx wrangler login` if wrangler is not signed in). The target is the top-level Worker `api`
+(`--env=`), **not** `--env production`. Each value is piped to `wrangler secret put`, which trims the trailing
+newline PowerShell adds; PowerShell 7 adds no BOM.
+
+```powershell
+. {
+    if (-not $entraValues) { throw 'Stopped: run block 2 in this window first.' }
+    if (-not (Test-Path wrangler.jsonc) -or -not (Test-Path node_modules)) { throw 'Stopped: Set-Location to your clone of cultpodcasts/Api, after npm ci, and paste this block again.' }
+    foreach ($name in 'entraTenantId', 'entraAudience', 'entraWriterClientId') {
+        if ([string]::IsNullOrWhiteSpace($entraValues[$name])) { throw "Stopped: $name is empty." }
+        $entraValues[$name] | npx wrangler secret put $name --env=
+        if ($LASTEXITCODE -ne 0) { throw "Stopped: setting $name failed." }
+    }
+    npx wrangler secret list --env=
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: listing the secrets failed.' }
+}
+```
+
+The list shows names, not values: expect all three.
+
+### Block 4: the scope, for the Functions
+
+The scope is the Key Vault secret `Entra-ApiScope` in `cultpodcasts-deployment`. It **must exist before
+RedditPodcastPoster#2016 merges**, because provision reads it and fails without it.
+
+```powershell
+. {
+    if (-not $entraValues) { throw 'Stopped: run block 2 in this window first.' }
+    az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value $entraValues.entraApiScope -o none
+    if ($LASTEXITCODE -ne 0) { throw 'Stopped: setting Entra-ApiScope failed.' }
+    "Entra-ApiScope set to $($entraValues.entraApiScope)"
+}
+```
+
 ## Where each value goes
 
-| Value | Where |
-|-------|-------|
-| `entraTenantId` | `wrangler.jsonc` top-level `vars.entraTenantId` (Worker `api`) |
-| `entraAudience` | `wrangler.jsonc` top-level `vars.entraAudience` |
-| `entraWriterClientId` | `wrangler.jsonc` top-level `vars.entraWriterClientId` |
-| `api://<appId>/.default` | RedditPodcastPoster `Infrastructure/functions.bicepparam` `entraApiScope` (app setting `entra__Scope` on the api and indexer apps) |
+| Line printed by block 2 | What it is | Set as |
+|-------------------------|------------|--------|
+| `entraTenantId` | tenant id | Worker `api` secret `entraTenantId` (block 3) |
+| `entraAudience` | app id | Worker `api` secret `entraAudience` (block 3) |
+| `entraWriterClientId` | identity client id | Worker `api` secret `entraWriterClientId` (block 3) |
+| `entraApiScope` | `api://<appId>/.default` | Key Vault `cultpodcasts-deployment` secret `Entra-ApiScope` (block 4); provision writes it to `entra__Scope` on the api and indexer apps |
 
-Change the Worker vars in `wrangler.jsonc` and ship them as a normal PR: a value typed into the Cloudflare dashboard
-is overwritten by the next deploy. `env.preview.vars` stays empty (there are no preview Functions). The identity's
-client id app setting (`entra__ManagedIdentityClientId`) comes from the bicep, not from you.
+Nothing is committed. `api-preview` gets no Entra secrets (there are no preview Functions). The identity's client id
+app setting (`entra__ManagedIdentityClientId`) comes from the bicep, not from you.
+`scripts/set-secrets-production.ps1` also uploads the three names if they are filled in
+`local-secrets.production.env`, and leaves them alone if empty.
 
 ## Rollout order
 
-1. Run the setup above. Assign the roles **before** the Functions ask for a token: a managed identity token is cached
-   for up to 24 hours and keeps the roles it was issued with.
-2. Deploy the api Worker with this code and empty vars. Nothing changes.
-3. Fill the three Worker vars and deploy the api Worker. Auth0 still works; the Functions are still on Auth0.
-4. In RedditPodcastPoster, set `entraApiScope` and run **Provision and Deploy** with `run_provision`.
+1. **Setup:** sign in, block 1, block 2. The roles are assigned here, before the Functions ever ask for a token: a
+   managed identity token is cached for up to 24 hours and keeps the roles it was issued with.
+2. **Worker secrets:** block 3. The code already deployed ignores them.
+3. **Merge [cultpodcasts/Api#441](https://github.com/cultpodcasts/Api/pull/441).** The production `api` Worker deploys
+   from `main` and accepts Entra tokens from then on. The Functions are still on Auth0, so nothing they do changes.
+4. **Verify the Worker:** `npx wrangler secret list --env=` shows the three names,
+   `POST https://api.cultpodcasts.com/search/admin/docs` with no token is 401, and the next search push still logs
+   `search_admin.ok`.
+5. **Scope:** block 4.
+6. **Merge [cultpodcasts/RedditPodcastPoster#2016](https://github.com/cultpodcasts/RedditPodcastPoster/pull/2016).**
+   It changes `Infrastructure/**`, so the deploy on `main` provisions and sets `entra__Scope`: this is the switch to
+   Entra. Then check [Verification](#verification).
 
 ## Rollback
 
-Set `entraApiScope` back to empty and provision: the Functions use Auth0 again. Only then, if wanted, empty the three
-Worker vars and deploy. Emptying the Worker vars first makes the Functions' Entra calls 401.
+Set `Entra-ApiScope` to `off` and run **Provision and Deploy** with `run_provision`: the Functions use Auth0 again.
+
+```powershell
+az keyvault secret set --vault-name cultpodcasts-deployment --name Entra-ApiScope --value off -o none
+```
+
+Only then, if wanted, remove the Worker secrets (`npx wrangler secret delete <name> --env=`). Removing them first makes
+the Functions' Entra calls 401.
 
 To withdraw access in Entra, delete the role assignment. Tokens already issued stay valid until they expire.
 

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/Env";
 
@@ -468,6 +469,24 @@ describe("Entra success and failure evidence", () => {
 	it("does not log entra.accepted for an Auth0 token", async () => {
 		await send(writerRoutes[0], await auth0Token({ scope: "write:search-index" }));
 		expect(JSON.stringify(logged)).not.toContain("entra.accepted");
+	});
+});
+
+describe("the Entra settings are Worker secrets", () => {
+	const names = ["entraTenantId", "entraAudience", "entraWriterClientId"];
+	const read = (path: string) => readFileSync(path, "utf8");
+
+	it("are not wrangler vars, which would replace or block the secrets on deploy", () => {
+		for (const name of names) expect(read("wrangler.jsonc")).not.toContain(name);
+	});
+
+	it.each(["production", "preview"])("are listed for %s, empty in the example, and skipped when empty", (env) => {
+		const script = read(`scripts/set-secrets-${env}.ps1`);
+		const skipped = /\$skipWhenEmpty = @\(([^)]*)\)/.exec(script)?.[1] ?? "";
+		for (const name of names) {
+			expect(skipped).toContain(`'${name}'`);
+			expect(read(`scripts/local-secrets.${env}.env.example`)).toMatch(new RegExp(`^${name}=\\r?$`, "m"));
+		}
 	});
 });
 

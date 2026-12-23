@@ -97,12 +97,7 @@
     // Soak page (Api #304): dataset + account for the Analytics Engine SQL API. Token is the
     // cfAnalyticsReadToken secret (Account Analytics: Read).
     "searchShadowAnalyticsDataset": "search_shadow",
-    "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf",
-    // Entra ID app tokens on the machine writer routes (RPP #1918, docs/entra-machine-writers.md).
-    // Not secrets. Entra acceptance stays off until all three are filled in.
-    "entraTenantId": "",
-    "entraAudience": "",
-    "entraWriterClientId": ""
+    "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf"
   },
   "durable_objects": {
     "bindings": [
@@ -193,10 +188,7 @@
         "searchShadowTimeoutMs": "1500",
         "searchShadowRetryTimeoutMs": "5000",
         "searchShadowAnalyticsDataset": "search_shadow_preview",
-        "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf",
-        "entraTenantId": "",
-        "entraAudience": "",
-        "entraWriterClientId": ""
+        "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf"
       },
       "r2_buckets": [
         {
@@ -458,10 +450,7 @@
         "searchShadowTimeoutMs": "1500",
         "searchShadowRetryTimeoutMs": "5000",
         "searchShadowAnalyticsDataset": "search_shadow_local",
-        "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf",
-        "entraTenantId": "",
-        "entraAudience": "",
-        "entraWriterClientId": ""
+        "cloudflareAccountId": "bae3f835f19899c6eee1ec48f2d658cf"
       },
       "r2_buckets": [
         {

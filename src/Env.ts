@@ -26,9 +26,9 @@ export type Env = {
 	auth0Audience: string;
 	auth0ClientId: string;
 	/**
-	 * Non-secret wrangler vars for Microsoft Entra app tokens on the machine writer routes
+	 * Worker secrets for Microsoft Entra app tokens on the machine writer routes
 	 * (cultpodcasts/RedditPodcastPoster#1918, docs/entra-machine-writers.md). Entra acceptance is off
-	 * unless all three are set: tenant id, app registration client id (`aud`), and the Functions'
+	 * unless all three are set (a Worker without them deploys and behaves as before): tenant id, app registration client id (`aud`), and the Functions'
 	 * managed identity client id (`azp`).
 	 */
 	entraTenantId?: string;
