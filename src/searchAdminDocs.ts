@@ -1,9 +1,9 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
-import { ENTRA_SEARCH_INDEX_WRITE_ROLE } from "./entraWriterRoles";
 import { hasPermission } from "./hasPermission";
 import { LogCollector } from "./LogCollector";
 import { SEARCH_INDEX_WRITE_PERMISSION } from "./searchIndexWritePermission";
+import { ENTRA_SEARCH_INDEX_WRITE_ROLE } from "./entraWriterRoles";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
