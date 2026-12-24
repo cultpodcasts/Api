@@ -50,6 +50,9 @@ export enum RoundTrip {
 /** One timed D1 round trip. `ok` is false when it threw. */
 export type RoundTripTiming = { name: RoundTrip; attempt: number; ms: number; ok: boolean; /** Set on the second, hedged read (d1-hedge.ts). */ hedge?: true };
 
+/** A round trip still running when a line is written (e.g. the first read after the hedge has answered). */
+export type PendingRoundTrip = { name: RoundTrip; attempt: number; /** Elapsed so far. */ ms: number; pending: true; hedge?: true };
+
 export enum RequestOutcome {
 	Ok = "ok",
 	D1Failure = "d1-failure",
@@ -67,6 +70,7 @@ export class RequestTrace {
 	/** Set once the handler has a result, so a late caller abort does not log. */
 	finished = false;
 	readonly roundTrips: RoundTripTiming[] = [];
+	private readonly inFlight = new Set<{ name: RoundTrip; attempt: number; begin: number; hedged: boolean }>();
 
 	constructor(
 		readonly requestId: string | undefined,
@@ -85,14 +89,25 @@ export class RequestTrace {
 	async timed<T>(name: RoundTrip, attempt: number, read: () => Promise<T>, hedged = false): Promise<T> {
 		this.phase = name === RoundTrip.Batch ? SearchPhase.Batch : SearchPhase.Subjects;
 		const begin = this.clock();
+		const running = { name, attempt, begin, hedged };
+		this.inFlight.add(running);
 		let ok = false;
 		try {
 			const value = await read();
 			ok = true;
 			return value;
 		} finally {
+			this.inFlight.delete(running);
 			this.roundTrips.push({ name, attempt, ms: this.clock() - begin, ok, ...(hedged ? { hedge: true as const } : {}) });
 		}
+	}
+
+	/** Settled round trips, then those still running with their elapsed time. */
+	allRoundTrips(): (RoundTripTiming | PendingRoundTrip)[] {
+		const now = this.clock();
+		const pending = [...this.inFlight].map(({ name, attempt, begin, hedged }): PendingRoundTrip =>
+			({ name, attempt, ms: now - begin, pending: true, ...(hedged ? { hedge: true as const } : {}) }));
+		return [...this.roundTrips, ...pending];
 	}
 
 	/** Duration of the latest round trip with this name in one read (first or hedged), or undefined. */
@@ -139,7 +154,8 @@ export function logSlowIfNeeded(
 ): boolean {
 	const durationMs = trace.elapsedMs();
 	if (durationMs < SLOW_REQUEST_MS) return false;
-	const roundTripMs = trace.roundTrips.reduce((sum, r) => sum + r.ms, 0);
+	const roundTrips = trace.allRoundTrips();
+	const roundTripMs = roundTrips.reduce((sum, r) => sum + r.ms, 0);
 	console.warn(SLOW_LOG, {
 		requestId: trace.requestId,
 		route: trace.route,
@@ -154,7 +170,7 @@ export function logSlowIfNeeded(
 		outsideRoundTripsMs: durationMs - roundTripMs,
 		attempts: extra.attempts ?? 1,
 		...(extra.hedge !== undefined ? { hedge: extra.hedge } : {}),
-		roundTrips: trace.roundTrips,
+		roundTrips,
 		handlerStartedAt: new Date(trace.startedAt).toISOString(),
 		slowThresholdMs: SLOW_REQUEST_MS
 	});
@@ -179,7 +195,7 @@ export function watchCallerAbort(request: Request, trace: RequestTrace): void {
 				colo: trace.colo,
 				phase: trace.phase,
 				elapsedMs: trace.elapsedMs(),
-				roundTrips: trace.roundTrips,
+				roundTrips: trace.allRoundTrips(),
 				handlerStartedAt: new Date(trace.startedAt).toISOString()
 			});
 		},
