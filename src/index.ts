@@ -24,6 +24,8 @@ import { mcpAudience, mcpReadRefusal } from './mcpReadAccess';
 import { mcpProtectedResourceMetadata, mcpWwwAuthenticate } from './mcpProtectedResource';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 import { mcpOriginAllowed } from './mcpOrigin';
+import { auditReadTools } from './mcpAuditedReadTool';
+import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
 const MCP_PATH = '/mcp';
@@ -362,6 +364,12 @@ mcpApp.post('/', async (c) => {
 	}
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
+		audit: auditReadTools(c.env.mcpAuditDB, {
+			clientId: payload!.azp || payload!.sub || 'unknown',
+			subject: payload!.sub,
+			requestIp: c.req.header('CF-Connecting-IP'),
+			workerVersion: openApiDocumentVersion
+		}),
 		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
 			method: 'GET',
 			headers: { Authorization: authorization }
@@ -409,6 +417,10 @@ export default {
 	fetch: app.fetch,
 	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
 		ctx.waitUntil(pruneHeroCurationScheduled(env));
+		if (env.mcpAuditDB) {
+			ctx.waitUntil(purgeMcpAudit(env.mcpAuditDB, openApiDocumentVersion)
+				.catch((error) => console.error('mcp audit: purge failed', error)));
+		}
 	}
 };
 export {
