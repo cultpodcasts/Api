@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 // openapiRoutes pulls in the og-image route; its wasm renderer is not needed here.
 vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 import type { Env } from "../src/Env";
+import { GuidService } from "../src/guid-service";
 import type { ActionContext } from "../src/ActionContext";
 import { getNewsNestedPageDetails, getNewsShowItemPageDetails, getPageDetails } from "../src/getPageDetails";
 import {
@@ -654,6 +655,66 @@ describe("catalogueHubPageDetailsTarget", () => {
 			"(seriesName eq 'O''Neil') and (contentKind eq 'TvShowEpisode')",
 			"(podcastName eq 'O''Neil') and (contentKind eq 'TvShowEpisode')"
 		]);
+	});
+});
+
+describe("page details: require a well-formed id", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	const hit = (id = episodeUuid) =>
+		searchJson([{ id, title: "Evening bulletin", release: "2026-10-01T00:00:00Z" }]);
+
+	it("looks up a GUID of any version or case, and a catalogue short id", async () => {
+		const ids = [
+			episodeUuid,
+			episodeUuid.toUpperCase(),
+			"00112233-4455-0677-0899-aabbccddeeff",
+			new GuidService().toBase64(episodeUuid),
+			new GuidService().toCatalogueShortId(episodeUuid, "NewsReport")
+		];
+		for (const id of ids) {
+			const { bodies } = stubSearch(() => hit(id));
+			const resp = await app().request(`/pagedetails/Show/${id}`, {}, env());
+			expect(resp.status, id).toBe(200);
+			expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Show') and (id eq '${id}')`]);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("stores a link only when the item found has the requested id", async () => {
+		for (const foundId of ["ffffffff-4455-4677-8899-aabbccddeeff", undefined]) {
+			const kvPuts: string[] = [];
+			stubSearch(() => searchJson([{ id: foundId, title: "Evening bulletin" }]));
+			const resp = await app().request(`/pagedetails/Show/${episodeUuid}`, {}, env(kvPuts));
+			expect(resp.status, String(foundId)).toBe(400);
+			expect(kvPuts).toEqual([]);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("answers No item found, without a lookup or a stored link, for any other id", async () => {
+		const ids = [
+			"abc",
+			"not-an-id",
+			"00112233445546778899aabbccddeeff",
+			`${episodeUuid} `,
+			`${episodeUuid}x`,
+			"O'Hara",
+			"ABEiM0RVRneImaq7zN3u_"
+		];
+		for (const id of ids) {
+			const kvPuts: string[] = [];
+			const { fetchMock } = stubSearch(() => hit());
+			const resp = await app().request(`/pagedetails/Show/${encodeURIComponent(id)}`, {}, env(kvPuts));
+			expect(resp.status, id).toBe(400);
+			expect(await resp.text()).toBe("No item found");
+			expect(fetchMock).not.toHaveBeenCalled();
+			expect(kvPuts).toEqual([]);
+			vi.unstubAllGlobals();
+		}
 	});
 });
 

@@ -3,9 +3,9 @@ import { playableCardTitle, playableLookupFilters, playableLookupPrefersSeries }
 
 describe("playable search fields", () => {
 	it("tries seriesName before podcastName and escapes quotes", () => {
-		const [next, legacy] = playableLookupFilters("O'Hara", "abc");
-		expect(next).toBe("(seriesName eq 'O''Hara') and (id eq 'abc')");
-		expect(legacy).toBe("(podcastName eq 'O''Hara') and (id eq 'abc')");
+		const [next, legacy] = playableLookupFilters("O'Hara", "a'bc");
+		expect(next).toBe("(seriesName eq 'O''Hara') and (id eq 'a''bc')");
+		expect(legacy).toBe("(podcastName eq 'O''Hara') and (id eq 'a''bc')");
 	});
 
 	it("keeps a 200 seriesName hit, keeps a 200 with no hit, and falls back only when not 200", () => {
