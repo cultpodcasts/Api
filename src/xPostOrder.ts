@@ -35,3 +35,17 @@ export async function putXPostOrder(c: Auth0ActionContext): Promise<Response> {
 		logName: "x-post-order-put"
 	});
 }
+
+/** RPP #2034 / #2009: admin-only query of the eligible X posting queue in default order. Changes nothing. */
+export async function getXPostQueue(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["GET", "OPTIONS"], omitCacheControlHeader: true });
+	c.header("Cache-Control", "no-store");
+	return proxyToAzure(c, {
+		permission: "admin",
+		endpoint: Endpoint.xPostQueue,
+		method: "GET",
+		successStatuses: [200],
+		passthroughOtherStatuses: true,
+		logName: "x-post-queue-get"
+	});
+}
