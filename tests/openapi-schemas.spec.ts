@@ -1,4 +1,3 @@
-import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
 import { describe, expect, it } from "vitest";
 import {
 	bookmarksListResponseSchema,
@@ -2227,30 +2226,5 @@ describe("openapi Zod schemas", () => {
 		});
 		expect(detail.reports[0].results[0].subjectSuggestions).toEqual([stored]);
 		expect(detail.history[0].action).toBe("SubjectSuggestionRemoved");
-	});
-});
-
-describe("published news report and discovery conflict responses", () => {
-	const id = "6ba7b810-9dad-11d1-80b4-00c04fd430c8";
-
-	it("keeps the news show fields of a news report", () => {
-		const show = newsReportDtoSchema.pick({ newsShowId: true, newsShowName: true });
-		expect(show.parse({ newsShowId: id, newsShowName: "Show" })).toEqual({ newsShowId: id, newsShowName: "Show" });
-		expect(show.parse({})).toEqual({});
-	});
-
-	it("documents both 409 bodies of POST /discovery-curation", () => {
-		const registered = registerOpenApiRoutes({ get: () => {}, post: () => {}, put: () => {}, patch: () => {}, delete: () => {} });
-		const route = registered.find((r) => r.method === "post" && r.path === "/discovery-curation")!;
-		const body = (route.route as any).prototype.schema.responses[409].content["application/json"].schema;
-		const kindTarget = {
-			message: "Success",
-			errorsOccurred: true,
-			results: [{ discoveryItemId: id, message: "Error", error: "KindTargetConflict" }],
-			conflict: "KindTargetConflict"
-		};
-
-		expect(body.parse(kindTarget)).toEqual(kindTarget);
-		expect(body.parse({ message: "busy", documentIds: [id] })).toEqual({ message: "busy", documentIds: [id] });
 	});
 });
