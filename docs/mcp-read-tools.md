@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The seven tools below |
+| `tools/list` | The eight tools below |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -38,6 +38,7 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `get_counts` | none | `GET /search/lookup/counts`: `{ total, byKind }`, a fixed `GROUP BY kind`. |
 | `get_elimination_terms` | none | `GET /mcp-lookups/elimination-terms`: `{ terms }`, from Azure. See below. |
 | `get_known_terms` | `language` (`*`, `en`) | `GET /mcp-lookups/known-terms/{language}`: `{ language, knownTerms, isDefault }`, from Azure. See below. |
+| `audit_recent` | `limit` (1 to 50, default 20) | `GET /mcp-audit/recent`: `{ calls, count }`, the newest audit rows (below), without IP address, Auth0 subject or deleted-record copies. 503 until the audit database is bound. |
 
 Tool results are text content with the route's JSON body. HTTP errors come back as `isError: true` with
 `HTTP <status>: <body>`.

@@ -43,6 +43,7 @@ export function isMcpAudiencePath(path: string): boolean {
 	const p = (path.split("?")[0] ?? path).replace(/\/+$/, "");
 	return (
 		p === MCP_RESOURCE_PATH ||
+		p === "/mcp-audit/recent" ||
 		p.startsWith("/search/lookup/") ||
 		p.startsWith("/search/docs/") ||
 		p === "/mcp-lookups/elimination-terms" ||

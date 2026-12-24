@@ -8,16 +8,23 @@
 import { decodeJwt, parseJwt, type DecodedJwt } from "@cfworker/jwt";
 import type { Env } from "./Env";
 
-export type EntraConfig = { tenantId: string; audience: string; writerClientId: string };
+/** The delegated scope a person's console token must carry (cultpodcasts/RedditPodcastPoster#2023). */
+export const ENTRA_CONSOLE_SCOPE = "access_as_user";
 
-/** Null (Entra acceptance off) unless all three Worker vars are set. All three are GUIDs. */
+export type EntraConfig = { tenantId: string; audience: string; writerClientId: string; consoleClientId?: string };
+
+/**
+ * Null (Entra acceptance off) unless tenant, audience and writer client are all set. `consoleClientId` is
+ * optional: without it no person's token is accepted anywhere. All are GUIDs.
+ */
 export function entraConfig(
-	env: Pick<Env, "entraTenantId" | "entraAudience" | "entraWriterClientId">
+	env: Pick<Env, "entraTenantId" | "entraAudience" | "entraWriterClientId" | "entraConsoleClientId">
 ): EntraConfig | null {
 	const tenantId = env.entraTenantId?.trim().toLowerCase();
 	const audience = env.entraAudience?.trim().toLowerCase();
 	const writerClientId = env.entraWriterClientId?.trim().toLowerCase();
-	return tenantId && audience && writerClientId ? { tenantId, audience, writerClientId } : null;
+	const consoleClientId = env.entraConsoleClientId?.trim().toLowerCase() || undefined;
+	return tenantId && audience && writerClientId ? { tenantId, audience, writerClientId, consoleClientId } : null;
 }
 
 export function entraIssuer(tenantId: string): string {
@@ -143,14 +150,19 @@ async function resolveEntraKey(decoded: DecodedJwt): Promise<CryptoKey | null> {
 }
 
 export type EntraVerification =
-	| { ok: true; roles: string[] }
-	| { ok: false; reason: "invalid_token" | "keys_unavailable" | "tid" | "azp" };
+	| { ok: true; roles: string[]; console: boolean }
+	| { ok: false; reason: "invalid_token" | "keys_unavailable" | "tid" | "azp" | "scp" };
 
 /**
  * Valid only when signed by the tenant's keys with `iss` = the tenant's v2.0 issuer, `aud` = the app's
- * client id, `tid` = the tenant and `azp` = the managed identity's client id. Never throws.
+ * client id, `tid` = the tenant and `azp` = the managed identity's client id. With `allowConsole`, a
+ * person's token from the console client (`azp`) with the `access_as_user` scope is also valid. Never throws.
  */
-export async function verifyEntraToken(token: string, config: EntraConfig): Promise<EntraVerification> {
+export async function verifyEntraToken(
+	token: string,
+	config: EntraConfig,
+	{ allowConsole = false } = {}
+): Promise<EntraVerification> {
 	let keysUnavailable = false;
 	try {
 		const result = await parseJwt(token, entraIssuer(config.tenantId), config.audience, async (decoded) => {
@@ -168,9 +180,16 @@ export async function verifyEntraToken(token: string, config: EntraConfig): Prom
 		// `parseJwt` also allows an `aud` array that merely contains the audience; Entra sends a string.
 		if (claims.aud !== config.audience) return { ok: false, reason: "invalid_token" };
 		if (claims.tid !== config.tenantId) return { ok: false, reason: "tid" };
-		if (claims.azp !== config.writerClientId) return { ok: false, reason: "azp" };
+		const console = claims.azp !== config.writerClientId;
+		if (console) {
+			if (!allowConsole || !config.consoleClientId || claims.azp !== config.consoleClientId) {
+				return { ok: false, reason: "azp" };
+			}
+			const scopes = typeof claims.scp === "string" ? claims.scp.split(" ") : [];
+			if (!scopes.includes(ENTRA_CONSOLE_SCOPE)) return { ok: false, reason: "scp" };
+		}
 		const roles = Array.isArray(claims.roles) ? claims.roles.filter((r): r is string => typeof r === "string") : [];
-		return { ok: true, roles };
+		return { ok: true, roles, console };
 	} catch {
 		return { ok: false, reason: "invalid_token" };
 	}

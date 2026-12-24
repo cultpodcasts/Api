@@ -2000,6 +2000,78 @@ export const submitUrlStagedResponseSchema = z.object({
 	})
 }).strict();
 
+/**
+ * Api.Dtos.PodcastMergePreviewResponse (RPP #2036 / #1921). Hand-written until the contracts package that exports it is
+ * adopted.
+ */
+export const podcastMergePreviewResponseSchema = z.object({
+	targetPodcastId: z.string().uuid(),
+	targetPodcastName: z.string(),
+	sourcePodcastId: z.string().uuid(),
+	sourcePodcastName: z.string(),
+	episodes: z.array(z.object({
+		episodeId: z.string().uuid(),
+		title: z.string(),
+		release: z.string().describe("UTC, ISO-8601 with `Z`."),
+		action: z.enum(["Move", "Merge", "Conflict", "LeftBehind"]),
+		reason: z.enum([
+			"Removed", "HeldForApproval", "SeveralMatches", "TargetRemoved", "TargetHeldForApproval",
+			"DifferentSpotifyId", "DifferentAppleId", "DifferentYouTubeId", "SameTargetAsAnother"
+		]).nullish().describe("Why a Conflict or LeftBehind."),
+		targetEpisodeId: z.string().uuid().nullish().describe("The matching target episode, when there is exactly one."),
+		targetTitle: z.string().nullish(),
+		hasPostState: z.boolean().describe("Carries social-post state that a merge must keep.")
+	})),
+	differences: z.array(z.object({
+		field: z.string(),
+		source: z.string().nullish(),
+		target: z.string().nullish()
+	})).describe("Podcast settings that differ.")
+});
+
+/** GET /signed-out-submissions (Api#353). Never carries the submitter's IP address, country or user agent. */
+export const signedOutSubmissionListResponseSchema = z.object({
+	submissions: z.array(z.object({
+		id: z.number().int().positive(),
+		url: z.string(),
+		createdAt: z.string().describe("UTC, ISO-8601 with `Z`.")
+	})),
+	hasMore: z.boolean().describe("More unpromoted rows exist: ask again with `before` set to the last `id`.")
+});
+
+/**
+ * POST /signed-out-submissions/{id}/promote (Api#353): Azure's command outcome (RPP #2019) passed through, or the
+ * Worker's own `AlreadyPromoted`.
+ */
+export const signedOutSubmissionPromoteOutcomeSchema = z.object({
+	outcome: z.enum(["Staged", "AlreadyStaged", "AlreadyInCatalogue", "AlreadyPromoted", "Rejected", "InProgress"]),
+	staged: submitUrlStagedResponseSchema.shape.staged.optional(),
+	message: z.string().optional()
+});
+
+/** GET /mcp-audit/recent (Api#412): the newest audit rows. No IP address, Auth0 subject or deleted-record copies. */
+export const mcpAuditRecentResponseSchema = z.object({
+	calls: z.array(z.object({
+		id: z.string(),
+		ts: z.string(),
+		client_id: z.string(),
+		tool: z.string(),
+		mode: z.enum(["read", "dry-run", "apply"]),
+		status: z.enum(["started", "ok", "error", "refused"]),
+		http_status: z.number().int().nullable(),
+		args_summary: z.string(),
+		reason: z.string().nullable(),
+		requested_by: z.string().nullable(),
+		approved_by: z.string().nullable(),
+		plan_hash: z.string().nullable(),
+		batch_id: z.string().nullable(),
+		result_summary: z.string().nullable(),
+		duration_ms: z.number().int().nullable(),
+		worker_version: z.string()
+	})),
+	count: z.number().int()
+});
+
 /** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
 export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 
@@ -3059,7 +3131,7 @@ export const stagedSubmissionSubmittedBySchema = z.object({
 export const stagedSubmissionSchema = z.object({
 	id: z.string().uuid(),
 	state: z.string().describe("Staged, AwaitingSupervisorReview, Committing, Committed or Discarded."),
-	source: z.string().describe("Website or Discovery."),
+	source: z.string().describe("Website, Discovery or SignedOutQueue (promoted from the signed-out queue, Api#353)."),
 	submittedUrl: z.string(),
 	normalisedUrls: z.array(z.string()),
 	etag: z.string().optional().describe(

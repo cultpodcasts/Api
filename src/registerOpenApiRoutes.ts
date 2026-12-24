@@ -36,6 +36,8 @@ import {
 	McpEliminationTermsRoute,
 	McpKnownTermsRoute,
 	GetXPostOrderRoute,
+	GetPodcastMergePreviewRoute,
+	McpAuditRecentRoute,
 	GetXPostQueueRoute,
 	DeleteDiscoverySubmissionSubjectSuggestionRoute,
 	GetDiscoverySubmissionRoute,
@@ -99,6 +101,8 @@ import {
 	PostDiscoverySubmissionReleaseRoute,
 	PostDiscoverySubmissionRetryRoute,
 	PostDiscoverySubmissionStateRoute,
+	GetSignedOutSubmissionsRoute,
+	PostSignedOutSubmissionPromoteRoute,
 	GetStagedSubmissionRoute,
 	GetStagedSubmissionsRoute,
 	PostStagedSubmissionApproveRoute,
@@ -227,6 +231,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/search/lookup/counts", SearchCountsRoute);
 	add("get", "/mcp-lookups/elimination-terms", McpEliminationTermsRoute);
 	add("get", "/mcp-lookups/known-terms/:language", McpKnownTermsRoute);
+	add("get", "/mcp-audit/recent", McpAuditRecentRoute);
 	add("get", "/search/admin/rebuild", SearchAdminRebuildStatusRoute);
 	add("post", "/search/admin/rebuild/:action", SearchAdminRebuildRoute);
 	add("get", "/submit/lookup", SubmitLookupRoute);
@@ -253,6 +258,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/episodes/outgoing", GetOutgoingRoute);
 	add("get", "/episodes/awaiting-approval", GetAwaitingApprovalRoute);
 	add("get", "/podcast/:name", GetPodcastByNameRoute);
+	// Before /podcast/:name/:id, which would otherwise take "merge-preview" as an episode id.
+	add("get", "/podcast/:targetId/merge-preview", GetPodcastMergePreviewRoute);
 	add("get", "/podcast/:name/:id", GetPodcastByNameAndEpisodeIdRoute);
 	add("post", "/podcast/:id/kind", TransferPodcastKindRoute);
 	add("get", "/podcast/:id/kind", GetPodcastKindTransferStatusRoute);
@@ -318,6 +325,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("delete", "/discovery-submissions/:id/subject-suggestions/:suggestionId", DeleteDiscoverySubmissionSubjectSuggestionRoute);
 	add("post", "/discovery-reports/:id/release", PostDiscoveryReportReleaseRoute);
 	// commit-high-confidence is a one-segment POST and the id routes are `:id/<verb>`: no clash.
+	add("get", "/signed-out-submissions", GetSignedOutSubmissionsRoute);
+	add("post", "/signed-out-submissions/:id/promote", PostSignedOutSubmissionPromoteRoute);
 	add("get", "/staged-submissions", GetStagedSubmissionsRoute);
 	add("get", "/staged-submissions/:id", GetStagedSubmissionRoute);
 	add("post", "/staged-submissions/commit-high-confidence", PostStagedSubmissionsCommitHighConfidenceRoute);
