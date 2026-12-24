@@ -380,6 +380,7 @@ const adminPaths = [
 	"post /elimination-terms",
 	"delete /elimination-terms/{term}",
 	"get /x-post-order",
+	"get /x-post-queue",
 	"put /x-post-order",
 	"get /supported-languages",
 	"get /supported-languages/cultures",

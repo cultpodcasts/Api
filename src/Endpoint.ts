@@ -18,6 +18,7 @@ export enum Endpoint {
     discoverySchedule,
     eliminationTerms,
     xPostOrder,
+    xPostQueue,
     supportedLanguages,
     titleCasingRules,
     tvShow,
