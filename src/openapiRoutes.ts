@@ -142,6 +142,7 @@ import {
 	eliminationTermsResponseSchema,
 	xPostOrderResponseSchema,
 	xPostOrderUpdateRequestSchema,
+	mcpAuditRecentResponseSchema,
 	xPostQueueResponseSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
@@ -282,6 +283,7 @@ import { publishHomepage } from "./publishHomepage";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
 import { getXPostOrder, getXPostQueue, putXPostOrder } from "./xPostOrder";
+import { mcpAuditRecent } from "./mcpAuditRecent";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
 import {
 	getTitleCasingRulesByLanguage,
@@ -2915,6 +2917,23 @@ export const SearchCountsRoute = createOpenApiRoute(searchQueryCounts, {
 		responses: {
 			200: { description: "Total and per-kind counts", ...contentJson(searchCountsResponseSchema) },
 			...mcpReadRouteErrors,
+			...authResponses
+		}
+	}
+});
+
+export const McpAuditRecentRoute = createOpenApiRoute(mcpAuditRecent, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Metadata],
+		summary: "Recent MCP tool calls (read-only, read:mcp)",
+		description: "Read-only (cultpodcasts/Api#412); the route behind the `audit_recent` MCP tool. Same callers as `GET /search/docs/{id}`.",
+		request: { query: z.object({ limit: z.string().optional().describe("1 to 50, default 20.") }) },
+		responses: {
+			200: { description: "Newest first", ...contentJson(mcpAuditRecentResponseSchema) },
+			400: { description: "Bad `limit`", ...contentJson(errorSchema) },
+			429: { description: "This client is over its read limit; `Retry-After` gives the wait in seconds", ...contentJson(errorSchema) },
+			503: { description: "The audit log is not configured or unavailable", ...contentJson(errorSchema) },
 			...authResponses
 		}
 	}

@@ -10,7 +10,8 @@ import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSA
  * Worker's answer over the `SEARCH` service binding (status and JSON body, never cached).
  */
 
-export async function searchLookupRefusal(c: Auth0ActionContext): Promise<Response | null> {
+/** The MCP read routes' gate: who may read, then the read rate limit. */
+export async function mcpReadRouteRefusal(c: Auth0ActionContext): Promise<Response | null> {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
 	const refusal = mcpReadRefusal(payload);
 	if (refusal) {
@@ -19,6 +20,12 @@ export async function searchLookupRefusal(c: Auth0ActionContext): Promise<Respon
 	if (await isMcpRateLimited(c.env, payload!, "read")) {
 		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { "Retry-After": String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
+	return null;
+}
+
+export async function searchLookupRefusal(c: Auth0ActionContext): Promise<Response | null> {
+	const refused = await mcpReadRouteRefusal(c);
+	if (refused) return refused;
 	if (!c.env.SEARCH) {
 		return c.json({ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }, 503);
 	}
