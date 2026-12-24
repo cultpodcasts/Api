@@ -13,12 +13,14 @@ const BEARER = "Bearer ";
 /**
  * `"not_entra"`: no Entra config, or not a token from the configured tenant; Auth0 decides, as before.
  * A `Response`: 401 for an invalid Entra token, 403 for a valid one without `role`.
+ * `allowConsole` also accepts a person's console token (entraToken.ts).
  * `"accepted"`: the request is this route's Entra writer. `auth0` is left with no payload, so the
  * token carries no Auth0 permission; the handler checks `entraWriterRole`.
  */
 export async function authenticateEntraWriter(
 	c: Context<any, any, any>,
-	role: EntraWriterRole
+	role: EntraWriterRole,
+	{ allowConsole = false } = {}
 ): Promise<"not_entra" | "accepted" | Response> {
 	const config = entraConfig(c.env);
 	const authorization = c.req.header("Authorization");
@@ -26,7 +28,7 @@ export async function authenticateEntraWriter(
 	const token = authorization.slice(BEARER.length);
 	if (!claimsEntraIssuer(token, config)) return "not_entra";
 
-	const result = await verifyEntraToken(token, config);
+	const result = await verifyEntraToken(token, config, { allowConsole });
 	const log = new LogCollector();
 	log.collectRequest(c as any);
 	log.add({ route: "entraWriterAuth" });
@@ -34,7 +36,7 @@ export async function authenticateEntraWriter(
 		c.set("auth0", () => undefined);
 		c.set("entraWriterRole", role);
 		// The only proof a write came in on Entra: the handler's own success line is the same for Auth0.
-		log.addMessage(`role=${role} ${c.req.method} ${c.req.path}`);
+		log.addMessage(`role=${role} ${c.req.method} ${c.req.path}${result.console ? " caller=console" : ""}`);
 		log.emit({ event: "entra.accepted", outcome: "success" });
 		return "accepted";
 	}

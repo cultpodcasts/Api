@@ -56,7 +56,8 @@ Process environment variables with the same key names override file values if se
 ## Entra machine writers
 
 `entraTenantId`, `entraAudience`, `entraWriterClientId`: all three or Entra tokens are not accepted. Optional on every
-Worker; the upload scripts skip an empty one. Where the values come from, and the rollout:
+Worker; the upload scripts skip an empty one. `entraConsoleClientId` (optional, on top of those three) lets a
+developer's Azure CLI token call `POST /hero-curation/episodes`; unset means off. Where the values come from, and the rollout:
 [entra-machine-writers.md](entra-machine-writers.md).
 
 ## Search shadow soak page

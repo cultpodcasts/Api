@@ -9,6 +9,7 @@ import {
 	bookmarkAuth,
 	createOpenApiRoute,
 	curateAuth,
+	heroEpisodesAppendAuth,
 	heroEpisodesWriterAuth,
 	searchIndexWriteAuth,
 	mcpReadAuth,
@@ -2562,7 +2563,7 @@ export const PutHeroCurationRoute = createOpenApiRoute(putHeroCuration, {
 });
 
 export const AppendHeroCurationEpisodesRoute = createOpenApiRoute(appendHeroCurationEpisodes, {
-    auth: heroEpisodesWriterAuth,
+    auth: heroEpisodesAppendAuth,
     schema: appendHeroCurationEpisodesOpenApiSchema
 });
 
