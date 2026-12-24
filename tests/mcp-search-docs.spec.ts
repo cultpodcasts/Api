@@ -10,6 +10,7 @@ import { buildReadToolRequest, MCP_READ_TOOLS } from "../src/mcpReadTools";
 import { searchCountsResponseSchema, searchDocsQueryResponseSchema } from "../src/openapiSchemas";
 import searchWorker from "../workers/search/src/index";
 import {
+	prepareDocsQuery,
 	QUERY_DOCS_DEFAULT_LIMIT,
 	QUERY_DOCS_FILTERS,
 	QUERY_DOCS_ITEM_KEYS,
@@ -157,6 +158,17 @@ describe("search_docs", () => {
 
 		expect(whole).toHaveLength(7);
 		expect(paged).toEqual(whole);
+	});
+
+	it.each([
+		["release_desc", "release<?"],
+		["release_asc", "release>?"]
+	])("seeks to the cursor in %s", (order, range) => {
+		const query = prepareDocsQuery(new URLSearchParams({ order, cursor: "2026-05-01T00:00:00Z|ep-c" }));
+
+		const plan = db.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...(query.binds as string[])) as { detail: string }[];
+
+		expect(plan.map((step) => step.detail).join("; ")).toContain(`SEARCH d USING INDEX idx_search_docs_release (${range})`);
 	});
 
 	it("gives no cursor in relevance order and refuses one", async () => {

@@ -118,8 +118,9 @@ function cursorClause(cursor: string, oldestFirst: boolean): { sql: string; bind
 	if (at < 1 || at === cursor.length - 1) throw new SearchRequestError("cursor must be a previous page's nextCursor");
 	const release = cursor.slice(0, at);
 	const [later, idAfter] = oldestFirst ? [">", "<"] : ["<", ">"];
+	// The leading range on `release` lets SQLite seek to the cursor; an OR of two terms scans every earlier row.
 	return {
-		sql: `(d.release ${later} ? OR (d.release = ? AND d.id ${idAfter} ?))`,
+		sql: `d.release ${later}= ? AND (d.release ${later} ? OR d.id ${idAfter} ?)`,
 		binds: [release, release, cursor.slice(at + 1)]
 	};
 }
