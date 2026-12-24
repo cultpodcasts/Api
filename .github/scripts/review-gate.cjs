@@ -59,12 +59,14 @@
 // comment from a trusted account and is resolved. With no threads at all, the verdict that counts must also carry, on its
 // own line, "No findings on head <full sha>" (for a carried head, the anchor's). Fail closed: if the
 // threads, comments or reviews cannot be read, or there are more than MAX_THREAD_PAGES pages of
-// threads, the status is failure. Resolving or unresolving a thread raises no workflow event, so the
-// workflow also runs `sweep` on a schedule, which re-evaluates every open PR and posts a status only
-// when it differs (GitHub allows 1000 statuses per commit and context). Accepted limits: a sweep
-// runs beside event runs, so it can post a slightly older result until the next pass; and it does
-// not know that a head was just pushed, so it replaces "New commits ... not carried" with the
-// plainer reason.
+// threads, the status is failure. Resolving or unresolving a thread raises no workflow event, so a PR
+// comment, label change or push is needed afterwards (also after a verdict posted as a review).
+// THE SCHEDULE DOES NOT RUN HERE: the Actions event policy refuses `schedule` (pending Jon's
+// decision). `sweep` below is what a schedule would run: it re-evaluates every open PR and posts a
+// status only when it differs (GitHub allows 1000 statuses per commit and context). Its limits, if
+// it is ever allowed: it runs beside event runs, so it can post a slightly older result until the
+// next pass; and it does not know that a head was just pushed, so it replaces "New commits ... not
+// carried" with the plainer reason.
 // The review events are NOT triggers: they run the pull request's own copy of the workflow.
 // website carries an earlier copy of this file until #2094 is done. Tests: review-gate.test.cjs.
 
@@ -634,7 +636,7 @@ async function statusIs({ github, owner, repo, sha, result }) {
   }
 }
 
-// Scheduled re-evaluation of every open PR (thread resolution raises no event). A red PR does not
+// Re-evaluation of every open PR, for the schedule that does not currently run (see the top). A red PR does not
 // fail the job; a PR that could not be evaluated does, after the others are done.
 async function sweep({ github, context, core, walk }) {
   const { owner, repo } = context.repo;

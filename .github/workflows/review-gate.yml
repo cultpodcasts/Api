@@ -43,15 +43,20 @@
 # where it is present without an acceptable verdict for the head SHA and nothing is carried.
 #
 # Review threads (#2091): green also needs every review thread answered and resolved, or, with
-# no threads, "No findings on head <full sha>" on its own line in the verdict. A schedule
-# re-evaluates open PRs because resolving a thread raises no event.
+# no threads, "No findings on head <full sha>" on its own line in the verdict.
+#
+# THE SCHEDULE DOES NOT RUN HERE: the Actions event policy refuses `schedule` (every scheduled
+# run on RedditPodcastPoster is a startup_failure; pending Jon's decision). Resolving a thread
+# raises no event, so after resolving a thread, replying to one or posting a verdict as a review,
+# a PR comment, label change or push is needed to re-evaluate. Until then the status is stale,
+# and a green status can stay green over a new unresolved thread.
 #
 # Triggers run this file and the script from the default branch only (checkout ref is
 # the default branch; persist-credentials is false), so a PR cannot edit the gate to
 # change its own result. pull_request_review and pull_request_review_comment are NOT
 # triggers: they run the workflow file from the PR's merge commit, which would let a PR
-# publish its own status. A review verdict or thread change is therefore picked up by the next
-# scheduled sweep (about 15 minutes, sometimes later) or by any PR comment, label or push.
+# publish its own status. A review verdict or thread change is therefore picked up only by the next
+# PR comment, label change or push (see above).
 # GitHub's default public-repo event policy currently warns
 # (evaluate mode) and, from 2 December 2026, will block pull_request_target unless an
 # Actions event policy explicitly allows it
@@ -86,8 +91,8 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
   issue_comment:
     types: [created, edited, deleted]
-  # Review verdicts, replies and thread resolution are picked up here (or by the next
-  # pull_request_target / issue_comment run): re-evaluate open PRs.
+  # Refused by the Actions event policy: this does not run (see the header). Review verdicts,
+  # replies and thread resolution need a PR comment, label change or push.
   schedule:
     - cron: '*/15 * * * *'
 
