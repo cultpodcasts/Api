@@ -9,6 +9,7 @@ import {
 	bookmarkAuth,
 	createOpenApiRoute,
 	curateAuth,
+	heroEpisodesAppendAuth,
 	heroEpisodesWriterAuth,
 	searchIndexWriteAuth,
 	mcpReadAuth,
@@ -51,6 +52,7 @@ import {
 	postStagedSubmissionReturn,
 	postStagedSubmissionsCommitHighConfidence
 } from "./stagedSubmissions";
+import { getSignedOutSubmissions, postSignedOutSubmissionPromote } from "./signedOutSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
@@ -125,6 +127,8 @@ import {
 	discoverySubmissionHeldResponseSchema,
 	stagedSubmissionBulkResponseSchema,
 	stagedSubmissionCommitOutcomeSchema,
+	signedOutSubmissionListResponseSchema,
+	signedOutSubmissionPromoteOutcomeSchema,
 	stagedSubmissionCommitRequestSchema,
 	stagedSubmissionListResponseSchema,
 	stagedSubmissionMessageSchema,
@@ -2582,7 +2586,7 @@ export const PutHeroCurationRoute = createOpenApiRoute(putHeroCuration, {
 });
 
 export const AppendHeroCurationEpisodesRoute = createOpenApiRoute(appendHeroCurationEpisodes, {
-    auth: heroEpisodesWriterAuth,
+    auth: heroEpisodesAppendAuth,
     schema: appendHeroCurationEpisodesOpenApiSchema
 });
 
@@ -2997,6 +3001,57 @@ const stagedSubmissionCommandErrors = {
 	422: { description: "Rejected by a business rule; the item returns to Staged", ...contentJson(stagedSubmissionOutcomeOrMessage) },
 	428: { description: "`If-Match` is required", ...contentJson(stagedSubmissionOutcomeOrMessage) }
 };
+
+// Signed-out queue promote (cultpodcasts/Api#353).
+const signedOutQueueUnavailable = {
+	503: { description: "The queue database is unavailable or not yet migrated; nothing was sent. Retryable", ...contentJson(errorSchema) }
+};
+const signedOutPromoteRefusal = z.union([signedOutSubmissionPromoteOutcomeSchema, stagedSubmissionMessageSchema, errorSchema]);
+
+export const GetSignedOutSubmissionsRoute = createOpenApiRoute(getSignedOutSubmissions, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "List the signed-out submit queue",
+		description:
+			"Query. The URLs sent by signed-out callers that have not been promoted, newest first. Does not depend on `submitStaging:Enabled`.",
+		request: {
+			query: z.object({
+				limit: z.string().optional().describe("1 to 200, default 100."),
+				before: z.string().optional().describe("Only rows with a lower id (paging).")
+			})
+		},
+		responses: {
+			200: { description: "Unpromoted rows", ...contentJson(signedOutSubmissionListResponseSchema) },
+			400: { description: "Bad `limit` or `before`", ...contentJson(errorSchema) },
+			...signedOutQueueUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const PostSignedOutSubmissionPromoteRoute = createOpenApiRoute(postSignedOutSubmissionPromote, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Promote a signed-out submission to a staged submission",
+		description:
+			`Command. ${stagedSubmissionFlagNote} Sends only the row's \`url\` to Azure, never the submitter's details. The row is marked promoted on a 200 (` +
+			"`Staged`, `AlreadyStaged`, `AlreadyInCatalogue`) and left otherwise. A promoted row answers `AlreadyPromoted` without calling Azure. " +
+			"Nothing is written to the catalogue.",
+		request: { params: z.object({ id: z.string().describe("The queue row id.") }) },
+		responses: {
+			200: { description: "Staged, AlreadyStaged, AlreadyInCatalogue or AlreadyPromoted", ...contentJson(signedOutSubmissionPromoteOutcomeSchema) },
+			400: { description: "Bad id, or Azure refused the request", ...contentJson(signedOutPromoteRefusal) },
+			404: { description: "Unknown row, or the flag is off", ...contentJson(signedOutPromoteRefusal) },
+			409: { description: "InProgress: retry", ...contentJson(signedOutPromoteRefusal) },
+			422: { description: "Rejected; the row stays in the queue", ...contentJson(signedOutPromoteRefusal) },
+			...signedOutQueueUnavailable,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
 
 export const GetStagedSubmissionsRoute = createOpenApiRoute(getStagedSubmissions, {
 	auth: stagedSubmissionReadAuth,

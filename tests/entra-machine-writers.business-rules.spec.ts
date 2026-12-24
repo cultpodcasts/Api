@@ -326,6 +326,74 @@ describe("an Entra token grants nothing on any other route", () => {
 	);
 });
 
+/**
+ * cultpodcasts/RedditPodcastPoster#2023: the Index and SubmitUrl consoles promote hero episodes with the
+ * developer's own Azure CLI token (a person's delegated token, not an app token).
+ */
+describe("a person's console token", () => {
+	const CONSOLE = "04b07795-8ddb-461a-bbee-02f9e1bf7b46";
+	const append = writerRoutes.find((r) => r.method === "POST" && r.path === "/hero-curation/episodes")!;
+	const consoleToken = (overrides: Record<string, unknown> = {}) =>
+		entraToken({ azp: CONSOLE, sub: "person-object-id", scp: "access_as_user", roles: [HERO_ROLE], ...overrides });
+	const consoleEnv = (overrides: Partial<Env> = {}) => env({ entraConsoleClientId: CONSOLE, ...overrides });
+
+	it("appends hero episodes, and the log says it came from a console", async () => {
+		const result = await send(append, await consoleToken(), consoleEnv());
+		expect(result.response.status).toBe(202);
+		expect(result.hero.appendEpisodes).toHaveBeenCalled();
+		expect(JSON.stringify(logged)).toContain(`role=${HERO_ROLE} POST /hero-curation/episodes caller=console`);
+	});
+
+	it("is accepted when access_as_user is one of several scopes", async () => {
+		const { response } = await send(append, await consoleToken({ scp: "other access_as_user" }), consoleEnv());
+		expect(response.status).toBe(202);
+	});
+
+	it.each([
+		["has no scp", { scp: undefined }],
+		["has another scope", { scp: "access_as_user.read" }],
+		["is from another client (azp)", { azp: "99999999-9999-9999-9999-999999999999" }],
+		["is for another audience", { aud: "99999999-9999-9999-9999-999999999999" }],
+		["is from another tenant id", { tid: "99999999-9999-9999-9999-999999999999" }],
+		["has expired", { exp: nowSeconds() - 3600 }]
+	])("is 401 when it %s", async (_name, claims) => {
+		const result = await send(append, await consoleToken(claims), consoleEnv());
+		expect(result.response.status).toBe(401);
+		noWrites(result);
+	});
+
+	it.each([
+		["has no role", { roles: undefined }],
+		["has only the search role", { roles: [SEARCH_ROLE] }]
+	])("is 403 when it %s", async (_name, claims) => {
+		const result = await send(append, await consoleToken(claims), consoleEnv());
+		expect(result.response.status).toBe(403);
+		noWrites(result);
+	});
+
+	it.each(["", "  ", undefined])("is 401, as before, when entraConsoleClientId is %j", async (unset) => {
+		const result = await send(append, await consoleToken(), consoleEnv({ entraConsoleClientId: unset }));
+		expect(result.response.status).toBe(401);
+		noWrites(result);
+	});
+
+	it.each(writerRoutes.filter((r) => r !== append))(
+		"is 401 on $method $path, even with that route's role",
+		async (route) => {
+			const result = await send(route, await consoleToken({ roles: BOTH_ROLES }), consoleEnv());
+			expect(result.response.status).toBe(401);
+			noWrites(result);
+		}
+	);
+
+	it("leaves the managed identity accepted on every writer route", async () => {
+		for (const route of writerRoutes) {
+			const { response } = await send(route, await entraToken(), consoleEnv());
+			expect(response.status).toBe(route.ok);
+		}
+	});
+});
+
 describe("Entra signing keys", () => {
 	const route = writerRoutes[0];
 	const status = async (token: Promise<string>) => (await send(route, await token)).response.status;
@@ -473,7 +541,7 @@ describe("Entra success and failure evidence", () => {
 });
 
 describe("the Entra settings are Worker secrets", () => {
-	const names = ["entraTenantId", "entraAudience", "entraWriterClientId"];
+	const names = ["entraTenantId", "entraAudience", "entraWriterClientId", "entraConsoleClientId"];
 	const read = (path: string) => readFileSync(path, "utf8");
 
 	it("are not wrangler vars, which would replace or block the secrets on deploy", () => {
