@@ -1276,6 +1276,8 @@ export const discoverySubmitResponseSchema = z.object({
 		error: z.string().nullable().optional().describe("Why the item failed (exception type and message). null on success.")
 	})),
 	searchIndexerState: searchIndexerStateSchema.optional(),
+	conflict: z.literal("KindTargetConflict").optional()
+		.describe("Why the response is a 409: a selected film holds a different link, and each item's `error` says which. Omitted otherwise."),
 	languageDecisionsRequired: z.array(discoveryLanguageDecisionSchema).optional().nullable()
 		.describe("Items whose detected language is not supported yet. Empty results accompany this. Re-POST with languageDecisions."),
 	kindDecisionsRequired: z.array(discoveryIdentityDecisionSchema).optional().nullable()
@@ -2964,7 +2966,9 @@ export const newsOrganisationPatchUnavailableSchema = errorSchema.extend({
 export const newsReportDtoSchema = z.object({
 	...playableFieldsDtoShape,
 	newsOrganisationId: z.string().uuid(),
-	newsOrganisationName: z.string().optional().nullable()
+	newsOrganisationName: z.string().optional().nullable(),
+	newsShowId: z.string().uuid().optional().describe("The news show the report belongs to; omitted for a desk report."),
+	newsShowName: z.string().optional().describe("The show's name; omitted for a desk report.")
 });
 
 /** Api.Dtos.NewsReportChangeRequest: the shared playable fields, including guests. */
