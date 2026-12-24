@@ -1,4 +1,5 @@
 import { callMcpReadTool, isMcpReadToolName, MCP_PROTOCOL_VERSION, MCP_READ_TOOLS, McpReadToolDispatch } from "./mcpReadTools";
+import type { McpToolAudit } from "./mcpAuditedReadTool";
 
 /**
  * Minimal MCP server over JSON-RPC 2.0 (Streamable HTTP, single JSON responses, no SSE).
@@ -28,7 +29,7 @@ function rpcResult(id: JsonRpcId, result: unknown): McpReply {
 
 export async function handleMcpPayload(
 	payload: unknown,
-	deps: { serverInfo: McpServerInfo; dispatch: McpReadToolDispatch }
+	deps: { serverInfo: McpServerInfo; dispatch: McpReadToolDispatch; audit?: McpToolAudit }
 ): Promise<McpReply | null> {
 	if (Array.isArray(payload)) {
 		return rpcError(null, JSON_RPC_ERRORS.invalidRequest, "JSON-RPC batching is not supported.");
@@ -66,7 +67,9 @@ export async function handleMcpPayload(
 			if (typeof name !== "string" || !isMcpReadToolName(name)) {
 				return rpcError(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${String(name)}`);
 			}
-			const result = await callMcpReadTool(name, params.arguments ?? {}, deps.dispatch);
+			const args = params.arguments ?? {};
+			const run = (dispatch: McpReadToolDispatch) => callMcpReadTool(name, args, dispatch);
+			const result = deps.audit ? await deps.audit(name, args, deps.dispatch, run) : await run(deps.dispatch);
 			return rpcResult(id, result);
 		}
 		default:

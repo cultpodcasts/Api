@@ -92,6 +92,8 @@ export type Env = {
 	Content: R2Bucket;
 	Data: R2Bucket;
 	apiDB: D1Database;
+	/** MCP audit log, `cultpodcasts-mcp-audit` (cultpodcasts/Api#412). Not bound until the database exists. */
+	mcpAuditDB?: D1Database;
 	Analytics: AnalyticsEngineDataset;
 	/**
 	 * Search shadow soak samples (cultpodcasts/Api#304): one data point per `search shadow` sample,
