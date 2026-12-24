@@ -1976,6 +1976,29 @@ export const submitUrlStagedResponseSchema = z.object({
 	})
 }).strict();
 
+/** GET /mcp-audit/recent (Api#412): the newest audit rows. No IP address, Auth0 subject or deleted-record copies. */
+export const mcpAuditRecentResponseSchema = z.object({
+	calls: z.array(z.object({
+		id: z.string(),
+		ts: z.string(),
+		client_id: z.string(),
+		tool: z.string(),
+		mode: z.enum(["read", "dry-run", "apply"]),
+		status: z.enum(["started", "ok", "error", "refused"]),
+		http_status: z.number().int().nullable(),
+		args_summary: z.string(),
+		reason: z.string().nullable(),
+		requested_by: z.string().nullable(),
+		approved_by: z.string().nullable(),
+		plan_hash: z.string().nullable(),
+		batch_id: z.string().nullable(),
+		result_summary: z.string().nullable(),
+		duration_ms: z.number().int().nullable(),
+		worker_version: z.string()
+	})),
+	count: z.number().int()
+});
+
 /** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
 export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 

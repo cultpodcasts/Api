@@ -41,7 +41,7 @@ export function mcpAudience(env: { auth0Audience?: string; auth0McpAudience?: st
 /** Paths on which a person's MCP-audience token is accepted: /mcp and the read routes its tools call. */
 export function isMcpAudiencePath(path: string): boolean {
 	const p = (path.split("?")[0] ?? path).replace(/\/+$/, "");
-	return p === MCP_RESOURCE_PATH || p.startsWith("/search/lookup/") || p.startsWith("/search/docs/");
+	return p === MCP_RESOURCE_PATH || p === "/mcp-audit/recent" || p.startsWith("/search/lookup/") || p.startsWith("/search/docs/");
 }
 
 export type McpReadRefusal = { status: 401 | 403; message: string };
