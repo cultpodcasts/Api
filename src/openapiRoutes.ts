@@ -139,6 +139,7 @@ import {
 	eliminationTermsResponseSchema,
 	xPostOrderResponseSchema,
 	xPostOrderUpdateRequestSchema,
+	xPostQueueResponseSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
 	neutralCulturesResponseSchema,
@@ -277,7 +278,7 @@ import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishC
 import { publishHomepage } from "./publishHomepage";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
-import { getXPostOrder, putXPostOrder } from "./xPostOrder";
+import { getXPostOrder, getXPostQueue, putXPostOrder } from "./xPostOrder";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
 import {
 	getTitleCasingRulesByLanguage,
@@ -2329,6 +2330,20 @@ export const GetXPostOrderRoute = createOpenApiRoute(getXPostOrder, {
         description: "The stored order of items to post to X first; an empty list when none was stored. The list may contain STALE entries (items already tweeted or aged out of the eligible set): the posting run ignores them, but PUT refuses them, so a GET, reorder, PUT round trip fails until the client strips stale ids.",
         responses: {
             200: { description: "Stored X posting order (possibly with stale entries)", ...contentJson(xPostOrderResponseSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetXPostQueueRoute = createOpenApiRoute(getXPostQueue, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Get the X posting queue in default order (admin)",
+        description: "Query (RPP #2034). The eligible items in the order they would post with nothing saved: heroes first, then newest. The saved order is not applied; read it from `GET /x-post-order`.",
+        responses: {
+            200: { description: "Eligible items in default order", ...contentJson(xPostQueueResponseSchema) },
             ...serverErrorResponse,
             ...authResponses
         }

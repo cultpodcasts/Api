@@ -23,6 +23,7 @@ export const AzureResourcePaths = {
 	[Endpoint.discoverySchedule]: "/api/discovery-schedule",
 	[Endpoint.eliminationTerms]: "/api/elimination-terms",
 	[Endpoint.xPostOrder]: "/api/x-post-order",
+	[Endpoint.xPostQueue]: "/api/x-post-queue",
 	[Endpoint.supportedLanguages]: "/api/supported-languages",
 	[Endpoint.titleCasingRules]: "/api/title-casing-rules",
 	[Endpoint.tvShow]: "/api/tvshow",
