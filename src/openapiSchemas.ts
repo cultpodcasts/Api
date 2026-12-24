@@ -365,6 +365,22 @@ export const xPostOrderResponseSchema = z.object({
 	updatedUtc: z.string().datetime().optional()
 });
 
+/**
+ * Api.Dtos.XPostQueueResponse (RPP #2034 / #2009). Hand-written until the contracts package that exports it is adopted.
+ * What is eligible for an X post now, in default order; the saved order is read from GET /x-post-order.
+ */
+export const xPostQueueResponseSchema = z.object({
+	items: z.array(z.object({
+		id: z.string().uuid(),
+		kind: xPostOrderKindSchema,
+		title: z.string(),
+		parentName: z.string().describe("The podcast, TV show, news organisation or news show; a film's own name for a film."),
+		release: isoDateTime,
+		reason: z.enum(["Hero", "Release"]).describe("`Hero` ranks ahead of everything; `Release` is newest first."),
+		fitsTodaysBudget: z.boolean().describe("A forecast: the item fits what is left of today's X budget, posting in this order.")
+	}))
+});
+
 /** Api.Dtos.XPostOrderUpdateRequest (RPP #1990): the complete ordered list, first item posts first, at most 100. */
 export const xPostOrderUpdateRequestSchema = z.object({
 	items: z.array(z.object({
