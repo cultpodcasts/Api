@@ -19,6 +19,7 @@ import { DEFAULT_D1_READ_RETRY, D1_READ_RETRY_BUDGET_MS } from "../workers/searc
 import { D1_READ_LOG } from "../workers/search/src/d1-session";
 import { docsSearch } from "../workers/search/src/docs-search";
 import { SERVICE_UNAVAILABLE } from "../workers/search/src/errors";
+import { SLOW_LOG } from "../workers/search/src/request-trace";
 import { DEFAULT_RANKING } from "../workers/search/src/ranking";
 import { d1, migratedSearchDb, upsertSearchDoc } from "./support/searchD1";
 
@@ -93,6 +94,21 @@ afterEach(() => {
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.restoreAllMocks();
+});
+
+describe("the slow-request line (Api #468)", () => {
+	it("includes the first read, still running, when the hedge wins", async () => {
+		const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { binding } = scriptedD1("hang", { ms: 10 });
+		const pending = run(binding);
+		await vi.advanceTimersByTimeAsync(DELAY + 10);
+		await pending;
+
+		const [slow] = lines(warns, SLOW_LOG);
+		expect(slow.hedge).toBe("hedge_won");
+		expect(slow.roundTrips).toContainEqual({ name: "batch", attempt: 1, ms: DELAY + 10, pending: true });
+		expect(slow.roundTrips).toContainEqual({ name: "batch", attempt: 1, ms: 10, ok: true, hedge: true });
+	});
 });
 
 describe("when the hedge starts", () => {

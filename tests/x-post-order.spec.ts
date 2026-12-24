@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { xPostOrderResponseSchema } from "../src/openapiSchemas";
 import { getXPostOrder, putXPostOrder } from "../src/xPostOrder";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
@@ -40,6 +41,11 @@ describe("x-post-order (RPP #1990 / #1947, admin only)", () => {
 		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(String(url)).toMatch(/\/api\/x-post-order$/);
 		expect(init.method).toBe("GET");
+	});
+
+	it("the published schema accepts a null updatedUtc when no order is stored", () => {
+		const none = { items: [], updatedUtc: null };
+		expect(xPostOrderResponseSchema.parse(none)).toEqual(none);
 	});
 
 	it("admin PUT forwards the body and passes the 202 through with an empty body", async () => {

@@ -10,6 +10,7 @@ import { buildReadToolRequest, MCP_READ_TOOLS } from "../src/mcpReadTools";
 import { searchCountsResponseSchema, searchDocsQueryResponseSchema } from "../src/openapiSchemas";
 import searchWorker from "../workers/search/src/index";
 import {
+	prepareDocsQuery,
 	QUERY_DOCS_DEFAULT_LIMIT,
 	QUERY_DOCS_FILTERS,
 	QUERY_DOCS_ITEM_KEYS,
@@ -141,6 +142,47 @@ describe("search_docs", () => {
 		expect((await search({ limit: 3 })).count).toBe(3);
 	});
 
+	it.each(["release_desc", "release_asc"])("pages %s through documents that share a release", async (order) => {
+		for (const id of ["c", "a", "e", "b", "d"]) upsertSearchDoc(db, { id: `ep-${id}`, release: "2026-05-01T00:00:00Z" });
+		upsertSearchDoc(db, { id: "ep-before", release: "2026-04-01T00:00:00Z" });
+		upsertSearchDoc(db, { id: "ep-after", release: "2026-06-01T00:00:00Z" });
+		const whole = ids(await search({ order }));
+
+		const paged: unknown[] = [];
+		let cursor: string | null | undefined;
+		do {
+			const page = (await search({ order, limit: 2, ...(cursor ? { cursor } : {}) })) as Awaited<ReturnType<typeof search>> & { nextCursor: string | null };
+			paged.push(...ids(page));
+			cursor = page.nextCursor;
+		} while (cursor && paged.length <= whole.length);
+
+		expect(whole).toHaveLength(7);
+		expect(paged).toEqual(whole);
+	});
+
+	it.each([
+		["release_desc", "release<?"],
+		["release_asc", "release>?"]
+	])("seeks to the cursor in %s", (order, range) => {
+		const query = prepareDocsQuery(new URLSearchParams({ order, cursor: "2026-05-01T00:00:00Z|ep-c" }));
+
+		const plan = db.prepare(`EXPLAIN QUERY PLAN ${query.sql}`).all(...(query.binds as string[])) as { detail: string }[];
+
+		expect(plan.map((step) => step.detail).join("; ")).toContain(`SEARCH d USING INDEX idx_search_docs_release (${range})`);
+	});
+
+	it("gives no cursor in relevance order and refuses one", async () => {
+		seed();
+		expect(await search({ match: "wellspring", limit: 1 })).toMatchObject({ hasMore: true, nextCursor: null });
+		const refused = await callTool("search_docs", { match: "wellspring", cursor: "2026-01-01T00:00:00Z|ep-old" });
+		expect(refused.text.startsWith("HTTP 400")).toBe(true);
+	});
+
+	it.each(["no-separator", "|id", "2026-01-01T00:00:00Z|"])("refuses the cursor %s", async (cursor) => {
+		const result = await callTool("search_docs", { cursor });
+		expect(result.text.startsWith("HTTP 400")).toBe(true);
+	});
+
 	it("caps the response at 256 KiB, dropping rows from the end and saying so", async () => {
 		for (let i = 0; i < 10; i++) upsertSearchDoc(db, { id: `ep-${i}`, title: "é".repeat(30_000) });
 		const result = await callTool("search_docs", { limit: 50 });
@@ -247,7 +289,7 @@ describe("tool definitions", () => {
 	it("advertise the same filter, order and limit allow-lists as the search Worker", () => {
 		const tool = MCP_READ_TOOLS.find((t) => t.name === "search_docs")!;
 		const properties = tool.inputSchema.properties as any;
-		expect(Object.keys(properties)).toEqual(["filters", "match", "order", "limit"]);
+		expect(Object.keys(properties)).toEqual(["filters", "match", "order", "limit", "cursor"]);
 		expect(Object.keys(properties.filters.properties)).toEqual([...QUERY_DOCS_FILTERS]);
 		expect(properties.filters.additionalProperties).toBe(false);
 		expect(properties.order.enum).toEqual([...QUERY_DOCS_ORDERS]);

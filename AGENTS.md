@@ -35,6 +35,10 @@ Any new Worker secret for preview/staging **must** also be planned for productio
 - Parity check: `pwsh ./scripts/assert-secrets-example-parity.ps1`
 - Live production secrets go on top-level Worker **`api`** (`set-secrets-production.ps1` / `--env=`). Do **not** use `--env production` (that is `api-production`, not serving `api.cultpodcasts.com`).
 
+## Public metadata comes from search (HARD)
+
+Public metadata about films, TV shows and news, links included, comes from search. Do not add public routes or R2 side files that serve it outside search.
+
 ## CQRS (HARD)
 
 A command changes state and returns an acknowledgement (empty 202) or a command outcome. It does not return the resource read model. A query returns the read model and changes nothing.

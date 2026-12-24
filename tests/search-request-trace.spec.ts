@@ -146,6 +146,7 @@ describe("search Worker request tracing (Api #392)", () => {
 		const aborted = lines(warn, CALLER_ABORT_LOG);
 		expect(aborted).toHaveLength(1);
 		expect(aborted[0]).toMatchObject({ requestId: "ray-hang", route: "docs/search", colo: "FRA", phase: "batch", elapsedMs: 1500 });
+		expect(aborted[0].roundTrips).toEqual([{ name: "batch", attempt: 1, ms: 1500, pending: true }]);
 		// A missing completion line is the signal: nothing else was logged for this requestId.
 		expect(log).not.toHaveBeenCalled();
 		expect(error).not.toHaveBeenCalled();

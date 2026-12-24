@@ -46,8 +46,8 @@ async function signer(kid: string): Promise<Signer> {
 const base64url = (value: string | ArrayBuffer): string =>
 	Buffer.from(typeof value === "string" ? value : new Uint8Array(value)).toString("base64url");
 
-async function sign(key: Signer, claims: Record<string, unknown>): Promise<string> {
-	const data = `${base64url(JSON.stringify({ typ: "JWT", alg: "RS256", kid: key.kid }))}.${base64url(JSON.stringify(claims))}`;
+async function sign(key: Signer, claims: Record<string, unknown>, header: Record<string, unknown> = {}): Promise<string> {
+	const data = `${base64url(JSON.stringify({ typ: "JWT", alg: "RS256", kid: key.kid, ...header }))}.${base64url(JSON.stringify(claims))}`;
 	const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key.privateKey, new TextEncoder().encode(data));
 	return `${data}.${base64url(signature)}`;
 }
@@ -68,7 +68,11 @@ beforeAll(async () => {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
-function entraToken(overrides: Record<string, unknown> = {}, key: Signer = entraKey): Promise<string> {
+function entraToken(
+	overrides: Record<string, unknown> = {},
+	key: Signer = entraKey,
+	header: Record<string, unknown> = {}
+): Promise<string> {
 	return sign(key, {
 		iss: ENTRA_ISSUER,
 		aud: APP,
@@ -81,7 +85,7 @@ function entraToken(overrides: Record<string, unknown> = {}, key: Signer = entra
 		exp: nowSeconds() + 3600,
 		ver: "2.0",
 		...overrides
-	});
+	}, header);
 }
 
 function auth0Token(claims: Record<string, unknown>): Promise<string> {
@@ -232,9 +236,19 @@ describe.each(writerRoutes)("Entra writer on $method $path", (route) => {
 		["is from another client (azp)", { azp: "99999999-9999-9999-9999-999999999999" }],
 		["has no azp", { azp: undefined }],
 		["has expired", { exp: nowSeconds() - 3600 }],
+		["has no exp", { exp: undefined }],
 		["is not valid yet", { nbf: nowSeconds() + 3600 }]
 	])("is 401 when the token %s", async (_name, claims) => {
 		const result = await send(route, await entraToken(claims));
+		expect(result.response.status).toBe(401);
+		noWrites(result);
+	});
+
+	it.each([
+		["names an alg other than RS256", { alg: "RS384" }],
+		["has no kid", { kid: undefined }]
+	])("is 401 when the token header %s", async (_name, header) => {
+		const result = await send(route, await entraToken({}, entraKey, header));
 		expect(result.response.status).toBe(401);
 		noWrites(result);
 	});

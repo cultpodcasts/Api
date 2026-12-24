@@ -12,7 +12,8 @@ import { normalizeSeriesName } from "./series-norm";
  * - `GET /query/docs`: list or search documents. Every parameter is on an allow-list; anything else, or a
  *   repeated one, is 400. SQL text is fixed here and every caller value is a bound parameter (`match` goes
  *   through {@link toMatch}, so it is never FTS5 syntax). Returns `{ items, count, hasMore, truncated }`
- *   with only {@link QUERY_DOCS_ITEM_KEYS} per item, at most {@link QUERY_DOCS_MAX_RESPONSE_BYTES}.
+ *   with only {@link QUERY_DOCS_ITEM_KEYS} per item, at most {@link QUERY_DOCS_MAX_RESPONSE_BYTES}. In release
+ *   order `nextCursor` (`release|id` of the last item) asks for the next page as `cursor`.
  * - `GET /query/counts`: documents per kind.
  *
  * Both read through a D1 session (replica-eligible) and never write. Auth is the api Worker's
@@ -43,7 +44,7 @@ export const QUERY_DOCS_FILTERS = [
 	"releaseBefore"
 ] as const;
 type Filter = (typeof QUERY_DOCS_FILTERS)[number];
-const PARAMS: readonly string[] = [...QUERY_DOCS_FILTERS, "match", "order", "limit"];
+const PARAMS: readonly string[] = [...QUERY_DOCS_FILTERS, "match", "order", "limit", "cursor"];
 
 /** Response key -> `search_docs` column. The only columns this route can return. */
 const ITEM_COLUMNS = {
@@ -109,7 +110,20 @@ function filterClause(filter: Filter, value: string): { sql: string; binds: stri
 	}
 }
 
-type Query = { sql: string; binds: unknown[]; limit: number };
+type Query = { sql: string; binds: unknown[]; limit: number; keyset: boolean };
+
+/** Rows after the cursor's row, matching the release sort: `id` breaks ties, ascending when newest first. */
+function cursorClause(cursor: string, oldestFirst: boolean): { sql: string; binds: string[] } {
+	const at = cursor.indexOf("|");
+	if (at < 1 || at === cursor.length - 1) throw new SearchRequestError("cursor must be a previous page's nextCursor");
+	const release = cursor.slice(0, at);
+	const [later, idAfter] = oldestFirst ? [">", "<"] : ["<", ">"];
+	// The leading range on `release` lets SQLite seek to the cursor; an OR of two terms scans every earlier row.
+	return {
+		sql: `d.release ${later}= ? AND (d.release ${later} ? OR d.id ${idAfter} ?)`,
+		binds: [release, release, cursor.slice(at + 1)]
+	};
+}
 
 export function prepareDocsQuery(params: URLSearchParams): Query {
 	const values = new Map<string, string>();
@@ -159,6 +173,14 @@ export function prepareDocsQuery(params: URLSearchParams): Query {
 	}
 
 	const byRelevance = rank !== null && (order === undefined || order === "relevance");
+	const cursor = values.get("cursor");
+	if (cursor !== undefined) {
+		if (byRelevance) throw new SearchRequestError("cursor needs order release_desc or release_asc");
+		const clause = cursorClause(cursor, order === "release_asc");
+		where.push(clause.sql);
+		whereBinds.push(...clause.binds);
+	}
+
 	const orderSql = byRelevance
 		? rank!.order
 		: order === "release_asc"
@@ -172,17 +194,21 @@ export function prepareDocsQuery(params: URLSearchParams): Query {
 		sql: `SELECT ${select} FROM ${from} ${whereSql} ${orderSql} LIMIT ?`,
 		// One row past the page says whether there are more without a COUNT.
 		binds: [...(byRelevance ? rank!.binds : []), ...whereBinds, limit + 1],
-		limit
+		limit,
+		keyset: !byRelevance
 	};
 }
 
 /** Drops rows from the end until the serialised body is within the cap. */
-function cappedBody(rows: Record<string, unknown>[], limit: number) {
+function cappedBody(rows: Record<string, unknown>[], limit: number, keyset: boolean) {
 	const items = rows.slice(0, limit).map((row) => Object.fromEntries(QUERY_DOCS_ITEM_KEYS.map((key) => [key, row[key] ?? null])));
 	const encoder = new TextEncoder();
 	let truncated = false;
 	for (;;) {
-		const body = { items, count: items.length, hasMore: truncated || rows.length > limit, truncated };
+		const hasMore = truncated || rows.length > limit;
+		const last = items[items.length - 1];
+		const nextCursor = keyset && hasMore && last ? `${last.release}|${last.id}` : null;
+		const body = { items, count: items.length, hasMore, truncated, nextCursor };
 		if (encoder.encode(JSON.stringify(body)).length <= QUERY_DOCS_MAX_RESPONSE_BYTES) return body;
 		items.pop();
 		truncated = true;
@@ -199,7 +225,7 @@ export async function queryDocs(request: Request, env: SearchEnv): Promise<Respo
 	}
 	try {
 		const result = await readSession(env).prepare(query.sql).bind(...query.binds).all<Record<string, unknown>>();
-		return json(cappedBody(result.results, query.limit), 200);
+		return json(cappedBody(result.results, query.limit, query.keyset), 200);
 	} catch (e) {
 		return d1Unavailable(e, context);
 	}

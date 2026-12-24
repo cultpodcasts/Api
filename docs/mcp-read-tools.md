@@ -34,7 +34,7 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `lookup_episode_by_service_id` | `service` (`spotify`, `apple`, `youtube`), `id` | `GET /search/lookup/episode/{service}/{id}`: returns `{ id, kind, podcastAppleId }`. 404 when none, 409 with `ids` when more than one. |
 | `get_catalogue_item` | `kind` (`film`, `newsreport`), `id` | `GET /search/docs/{id}`: returns the search document; a kind mismatch is reported as not found. **TV shows are refused**: they are not in the search index. |
 | `get_podcast_episode` | `podcast` (name), `episodeId` | `GET /search/docs/{episodeId}?series={podcast}`. The podcast must be given by **name**; the search index holds no podcast ids. |
-| `search_docs` | `filters`, `match`, `order`, `limit` (all optional) | `GET /search/lookup/docs`: `{ items, count, hasMore, truncated }`. See below. |
+| `search_docs` | `filters`, `match`, `order`, `limit`, `cursor` (all optional) | `GET /search/lookup/docs`: `{ items, count, hasMore, truncated, nextCursor }`. See below. |
 | `get_counts` | none | `GET /search/lookup/counts`: `{ total, byKind }`, a fixed `GROUP BY kind`. |
 | `audit_recent` | `limit` (1 to 50, default 20) | `GET /mcp-audit/recent`: `{ calls, count }`, the newest audit rows (below), without IP address, Auth0 subject or deleted-record copies. 503 until the audit database is bound. |
 
@@ -52,7 +52,10 @@ fixed SQL with every value bound, and refuses an unknown or repeated parameter w
   (exclusive). Dates are `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`. All given filters must hold.
 - `match`: at most 512 characters, through the same sanitiser as site search (any word matches).
 - `order`: `relevance` (default with `match`, and needs it), `release_desc` (default without), `release_asc`.
-- `limit`: 1 to 50, default 20; a larger value is refused. There is no offset: page with `releaseBefore`.
+- `limit`: 1 to 50, default 20; a larger value is refused.
+- Paging: in a release order, repeat the same call with `cursor` set to the response's `nextCursor` (`release|id` of
+  the last item, so documents sharing a `release` are not skipped) until it is `null`. Relevance order (the default
+  with `match`) returns one page only and refuses `cursor`; give a release order to page through matches.
 - Item keys: `id`, `kind`, `title`, `seriesName`, `release`, `duration`, `lang`, `spotifyId`, `appleId`,
   `podcastAppleId`, `youtubeId`, `newsShowId`, `newsShowName`. No descriptions; use the get tools for a full document.
 - The body is at most 256 KiB: rows are dropped from the end and `truncated` is `true`.
@@ -70,7 +73,12 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), **once that
 database is bound**. Until then read tools run unrecorded. An audit failure never fails a read. Calls refused before the
 tool is reached (token, origin, rate limit on `/mcp`) are not recorded. Free-text arguments are stored as their length.
-Apply and refused rows are kept for ever, other rows 400 days.
+A value is stored as sent only when it matches the argument's declared type (and its allowed values or range);
+otherwise its type and length are stored. Argument names the tool does not declare are stored as `<unknown:n>`
+with the value left out. Apply and refused rows are kept for ever, other rows 400 days; read and dry-run rows
+refused by the rate limit are kept 400 days.
+Stored summaries are always valid JSON: a long one is shortened by structure and says so (`truncated`, with the
+original `count`).
 
 `src/mcpDryRun.ts` is the framework for the write tools' trial runs. No write tool is listed.
 
@@ -89,7 +97,8 @@ hero-curation prune on that Worker.
 ## Endpoint limits
 
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
-- A body declared larger than 64 KiB (`Content-Length`) is refused with `413` before it is parsed.
+- A body larger than 64 KiB is refused with `413` before it is parsed, whether or not `Content-Length` declares it.
+- A tool call with an argument the tool does not declare is refused.
 - A request to `/mcp` that carries an `Origin` header is refused with `403`, on every method and before the
   token is read (Api#364; the spec requires servers to validate `Origin`). The callers are non-browser
   clients (the M2M client and the connector sign-in), expected to send none, so no origin is allowed.
@@ -116,7 +125,8 @@ the Worker: no zone rule or Terraform apply. To change the limit, edit `simple` 
 - The count is approximate and kept separately in each Cloudflare location; it is not a global quota.
 - If the binding is missing or errors, the request is served and the failure logged (`mcp rate limit:`).
   The auth gate still applies. Refusals are logged with the same prefix.
-- Requests without a valid `read:mcp` M2M token are refused before the limiter and read nothing.
+- Requests that fail the read gate (M2M `read:mcp`, or the person sign-in above) are refused before the limiter and
+  read nothing.
 
 ## Lookup limits
 
