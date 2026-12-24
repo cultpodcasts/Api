@@ -118,6 +118,16 @@ describe("dry-run framework", () => {
 		expect(audit.rows()[0].args_summary).toContain('"reportIds":["a","b"]');
 	});
 
+	it("covers the whole plan in its hash, however deeply it is nested", async () => {
+		const hash = async (leaf: string) => {
+			let plan: unknown = leaf;
+			for (let i = 0; i < 40; i++) plan = { next: plan };
+			return JSON.parse((await dryRun(auditDb().db, args, m2m, { serialise: () => plan })).text).planHash;
+		};
+
+		expect(await hash("a")).not.toBe(await hash("b"));
+	});
+
 	it("de-duplicates the items before the cap", async () => {
 		const { preview, result } = await dryRun(auditDb().db, { ...args, reportIds: ["a", "a", " b "] });
 

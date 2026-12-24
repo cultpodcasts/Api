@@ -107,17 +107,20 @@ function summariseArgs(value: unknown, key: string, declared: McpDeclaredArgs, d
 		}));
 }
 
-/** JSON with object keys sorted, so equal values hash equally. */
-export function canonicalJson(value: unknown, depth = 0): string {
+/**
+ * JSON with object keys sorted, so equal values hash equally. `maxDepth` cuts off deeper values; without it the
+ * whole value is covered.
+ */
+export function canonicalJson(value: unknown, maxDepth = Number.POSITIVE_INFINITY, depth = 0): string {
 	if (value !== null && typeof value === "object") {
-		if (depth >= MAX_ARG_DEPTH) {
+		if (depth >= maxDepth) {
 			return JSON.stringify(TOO_DEEP);
 		}
 		if (Array.isArray(value)) {
-			return `[${value.map((item) => canonicalJson(item, depth + 1)).join(",")}]`;
+			return `[${value.map((item) => canonicalJson(item, maxDepth, depth + 1)).join(",")}]`;
 		}
 		const entries = Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
-		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v, depth + 1)}`).join(",")}}`;
+		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v, maxDepth, depth + 1)}`).join(",")}}`;
 	}
 	return JSON.stringify(value) ?? "null";
 }
@@ -175,7 +178,7 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 			entry.subject ?? null,
 			entry.tool,
 			entry.mode,
-			await sha256Hex(canonicalJson(hashed)),
+			await sha256Hex(canonicalJson(hashed, MAX_ARG_DEPTH)),
 			bounded(
 				redact(summariseArgs(entry.args, "", entry.declaredArgs ?? {})),
 				entry.mode === "read" ? MAX_READ_SUMMARY_CHARS : MAX_SUMMARY_CHARS
