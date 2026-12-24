@@ -139,6 +139,7 @@ import {
 	eliminationTermsResponseSchema,
 	xPostOrderResponseSchema,
 	xPostOrderUpdateRequestSchema,
+	podcastMergePreviewResponseSchema,
 	xPostQueueResponseSchema,
 	supportedLanguagesResponseSchema,
 	supportedLanguageAddRequestSchema,
@@ -276,6 +277,7 @@ import { publicGetEpisode } from "./publicGetEpisode";
 import { publishEpisode, publishPodcastEpisode } from "./publish";
 import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishCatalogue";
 import { publishHomepage } from "./publishHomepage";
+import { getPodcastMergePreview } from "./getPodcastMergePreview";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
 import { getXPostOrder, getXPostQueue, putXPostOrder } from "./xPostOrder";
@@ -1269,6 +1271,27 @@ export const GetPodcastKindTransferStatusRoute = createOpenApiRoute(getPodcastKi
         request: { params: idParam },
         responses: {
             200: { description: "Job status", ...contentJson(podcastKindTransferJobStatusResponseSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetPodcastMergePreviewRoute = createOpenApiRoute(getPodcastMergePreview, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Podcasts],
+        summary: "Preview merging one podcast into another (admin)",
+        description:
+            "Query (RPP #2036), a dry run: per source episode Move, Merge, Conflict or LeftBehind, and the settings that differ. Writes nothing.",
+        request: {
+            params: z.object({ targetId: z.string().uuid() }),
+            query: z.object({ sourceId: z.string().uuid().describe("The podcast that would be merged away.") })
+        },
+        responses: {
+            200: { description: "What the merge would do", ...contentJson(podcastMergePreviewResponseSchema) },
+            400: { description: "Bad `sourceId`, the same podcast, or a removed podcast", ...contentJson(errorSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses

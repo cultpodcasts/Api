@@ -1992,6 +1992,35 @@ export const submitUrlStagedResponseSchema = z.object({
 	})
 }).strict();
 
+/**
+ * Api.Dtos.PodcastMergePreviewResponse (RPP #2036 / #1921). Hand-written until the contracts package that exports it is
+ * adopted.
+ */
+export const podcastMergePreviewResponseSchema = z.object({
+	targetPodcastId: z.string().uuid(),
+	targetPodcastName: z.string(),
+	sourcePodcastId: z.string().uuid(),
+	sourcePodcastName: z.string(),
+	episodes: z.array(z.object({
+		episodeId: z.string().uuid(),
+		title: z.string(),
+		release: z.string().describe("UTC, ISO-8601 with `Z`."),
+		action: z.enum(["Move", "Merge", "Conflict", "LeftBehind"]),
+		reason: z.enum([
+			"Removed", "HeldForApproval", "SeveralMatches", "TargetRemoved", "TargetHeldForApproval",
+			"DifferentSpotifyId", "DifferentAppleId", "DifferentYouTubeId", "SameTargetAsAnother"
+		]).nullish().describe("Why a Conflict or LeftBehind."),
+		targetEpisodeId: z.string().uuid().nullish().describe("The matching target episode, when there is exactly one."),
+		targetTitle: z.string().nullish(),
+		hasPostState: z.boolean().describe("Carries social-post state that a merge must keep.")
+	})),
+	differences: z.array(z.object({
+		field: z.string(),
+		source: z.string().nullish(),
+		target: z.string().nullish()
+	})).describe("Podcast settings that differ.")
+});
+
 /** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
 export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 

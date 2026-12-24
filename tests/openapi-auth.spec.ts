@@ -373,6 +373,7 @@ const adminPaths = [
 	"get /elimination-terms",
 	"post /elimination-terms",
 	"delete /elimination-terms/{term}",
+	"get /podcast/{targetId}/merge-preview",
 	"get /x-post-order",
 	"get /x-post-queue",
 	"put /x-post-order",

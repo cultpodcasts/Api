@@ -34,6 +34,7 @@ import {
 	GetDiscoveryScheduleRoute,
 	GetEliminationTermsRoute,
 	GetXPostOrderRoute,
+	GetPodcastMergePreviewRoute,
 	GetXPostQueueRoute,
 	DeleteDiscoverySubmissionSubjectSuggestionRoute,
 	GetDiscoverySubmissionRoute,
@@ -249,6 +250,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/episodes/outgoing", GetOutgoingRoute);
 	add("get", "/episodes/awaiting-approval", GetAwaitingApprovalRoute);
 	add("get", "/podcast/:name", GetPodcastByNameRoute);
+	// Before /podcast/:name/:id, which would otherwise take "merge-preview" as an episode id.
+	add("get", "/podcast/:targetId/merge-preview", GetPodcastMergePreviewRoute);
 	add("get", "/podcast/:name/:id", GetPodcastByNameAndEpisodeIdRoute);
 	add("post", "/podcast/:id/kind", TransferPodcastKindRoute);
 	add("get", "/podcast/:id/kind", GetPodcastKindTransferStatusRoute);
