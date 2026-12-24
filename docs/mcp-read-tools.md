@@ -90,9 +90,8 @@ To turn the log on (Jon):
 3. On that branch: `npx wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`
 4. Merge.
 
-The 400-day purge runs from the Worker's scheduled handler. The top-level (production) `api` config in
-`wrangler.jsonc` declares no cron trigger, so it does not run there until one is added; adding one also starts the
-hero-curation prune on that Worker.
+The 400-day purge runs from the Worker's scheduled handler, on the 6-hourly cron that `wrangler.jsonc` declares for
+production `api` (the same schedule as the hero-curation prune). It does nothing until `mcpAuditDB` is bound.
 
 ## Endpoint limits
 
