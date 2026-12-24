@@ -168,3 +168,16 @@ export async function purgeMcpAudit(db: D1Database, workerVersion: string, now: 
 	}
 	return deleted;
 }
+
+/** Columns `audit_recent` shows. Not the caller's IP address or Auth0 subject, nor the copies of deleted records. */
+const RECENT_COLUMNS =
+	"id, ts, client_id, tool, mode, status, http_status, args_summary, reason, requested_by, approved_by, " +
+	"plan_hash, batch_id, result_summary, duration_ms, worker_version";
+
+export async function recentMcpAudit(db: D1Database, limit: number): Promise<Record<string, unknown>[]> {
+	const { results } = await db
+		.prepare(`SELECT ${RECENT_COLUMNS} FROM "mcp_audit" ORDER BY ts DESC, rowid DESC LIMIT ?`)
+		.bind(limit)
+		.all<Record<string, unknown>>();
+	return results;
+}
