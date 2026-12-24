@@ -11,6 +11,7 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// The table also has `promotedAt` (migrations/0002, Api#353), deliberately not a field here: see src/signedOutSubmissions.ts.
 model Submissions {
   id          Int       @id @default(autoincrement())
   url         String

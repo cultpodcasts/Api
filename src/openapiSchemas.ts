@@ -1976,6 +1976,26 @@ export const submitUrlStagedResponseSchema = z.object({
 	})
 }).strict();
 
+/** GET /signed-out-submissions (Api#353). Never carries the submitter's IP address, country or user agent. */
+export const signedOutSubmissionListResponseSchema = z.object({
+	submissions: z.array(z.object({
+		id: z.number().int().positive(),
+		url: z.string(),
+		createdAt: z.string().describe("UTC, ISO-8601 with `Z`.")
+	})),
+	hasMore: z.boolean().describe("More unpromoted rows exist: ask again with `before` set to the last `id`.")
+});
+
+/**
+ * POST /signed-out-submissions/{id}/promote (Api#353): Azure's command outcome (RPP #2019) passed through, or the
+ * Worker's own `AlreadyPromoted`.
+ */
+export const signedOutSubmissionPromoteOutcomeSchema = z.object({
+	outcome: z.enum(["Staged", "AlreadyStaged", "AlreadyInCatalogue", "AlreadyPromoted", "Rejected", "InProgress"]),
+	staged: submitUrlStagedResponseSchema.shape.staged.optional(),
+	message: z.string().optional()
+});
+
 /** POST /submit 409 `{ message }` when another subject's active staged item holds the link and the caller is `submit`-only. */
 export const submitUrlStagedConflictSchema = z.object({ message: z.string() });
 
@@ -3035,7 +3055,7 @@ export const stagedSubmissionSubmittedBySchema = z.object({
 export const stagedSubmissionSchema = z.object({
 	id: z.string().uuid(),
 	state: z.string().describe("Staged, AwaitingSupervisorReview, Committing, Committed or Discarded."),
-	source: z.string().describe("Website or Discovery."),
+	source: z.string().describe("Website, Discovery or SignedOutQueue (promoted from the signed-out queue, Api#353)."),
 	submittedUrl: z.string(),
 	normalisedUrls: z.array(z.string()),
 	etag: z.string().optional().describe(

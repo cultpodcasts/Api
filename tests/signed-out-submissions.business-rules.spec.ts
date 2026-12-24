@@ -1,0 +1,253 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { getSignedOutSubmissions, postSignedOutSubmissionPromote } from "../src/signedOutSubmissions";
+import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
+
+/** The signed-out queue promote (cultpodcasts/Api#353; RPP route POST StagedSubmissions/promote, RPP #2019). */
+
+const azurePromoteUrl = "https://functions.example/api/StagedSubmissions/promote";
+const root = join(__dirname, "..");
+
+/** A D1 look-alike over real SQLite, built from the repo's apiDB migrations, so the SQL actually runs. */
+function queueDb(options: { throughMigration?: string; failUpdates?: boolean } = {}) {
+	const sqlite = new DatabaseSync(":memory:");
+	const dir = join(root, "migrations");
+	for (const file of readdirSync(dir).sort()) {
+		if (options.throughMigration && file > options.throughMigration) continue;
+		sqlite.exec(readFileSync(join(dir, file), "utf8"));
+	}
+	const d1 = {
+		prepare(sql: string) {
+			let values: (string | number | null)[] = [];
+			const statement = {
+				bind(...bound: (string | number | null)[]) {
+					values = bound;
+					return statement;
+				},
+				async first<T>() {
+					return (sqlite.prepare(sql).get(...values) as T | undefined) ?? null;
+				},
+				async all<T>() {
+					return { results: sqlite.prepare(sql).all(...values) as T[] };
+				},
+				async run() {
+					if (options.failUpdates) throw new Error("D1_ERROR: update failed");
+					sqlite.prepare(sql).run(...values);
+					return { success: true };
+				}
+			};
+			return statement;
+		}
+	} as unknown as D1Database;
+	const add = (url: string, createdAt = "2026-12-20 10:11:12") => {
+		sqlite
+			.prepare('INSERT INTO "Submissions" (url, createdAt, ip_address, country, user_agent) VALUES (?, ?, ?, ?, ?)')
+			.run(url, createdAt, "203.0.113.9", "GB", "test-agent");
+		return Number((sqlite.prepare("SELECT last_insert_rowid() AS id").get() as { id: number }).id);
+	};
+	const promotedAt = (id: number) =>
+		(sqlite.prepare('SELECT promotedAt FROM "Submissions" WHERE id = ?').get(id) as { promotedAt: string | null }).promotedAt;
+	return { d1, add, promotedAt };
+}
+
+function stubAzure(status: number, body: unknown) {
+	const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+		new Response(body === null ? null : JSON.stringify(body), { status }));
+	vi.stubGlobal("fetch", fetchMock);
+	return fetchMock;
+}
+
+function promote(db: D1Database, id: string | number, permissions: string[] = ["curate"]) {
+	const app = appWithPermissions("/signed-out-submissions/:id/promote", "post", postSignedOutSubmissionPromote, permissions);
+	return app.request(`/signed-out-submissions/${id}/promote`, { method: "POST", headers: authJsonHeaders }, testEnv({ apiDB: db }));
+}
+
+function list(db: D1Database, query = "", permissions: string[] = ["curate"]) {
+	const app = appWithPermissions("/signed-out-submissions", "get", getSignedOutSubmissions, permissions);
+	return app.request(`/signed-out-submissions${query}`, { headers: authJsonHeaders }, testEnv({ apiDB: db }));
+}
+
+const staged = { outcome: "Staged", staged: { id: "550e8400-e29b-41d4-a716-446655440000", kind: "Episode", confidence: "High" } };
+const url = "https://open.spotify.com/episode/abc";
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("promoting a signed-out submission", () => {
+	it("sends only the row's url to Azure with the curator's token, passes the outcome through and marks the row", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		const fetchMock = stubAzure(200, staged);
+
+		const response = await promote(queue.d1, id);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual(staged);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(String(target)).toBe(azurePromoteUrl);
+		expect(init!.method).toBe("POST");
+		expect(JSON.parse(init!.body as string)).toEqual({ url });
+		expect((init!.headers as Record<string, string>).Authorization).toBe("Bearer test-token");
+		expect(JSON.stringify(init)).not.toMatch(/203\.0\.113\.9|test-agent/);
+		expect(queue.promotedAt(id)).not.toBeNull();
+	});
+
+	it.each(["AlreadyStaged", "AlreadyInCatalogue"])("marks the row on a 200 %s", async (outcome) => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(200, { outcome });
+
+		expect((await promote(queue.d1, id)).status).toBe(200);
+		expect(queue.promotedAt(id)).not.toBeNull();
+	});
+
+	it.each([
+		[422, { outcome: "Rejected", message: "BBC news links are not accepted" }],
+		[409, { outcome: "InProgress", message: "retry" }],
+		[404, null],
+		[400, { message: "bad" }],
+		[401, null],
+		[403, null]
+	])("forwards a %i and leaves the row unpromoted", async (status, body) => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(status, body);
+
+		const response = await promote(queue.d1, id);
+
+		expect(response.status).toBe(status);
+		if (body) expect(await response.json()).toEqual(body);
+		expect(queue.promotedAt(id)).toBeNull();
+	});
+
+	it.each([500, 502])("answers 500 to an upstream %i and leaves the row unpromoted", async (status) => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(status, { secret: "stack" });
+
+		const response = await promote(queue.d1, id);
+
+		expect(response.status).toBe(500);
+		expect(queue.promotedAt(id)).toBeNull();
+	});
+
+	it("leaves the row when a 200 carries no promoted outcome", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(200, { outcome: "Rejected" });
+
+		await promote(queue.d1, id);
+
+		expect(queue.promotedAt(id)).toBeNull();
+	});
+
+	it("does not call Azure again for a promoted row", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		const fetchMock = stubAzure(200, staged);
+		await promote(queue.d1, id);
+
+		const again = await promote(queue.d1, id);
+
+		expect(again.status).toBe(200);
+		expect(await again.json()).toEqual({ outcome: "AlreadyPromoted" });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("still answers the outcome when the row cannot be marked, so a retry can mark it", async () => {
+		const queue = queueDb({ failUpdates: true });
+		const id = queue.add(url);
+		stubAzure(200, staged);
+
+		const response = await promote(queue.d1, id);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual(staged);
+		expect(queue.promotedAt(id)).toBeNull();
+	});
+
+	it("is 404 for an unknown row and 400 for an id that is not a positive integer, without calling Azure", async () => {
+		const queue = queueDb();
+		const fetchMock = stubAzure(200, staged);
+
+		expect((await promote(queue.d1, 999)).status).toBe(404);
+		for (const bad of ["abc", "0", "-1", "1.5", "99999999999999999999"]) {
+			expect((await promote(queue.d1, bad)).status).toBe(400);
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("is 503 and calls nothing while the migration is not applied", async () => {
+		const queue = queueDb({ throughMigration: "0001_init.sql" });
+		const fetchMock = stubAzure(200, staged);
+
+		expect((await promote(queue.d1, 1)).status).toBe(503);
+		expect((await list(queue.d1)).status).toBe(503);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("needs curate: 403 without it and 401 unauthenticated, before the queue is read", async () => {
+		const unread = { prepare: vi.fn() } as unknown as D1Database;
+		const fetchMock = stubAzure(200, staged);
+
+		for (const permissions of [["submit"], ["supervise"], ["admin"], ["curate:supervised"]]) {
+			expect((await promote(unread, 1, permissions)).status).toBe(403);
+			expect((await list(unread, "", permissions)).status).toBe(403);
+		}
+		const anonymous = appWithAuthPayload("/signed-out-submissions/:id/promote", "post", postSignedOutSubmissionPromote, null);
+		const response = await anonymous.request(
+			"/signed-out-submissions/1/promote", { method: "POST" }, testEnv({ apiDB: unread }));
+		expect(response.status).toBe(401);
+		expect(unread.prepare).not.toHaveBeenCalled();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("listing the signed-out queue", () => {
+	it("lists unpromoted rows, newest first, with UTC dates and nothing about the submitter", async () => {
+		const queue = queueDb();
+		const first = queue.add("https://example.com/1");
+		const promoted = queue.add("https://example.com/2");
+		const last = queue.add("https://example.com/3", "2026-12-21T09:00:00.000+00:00");
+		stubAzure(200, staged);
+		await promote(queue.d1, promoted);
+
+		const response = await list(queue.d1);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toEqual({
+			submissions: [
+				{ id: last, url: "https://example.com/3", createdAt: "2026-12-21T09:00:00.000Z" },
+				{ id: first, url: "https://example.com/1", createdAt: "2026-12-20T10:11:12.000Z" }
+			],
+			hasMore: false
+		});
+	});
+
+	it("pages with limit and before", async () => {
+		const queue = queueDb();
+		const ids = [1, 2, 3].map((n) => queue.add(`https://example.com/${n}`));
+
+		const page = await (await list(queue.d1, "?limit=2")).json() as { submissions: { id: number }[]; hasMore: boolean };
+		const next = await (await list(queue.d1, `?limit=2&before=${ids[1]}`)).json() as typeof page;
+
+		expect(page.submissions.map((s) => s.id)).toEqual([ids[2], ids[1]]);
+		expect(page.hasMore).toBe(true);
+		expect(next.submissions.map((s) => s.id)).toEqual([ids[0]]);
+		expect(next.hasMore).toBe(false);
+	});
+
+	it.each(["?limit=0", "?limit=201", "?limit=x", "?before=0", "?before=x"])("refuses %s", async (query) => {
+		expect((await list(queueDb().d1, query)).status).toBe(400);
+	});
+});
+
+describe("signed-out submit while the migration is not applied", () => {
+	// Prisma returns every column in its model from a create, so a column it knows but D1 does not have breaks the submit.
+	it("keeps promotedAt out of the Prisma model", () => {
+		expect(readFileSync(join(root, "prisma", "schema.prisma"), "utf8")).not.toMatch(/^\s*promotedAt\b/m);
+	});
+});
