@@ -64,6 +64,27 @@ All of these routes need the same `read:mcp` M2M token as `/mcp` (or the person 
 and `youtube_id`; `0006_series_norm_youtube_alternate_index.sql` adds the `series_name_norm` column and a
 partial index on `youtube_alternates`). The curate-gated Azure proxies are not used.
 
+## Audit log (Api#412)
+
+Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), **once that
+database is bound**. Until then read tools run unrecorded. An audit failure never fails a read. Calls refused before the
+tool is reached (token, origin, rate limit on `/mcp`) are not recorded. Free-text arguments are stored as their length.
+Apply and refused rows are kept for ever, other rows 400 days.
+
+`src/mcpDryRun.ts` is the framework for the write tools' trial runs. No write tool is listed.
+
+To turn the log on (Jon):
+
+1. `npx wrangler d1 create cultpodcasts-mcp-audit`
+2. Add to the top-level `d1_databases` in `wrangler.jsonc`, with the id from step 1:
+   `{ "binding": "mcpAuditDB", "database_name": "cultpodcasts-mcp-audit", "database_id": "<id>", "migrations_dir": "migrations-mcp-audit" }`
+3. On that branch: `npx wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`
+4. Merge.
+
+The 400-day purge runs from the Worker's scheduled handler. The top-level (production) `api` config in
+`wrangler.jsonc` declares no cron trigger, so it does not run there until one is added; adding one also starts the
+hero-curation prune on that Worker.
+
 ## Endpoint limits
 
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
