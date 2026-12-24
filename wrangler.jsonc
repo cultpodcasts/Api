@@ -165,6 +165,13 @@
       ]
     }
   ],
+  // Hero-curation prune, and the MCP audit purge once mcpAuditDB is bound (Api#450). Matches the schedule
+  // already set on the `api` Worker in Cloudflare.
+  "triggers": {
+    "crons": [
+      "0 */6 * * *"
+    ]
+  },
   "env": {
     "preview": {
       // Explicit so Workers Builds name-check matches the api-preview service.
@@ -344,6 +351,10 @@
       }
     },
     "production": {
+      // `triggers` is inherited from the top level: keep this unused named env (api-production) unscheduled.
+      "triggers": {
+        "crons": []
+      },
       // Same KV→SQLite cutover as preview if this named env was ever deployed.
       // Default `npm run deploy` uses top-level migrations (v1–v3), not this block.
       "r2_buckets": [
