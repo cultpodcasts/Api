@@ -362,7 +362,7 @@ export const xPostOrderResponseSchema = z.object({
 		kind: xPostOrderKindSchema,
 		rank: z.number().int()
 	})),
-	updatedUtc: z.string().datetime().optional()
+	updatedUtc: z.string().datetime().nullable().optional()
 });
 
 /**
