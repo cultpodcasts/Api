@@ -259,14 +259,30 @@ describe("tool call records", () => {
 		expect(audit.rows()).toEqual([expect.objectContaining({ tool: name, status: "error" })]);
 	});
 
-	it("shortens nested values in the stored summary", async () => {
+	it("summarises a value of another type by its type and size", async () => {
 		const audit = auditDb();
 
 		await call(audit.db, "search_docs", { match: nested(20000) }, new Response("{}"));
 
 		expect(audit.rows()).toHaveLength(1);
-		expect(audit.rows()[0].args_summary).toContain("<nested>");
-		expect(audit.rows()[0].args_summary.length).toBeLessThan(100);
+		expect(audit.rows()[0].args_summary).toBe('{"match":"<array:1>"}');
+	});
+
+	it.each([
+		["a list for a string", "search_docs", { filters: { id: ["abc"] } }, { filters: { id: "<array:1>" } }],
+		["an object for a string", "get_catalogue_item", { id: { a: "abc" } }, { id: "<object>" }],
+		["a number for a string", "search_docs", { match: 12345 }, { match: "<number>" }],
+		["a value outside an enum", "search_docs", { order: "abc", filters: { kind: "abc" } }, { order: "<string:3>", filters: { kind: "<string:3>" } }],
+		["a list for an integer", "search_docs", { limit: ["abc"] }, { limit: "<array:1>" }],
+		["an integer outside its range", "audit_recent", { limit: 12345 }, { limit: "<number>" }],
+		["a list for an object", "search_docs", { filters: ["abc"] }, { filters: "<array:1>" }],
+		["matching values", "search_docs", { order: "release_asc", limit: 5, filters: { kind: "Film", id: "abc" } }, { order: "release_asc", limit: 5, filters: { kind: "Film", id: "abc" } }]
+	])("summarises each argument by its declared type: %s", async (_name, tool, input, stored) => {
+		const audit = auditDb();
+
+		await call(audit.db, tool, input, new Response("{}"));
+
+		expect(JSON.parse(audit.rows()[0].args_summary)).toEqual(stored);
 	});
 
 	it.each(["reportIds", "episodeIds"])("stores every id of %s at a write tool's cap", async (itemsKey) => {
@@ -291,14 +307,14 @@ describe("tool call records", () => {
 		const audit = auditDb();
 		const ids = Array.from({ length: 450 }, () => crypto.randomUUID());
 
-		await call(audit.db, "search_docs", { filters: { id: ids } }, new Response("{}"));
+		await call(audit.db, "search_docs", Object.fromEntries(ids.map((id) => [id, 1])), new Response("{}"));
 		await finishMcpAudit(audit.db, await startMcpAudit(audit.db, { ...caller, tool: "t", mode: "apply", args: {} }), {
 			status: "ok", durationMs: 1, resultSummary: { ids: Array.from({ length: 5000 }, () => ids[0]) }
 		});
 
 		const [read, apply] = audit.rows();
 		expect(read.args_summary.length).toBeLessThanOrEqual(4000);
-		expect(JSON.parse(read.args_summary).filters.id).toMatchObject({ truncated: true, count: 450 });
+		expect(JSON.parse(read.args_summary)).toMatchObject({ truncated: true, keys: 450 });
 		expect(apply.result_summary.length).toBeLessThanOrEqual(40_000);
 		expect(JSON.parse(apply.result_summary).ids).toMatchObject({ truncated: true, count: 5000 });
 	});
@@ -316,7 +332,7 @@ describe("tool call records", () => {
 		expect(JSON.parse(audit.rows()[0].args_summary)).toEqual({
 			"<unknown:1>": "<omitted>",
 			filters: { "<unknown:1>": "<omitted>", lang: "en" },
-			limit: { "<unknown:1>": "<omitted>" },
+			limit: "<object>",
 			"<unknown:2>": "<omitted>"
 		});
 	});

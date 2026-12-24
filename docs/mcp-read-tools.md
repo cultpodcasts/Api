@@ -73,8 +73,9 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), **once that
 database is bound**. Until then read tools run unrecorded. An audit failure never fails a read. Calls refused before the
 tool is reached (token, origin, rate limit on `/mcp`) are not recorded. Free-text arguments are stored as their length.
-Argument names the tool does not declare are stored as `<unknown:n>` with the value left out, and deeply nested
-values as a placeholder. Apply and refused rows are kept for ever, other rows 400 days; read and dry-run rows
+A value is stored as sent only when it matches the argument's declared type (and its allowed values or range);
+otherwise its type and length are stored. Argument names the tool does not declare are stored as `<unknown:n>`
+with the value left out. Apply and refused rows are kept for ever, other rows 400 days; read and dry-run rows
 refused by the rate limit are kept 400 days.
 Stored summaries are always valid JSON: a long one is shortened by structure and says so (`truncated`, with the
 original `count`).

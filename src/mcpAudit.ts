@@ -29,8 +29,18 @@ export type McpAuditStart = McpAuditCaller & {
 	batchId?: string;
 };
 
-/** Declared argument names; an object argument declares its own under `properties`, and `isId` marks ids. */
-export type McpDeclaredArgs = Readonly<Record<string, object>>;
+/** What an argument declares: its schema type, or `isId` for a list of ids. */
+export type McpDeclaredArg = {
+	type?: string;
+	enum?: readonly string[];
+	minimum?: number;
+	maximum?: number;
+	properties?: McpDeclaredArgs;
+	isId?: boolean;
+};
+
+/** Declared argument names and what each declares. */
+export type McpDeclaredArgs = Readonly<Record<string, McpDeclaredArg>>;
 
 export type McpAuditFinish = {
 	status: McpAuditStatus;
@@ -47,7 +57,7 @@ export const MCP_AUDIT_RETENTION_DAYS = 400;
 const MAX_READ_SUMMARY_CHARS = 4000;
 const MAX_SUMMARY_CHARS = 40_000;
 const MAX_SUMMARY_ARRAY = 500;
-/** Arguments nested deeper than this are stored and hashed as a placeholder. */
+/** Arguments nested deeper than this are hashed as a placeholder. */
 const MAX_ARG_DEPTH = 16;
 const TOO_DEEP = "<nested>";
 
@@ -82,29 +92,53 @@ export function redact(value: unknown): unknown {
 	return value;
 }
 
-function summariseArgs(value: unknown, key: string, declared: McpDeclaredArgs, depth = 0): unknown {
+function lengthOnly(value: unknown): string {
 	if (typeof value === "string") {
-		return PLAIN_ARGS.has(key) && /^[\w.:-]{1,64}$/.test(value) ? redactText(value) : `<string:${value.length}>`;
+		return `<string:${value.length}>`;
 	}
-	if (value === null || typeof value !== "object") {
-		return value;
+	return Array.isArray(value) ? `<array:${value.length}>` : `<${typeof value}>`;
+}
+
+function summariseId(value: unknown, key: string): string {
+	return typeof value === "string" && PLAIN_ARGS.has(key) && /^[\w.:-]{1,64}$/.test(value) ? redactText(value) : lengthOnly(value);
+}
+
+/** A value is stored as sent only when it matches what its argument declares; otherwise its type and length are. */
+function summariseArg(value: unknown, key: string, declared: McpDeclaredArg): unknown {
+	if (value === null) {
+		return null;
 	}
-	if (depth >= MAX_ARG_DEPTH) {
-		return TOO_DEEP;
-	}
-	if (Array.isArray(value)) {
-		const items = value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key, declared, depth + 1));
+	if (declared.isId) {
+		if (!Array.isArray(value)) {
+			return lengthOnly(value);
+		}
+		const items = value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseId(item, "ids"));
 		return value.length > MAX_SUMMARY_ARRAY ? { truncated: true, count: value.length, items } : items;
+	}
+	switch (declared.type) {
+		case "string":
+			return declared.enum && !declared.enum.includes(value as string) ? lengthOnly(value) : summariseId(value, key);
+		case "integer":
+			return Number.isInteger(value) && (value as number) >= declared.minimum! && (value as number) <= declared.maximum!
+				? value
+				: lengthOnly(value);
+		case "object":
+			return summariseArgs(value, declared.properties ?? {});
+		default:
+			return typeof value === "boolean" ? value : lengthOnly(value);
+	}
+}
+
+function summariseArgs(value: unknown, declared: McpDeclaredArgs): unknown {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return lengthOnly(value);
 	}
 	let unknown = 0;
 	return Object.fromEntries(
-		Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) => {
-			if (!Object.prototype.hasOwnProperty.call(declared, k)) {
-				return [`<unknown:${++unknown}>`, "<omitted>"];
-			}
-			const { properties, isId } = declared[k] as { properties?: McpDeclaredArgs; isId?: boolean };
-			return [k, summariseArgs(v, isId ? "ids" : k, properties ?? {}, depth + 1)];
-		}));
+		Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) =>
+			Object.prototype.hasOwnProperty.call(declared, k)
+				? [k, summariseArg(v, k, declared[k])]
+				: [`<unknown:${++unknown}>`, "<omitted>"]));
 }
 
 /**
@@ -180,7 +214,7 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 			entry.mode,
 			await sha256Hex(canonicalJson(hashed, MAX_ARG_DEPTH)),
 			bounded(
-				redact(summariseArgs(entry.args, "", entry.declaredArgs ?? {})),
+				redact(summariseArgs(entry.args ?? {}, entry.declaredArgs ?? {})),
 				entry.mode === "read" ? MAX_READ_SUMMARY_CHARS : MAX_SUMMARY_CHARS
 			),
 			entry.reason === undefined ? null : redactText(entry.reason),
