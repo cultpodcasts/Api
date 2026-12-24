@@ -3063,7 +3063,8 @@ export const searchDocsQueryParam = z.object({
 	releaseBefore: z.string().optional().describe("Before: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ."),
 	match: z.string().min(1).max(512).optional().describe("Full-text search, Azure simple syntax."),
 	order: z.enum(["relevance", "release_desc", "release_asc"]).optional().describe("`relevance` needs `match`."),
-	limit: z.string().optional().describe("1 to 50; default 20.")
+	limit: z.string().optional().describe("1 to 50; default 20."),
+	cursor: z.string().optional().describe("`nextCursor` of the previous page; release orders only.")
 });
 
 /** 200 of `GET /search/lookup/docs`: allow-listed columns only, at most 256 KiB. */
@@ -3087,7 +3088,8 @@ export const searchDocsQueryResponseSchema = z.object({
 	),
 	count: z.number().int().describe("Number of items returned."),
 	hasMore: z.boolean().describe("More documents match than were returned."),
-	truncated: z.boolean().describe("Rows were dropped to keep the body within 256 KiB.")
+	truncated: z.boolean().describe("Rows were dropped to keep the body within 256 KiB."),
+	nextCursor: z.string().nullable().optional().describe("Pass as `cursor` for the next page; null on the last page and in relevance order.")
 });
 
 /** 200 of `GET /search/lookup/counts`. */

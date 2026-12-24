@@ -259,6 +259,40 @@ describe("tool call records", () => {
 		expect(audit.rows()[0].args_summary.length).toBeLessThan(100);
 	});
 
+	it.each(["reportIds", "episodeIds"])("stores every id of %s at a write tool's cap", async (itemsKey) => {
+		const audit = auditDb();
+		const items = Array.from({ length: 500 }, () => crypto.randomUUID());
+
+		await dryRun(audit.db, { reason: "tidy up", requestedBy: "ticket", [itemsKey]: items }, m2m, { itemsKey, maxItems: 500 });
+
+		expect(JSON.parse(audit.rows()[0].args_summary)[itemsKey]).toEqual(items);
+	});
+
+	it("shortens a long list by structure and records its size", async () => {
+		const audit = auditDb();
+		const reportIds = Array.from({ length: 600 }, () => crypto.randomUUID());
+
+		await dryRun(audit.db, { reason: "tidy up", requestedBy: "ticket", reportIds });
+
+		expect(JSON.parse(audit.rows()[0].args_summary).reportIds).toEqual({ truncated: true, count: 600, items: reportIds.slice(0, 500) });
+	});
+
+	it("keeps a long read summary and result summary parsable", async () => {
+		const audit = auditDb();
+		const ids = Array.from({ length: 450 }, () => crypto.randomUUID());
+
+		await call(audit.db, "search_docs", { filters: { id: ids } }, new Response("{}"));
+		await finishMcpAudit(audit.db, await startMcpAudit(audit.db, { ...caller, tool: "t", mode: "apply", args: {} }), {
+			status: "ok", durationMs: 1, resultSummary: { ids: Array.from({ length: 5000 }, () => ids[0]) }
+		});
+
+		const [read, apply] = audit.rows();
+		expect(read.args_summary.length).toBeLessThanOrEqual(4000);
+		expect(JSON.parse(read.args_summary).filters.id).toMatchObject({ truncated: true, count: 450 });
+		expect(apply.result_summary.length).toBeLessThanOrEqual(40_000);
+		expect(JSON.parse(apply.result_summary).ids).toMatchObject({ truncated: true, count: 5000 });
+	});
+
 	it("stores only declared argument names", async () => {
 		const audit = auditDb();
 

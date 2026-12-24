@@ -29,7 +29,7 @@ export type McpAuditStart = McpAuditCaller & {
 	batchId?: string;
 };
 
-/** Declared argument names; an object argument declares its own under `properties`. */
+/** Declared argument names; an object argument declares its own under `properties`, and `isId` marks ids. */
 export type McpDeclaredArgs = Readonly<Record<string, object>>;
 
 export type McpAuditFinish = {
@@ -43,7 +43,9 @@ export type McpAuditFinish = {
 };
 
 export const MCP_AUDIT_RETENTION_DAYS = 400;
-const MAX_SUMMARY_CHARS = 4000;
+/** Longest stored summary. Write calls and results get more, so every id of a call at a write tool's cap is kept. */
+const MAX_READ_SUMMARY_CHARS = 4000;
+const MAX_SUMMARY_CHARS = 40_000;
 const MAX_SUMMARY_ARRAY = 500;
 /** Arguments nested deeper than this are stored and hashed as a placeholder. */
 const MAX_ARG_DEPTH = 16;
@@ -91,7 +93,8 @@ function summariseArgs(value: unknown, key: string, declared: McpDeclaredArgs, d
 		return TOO_DEEP;
 	}
 	if (Array.isArray(value)) {
-		return value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key, declared, depth + 1));
+		const items = value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key, declared, depth + 1));
+		return value.length > MAX_SUMMARY_ARRAY ? { truncated: true, count: value.length, items } : items;
 	}
 	let unknown = 0;
 	return Object.fromEntries(
@@ -99,8 +102,8 @@ function summariseArgs(value: unknown, key: string, declared: McpDeclaredArgs, d
 			if (!Object.prototype.hasOwnProperty.call(declared, k)) {
 				return [`<unknown:${++unknown}>`, "<omitted>"];
 			}
-			const nested = (declared[k] as { properties?: McpDeclaredArgs }).properties ?? {};
-			return [k, summariseArgs(v, k, nested, depth + 1)];
+			const { properties, isId } = declared[k] as { properties?: McpDeclaredArgs; isId?: boolean };
+			return [k, summariseArgs(v, isId ? "ids" : k, properties ?? {}, depth + 1)];
 		}));
 }
 
@@ -124,8 +127,36 @@ export async function sha256Hex(text: string): Promise<string> {
 	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function bounded(value: unknown): string {
-	return JSON.stringify(value ?? null).slice(0, MAX_SUMMARY_CHARS);
+/** A copy with lists, objects and strings cut to `keep` entries, each cut one saying so and its original size. */
+function shortened(value: unknown, keep: number): unknown {
+	if (typeof value === "string") {
+		return value.length > keep ? `${value.slice(0, keep)}<truncated:${value.length}>` : value;
+	}
+	if (Array.isArray(value)) {
+		const items = value.slice(0, keep).map((item) => shortened(item, keep));
+		return value.length > keep ? { truncated: true, count: value.length, items } : items;
+	}
+	if (value !== null && typeof value === "object") {
+		const entries = Object.entries(value);
+		const kept = Object.fromEntries(entries.slice(0, keep).map(([k, v]) => [k, shortened(v, keep)]));
+		return entries.length > keep ? { ...kept, truncated: true, keys: entries.length } : kept;
+	}
+	return value;
+}
+
+/** JSON of at most `maxChars` characters. It always parses: a long value is shortened by structure, never cut. */
+function bounded(value: unknown, maxChars: number): string {
+	const full = JSON.stringify(value ?? null);
+	if (full.length <= maxChars) {
+		return full;
+	}
+	for (let keep = MAX_SUMMARY_ARRAY; keep > 0; keep = Math.floor(keep / 2)) {
+		const json = JSON.stringify(shortened(value, keep));
+		if (json.length <= maxChars) {
+			return json;
+		}
+	}
+	return JSON.stringify({ truncated: true, chars: full.length });
 }
 
 /** Writes the `started` row and returns its id. Throws when it cannot: the caller decides whether to go on. */
@@ -145,7 +176,10 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 			entry.tool,
 			entry.mode,
 			await sha256Hex(canonicalJson(hashed)),
-			bounded(redact(summariseArgs(entry.args, "", entry.declaredArgs ?? {}))),
+			bounded(
+				redact(summariseArgs(entry.args, "", entry.declaredArgs ?? {})),
+				entry.mode === "read" ? MAX_READ_SUMMARY_CHARS : MAX_SUMMARY_CHARS
+			),
 			entry.reason === undefined ? null : redactText(entry.reason),
 			entry.requestedBy === undefined ? null : redactText(entry.requestedBy),
 			entry.approvedBy === undefined ? null : redactText(entry.approvedBy),
@@ -168,7 +202,7 @@ export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAud
 			outcome.status,
 			outcome.httpStatus ?? null,
 			outcome.planHash ?? null,
-			outcome.resultSummary === undefined ? null : bounded(redact(outcome.resultSummary)),
+			outcome.resultSummary === undefined ? null : bounded(redact(outcome.resultSummary), MAX_SUMMARY_CHARS),
 			outcome.deletedRecords === undefined ? null : JSON.stringify(outcome.deletedRecords),
 			outcome.durationMs,
 			id

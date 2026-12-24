@@ -83,7 +83,7 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 			tool: tool.name,
 			mode: args.apply === true ? "apply" : "dry-run",
 			args,
-			declaredArgs: { apply: {}, reason: {}, requestedBy: {}, [tool.itemsKey]: {} },
+			declaredArgs: { apply: {}, reason: {}, requestedBy: {}, [tool.itemsKey]: { isId: true } },
 			reason: text(args.reason),
 			requestedBy: text(args.requestedBy)
 		});
