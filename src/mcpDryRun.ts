@@ -83,6 +83,7 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 			tool: tool.name,
 			mode: args.apply === true ? "apply" : "dry-run",
 			args,
+			declaredArgs: { apply: {}, reason: {}, requestedBy: {}, [tool.itemsKey]: {} },
 			reason: text(args.reason),
 			requestedBy: text(args.requestedBy)
 		});
@@ -100,7 +101,7 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 
 	const items = validate(tool, args);
 	if (typeof items === "string") {
-		await finish({ status: "refused", resultSummary: { message: items } });
+		await finish({ status: "refused", resultSummary: { message: items.replace(/^(Unknown argument):.*/s, "$1") } });
 		return errorResult(items);
 	}
 	let plan: unknown;

@@ -233,6 +233,12 @@ function searchDocsRequest(input: Record<string, unknown>): ReadToolRequest {
 	return { ok: true, path: qs ? `/search/lookup/docs?${qs}` : "/search/lookup/docs" };
 }
 
+/** A refusal when `input` has an argument that is not in `allowed`. */
+function unknownArgument(input: Record<string, unknown>, allowed: readonly string[]): ReadToolRequest | undefined {
+	const unknown = Object.keys(input).find((key) => !allowed.includes(key));
+	return unknown === undefined ? undefined : { ok: false, message: `Unknown argument: ${unknown}` };
+}
+
 /** Maps a tool name and its arguments to the read route it uses. Pure: no I/O. */
 export function buildReadToolRequest(name: string, args: unknown): ReadToolRequest {
 	if (args == null || typeof args !== "object" || Array.isArray(args)) {
@@ -249,6 +255,10 @@ export function buildReadToolRequest(name: string, args: unknown): ReadToolReque
 				? { ok: true, path: "/search/lookup/counts" }
 				: { ok: false, message: "get_counts takes no arguments." };
 		case "lookup_episode_by_service_id": {
+			const refused = unknownArgument(input, ["service", "id"]);
+			if (refused) {
+				return refused;
+			}
 			const service = input.service;
 			const id = requiredString(input, "id");
 			if (typeof service !== "string" || !(LOOKUP_SERVICES as readonly string[]).includes(service)) {
@@ -260,6 +270,10 @@ export function buildReadToolRequest(name: string, args: unknown): ReadToolReque
 			return { ok: true, path: `/search/lookup/episode/${service}/${encodeURIComponent(id)}` };
 		}
 		case "get_catalogue_item": {
+			const refused = unknownArgument(input, ["kind", "id"]);
+			if (refused) {
+				return refused;
+			}
 			const kind = input.kind;
 			const id = requiredString(input, "id");
 			if (kind === "tvshow") {
@@ -278,6 +292,10 @@ export function buildReadToolRequest(name: string, args: unknown): ReadToolReque
 			};
 		}
 		case "get_podcast_episode": {
+			const refused = unknownArgument(input, ["podcast", "episodeId"]);
+			if (refused) {
+				return refused;
+			}
 			const podcast = requiredString(input, "podcast");
 			const episodeId = requiredString(input, "episodeId");
 			if (!podcast) {

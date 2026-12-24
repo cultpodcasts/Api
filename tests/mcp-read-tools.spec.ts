@@ -167,6 +167,31 @@ describe("POST /mcp protocol", () => {
 		expect(search.fetch).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		[64 * 1024, 200],
+		[64 * 1024 + 1, 413]
+	])("answers a streamed body of %i bytes and no Content-Length with %i", async (size, status) => {
+		const json = JSON.stringify(rpc("ping"));
+		const bytes = new TextEncoder().encode(json.padEnd(size, " "));
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				for (let at = 0; at < bytes.length; at += 4096) controller.enqueue(bytes.slice(at, at + 4096));
+				controller.close();
+			}
+		});
+		const req = new Request("https://api.test/mcp", {
+			method: "POST",
+			headers: { "content-type": "application/json", Authorization: bearer("m2m-read") },
+			body: stream,
+			duplex: "half"
+		} as RequestInit);
+		expect(req.headers.get("content-length")).toBeNull();
+
+		const resp = await worker.fetch(req, env(searchBinding(() => jsonResponse({}))));
+
+		expect(resp.status).toBe(status);
+	});
+
 	it("answers a body that is not JSON with 400 and a parse error", async () => {
 		const req = new Request("https://api.test/mcp", {
 			method: "POST",

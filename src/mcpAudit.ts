@@ -3,7 +3,8 @@
  * finished after it, so a crash part-way stays visible. The database is `mcpAuditDB`
  * (migrations-mcp-audit/); until it is bound, read tools run unrecorded and write tools refuse.
  *
- * Retention (D5): apply and refused rows are kept for ever, other rows 400 days. `purgeMcpAudit` holds the only DELETE.
+ * Retention (D5): apply and refused rows are kept for ever, other rows 400 days. A read or dry-run row refused by the
+ * rate limit (429) counts as an other row. `purgeMcpAudit` holds the only DELETE.
  */
 
 export type McpAuditMode = "read" | "dry-run" | "apply";
@@ -20,11 +21,16 @@ export type McpAuditStart = McpAuditCaller & {
 	tool: string;
 	mode: McpAuditMode;
 	args: unknown;
+	/** The tool's `inputSchema.properties`. Argument names outside it are not stored. */
+	declaredArgs?: McpDeclaredArgs;
 	reason?: string;
 	requestedBy?: string;
 	approvedBy?: string;
 	batchId?: string;
 };
+
+/** Declared argument names; an object argument declares its own under `properties`. */
+export type McpDeclaredArgs = Readonly<Record<string, object>>;
 
 export type McpAuditFinish = {
 	status: McpAuditStatus;
@@ -39,6 +45,9 @@ export type McpAuditFinish = {
 export const MCP_AUDIT_RETENTION_DAYS = 400;
 const MAX_SUMMARY_CHARS = 4000;
 const MAX_SUMMARY_ARRAY = 500;
+/** Arguments nested deeper than this are stored and hashed as a placeholder. */
+const MAX_ARG_DEPTH = 16;
+const TOO_DEEP = "<nested>";
 
 const SECRET_KEY = /secret|token|password|authorization|connection_?string|api_?key|account_?key|^key$/i;
 const SECRET_TEXT: readonly RegExp[] = [
@@ -71,28 +80,41 @@ export function redact(value: unknown): unknown {
 	return value;
 }
 
-function summariseArgs(value: unknown, key: string): unknown {
+function summariseArgs(value: unknown, key: string, declared: McpDeclaredArgs, depth = 0): unknown {
 	if (typeof value === "string") {
 		return PLAIN_ARGS.has(key) && /^[\w.:-]{1,64}$/.test(value) ? redactText(value) : `<string:${value.length}>`;
 	}
+	if (value === null || typeof value !== "object") {
+		return value;
+	}
+	if (depth >= MAX_ARG_DEPTH) {
+		return TOO_DEEP;
+	}
 	if (Array.isArray(value)) {
-		return value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key));
+		return value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key, declared, depth + 1));
 	}
-	if (value !== null && typeof value === "object") {
-		return Object.fromEntries(
-			Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) => [k, summariseArgs(v, k)]));
-	}
-	return value;
+	let unknown = 0;
+	return Object.fromEntries(
+		Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) => {
+			if (!Object.prototype.hasOwnProperty.call(declared, k)) {
+				return [`<unknown:${++unknown}>`, "<omitted>"];
+			}
+			const nested = (declared[k] as { properties?: McpDeclaredArgs }).properties ?? {};
+			return [k, summariseArgs(v, k, nested, depth + 1)];
+		}));
 }
 
 /** JSON with object keys sorted, so equal values hash equally. */
-export function canonicalJson(value: unknown): string {
-	if (Array.isArray(value)) {
-		return `[${value.map(canonicalJson).join(",")}]`;
-	}
+export function canonicalJson(value: unknown, depth = 0): string {
 	if (value !== null && typeof value === "object") {
+		if (depth >= MAX_ARG_DEPTH) {
+			return JSON.stringify(TOO_DEEP);
+		}
+		if (Array.isArray(value)) {
+			return `[${value.map((item) => canonicalJson(item, depth + 1)).join(",")}]`;
+		}
 		const entries = Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
-		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v, depth + 1)}`).join(",")}}`;
 	}
 	return JSON.stringify(value) ?? "null";
 }
@@ -123,7 +145,7 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 			entry.tool,
 			entry.mode,
 			await sha256Hex(canonicalJson(hashed)),
-			bounded(summariseArgs(entry.args, "")),
+			bounded(redact(summariseArgs(entry.args, "", entry.declaredArgs ?? {}))),
 			entry.reason === undefined ? null : redactText(entry.reason),
 			entry.requestedBy === undefined ? null : redactText(entry.requestedBy),
 			entry.approvedBy === undefined ? null : redactText(entry.approvedBy),
@@ -158,7 +180,7 @@ export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAud
 export async function purgeMcpAudit(db: D1Database, workerVersion: string, now: Date = new Date()): Promise<number> {
 	const before = new Date(now.getTime() - MCP_AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
 	const result = await db
-		.prepare('DELETE FROM "mcp_audit" WHERE ts < ? AND mode <> \'apply\' AND status <> \'refused\'')
+		.prepare('DELETE FROM "mcp_audit" WHERE ts < ? AND mode <> \'apply\' AND (status <> \'refused\' OR http_status = 429)')
 		.bind(before)
 		.run();
 	const deleted = result.meta?.changes ?? 0;

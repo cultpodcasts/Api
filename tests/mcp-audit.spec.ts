@@ -230,3 +230,78 @@ describe("audit rows", () => {
 		expect(readdirSync(join(root, "migrations")).filter((f) => f.includes("audit"))).toEqual([]);
 	});
 });
+
+describe("tool call records", () => {
+	const nested = (levels: number): unknown => JSON.parse(`${"[".repeat(levels)}${"]".repeat(levels)}`);
+
+	it.each([
+		["lookup_episode_by_service_id", { service: "spotify", id: "abc" }],
+		["get_catalogue_item", { kind: "film", id: "abc" }],
+		["get_podcast_episode", { podcast: "p", episodeId: "abc" }],
+		["get_counts", {}]
+	])("handles %s with an argument it does not declare", async (name, valid) => {
+		const audit = auditDb();
+
+		const { result, dispatch } = await call(audit.db, name, { ...valid, extra: nested(20000) }, new Response("{}"));
+
+		expect(result.isError).toBe(true);
+		expect(dispatch).not.toHaveBeenCalled();
+		expect(audit.rows()).toEqual([expect.objectContaining({ tool: name, status: "error" })]);
+	});
+
+	it("shortens nested values in the stored summary", async () => {
+		const audit = auditDb();
+
+		await call(audit.db, "search_docs", { match: nested(20000) }, new Response("{}"));
+
+		expect(audit.rows()).toHaveLength(1);
+		expect(audit.rows()[0].args_summary).toContain("<nested>");
+		expect(audit.rows()[0].args_summary.length).toBeLessThan(100);
+	});
+
+	it("stores only declared argument names", async () => {
+		const audit = auditDb();
+
+		await call(audit.db, "search_docs", {
+			"some chosen words": "value",
+			filters: { "other words": [1, 2], lang: "en" },
+			limit: { "more words": 1 },
+			constructor: 1
+		}, new Response("{}"));
+
+		expect(JSON.parse(audit.rows()[0].args_summary)).toEqual({
+			"<unknown:1>": "<omitted>",
+			filters: { "<unknown:1>": "<omitted>", lang: "en" },
+			limit: { "<unknown:1>": "<omitted>" },
+			"<unknown:2>": "<omitted>"
+		});
+	});
+
+	it("redacts secret-shaped values in the argument summary", async () => {
+		const audit = auditDb();
+
+		await call(audit.db, "search_docs", { filters: { id: "eyJa.eyJb.sig" } }, new Response("{}"));
+
+		expect(audit.rows()[0].args_summary).toBe('{"filters":{"id":"[redacted]"}}');
+	});
+
+	it("does not copy an undeclared argument name into a dry run's record", async () => {
+		const audit = auditDb();
+
+		await dryRun(audit.db, { ...args, "some chosen words": true });
+
+		expect(`${audit.rows()[0].args_summary}${audit.rows()[0].result_summary}`).not.toContain("chosen");
+	});
+
+	it("expires rate-limited rows after 400 days and keeps other refusals", async () => {
+		const audit = auditDb();
+		for (const status of [429, 403]) {
+			await call(audit.db, "get_counts", {}, new Response("no", { status }));
+		}
+		for (const row of audit.rows()) audit.age(row.id, "2025-01-01T00:00:00.000Z");
+
+		expect(await purgeMcpAudit(audit.db, "0.0.0", new Date("2026-12-24T00:00:00Z"))).toBe(1);
+
+		expect(audit.rows().filter((r) => r.tool === "get_counts").map((r) => r.http_status)).toEqual([403]);
+	});
+});

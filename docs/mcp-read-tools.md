@@ -70,7 +70,9 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), **once that
 database is bound**. Until then read tools run unrecorded. An audit failure never fails a read. Calls refused before the
 tool is reached (token, origin, rate limit on `/mcp`) are not recorded. Free-text arguments are stored as their length.
-Apply and refused rows are kept for ever, other rows 400 days.
+Argument names the tool does not declare are stored as `<unknown:n>` with the value left out, and deeply nested
+values as a placeholder. Apply and refused rows are kept for ever, other rows 400 days; read and dry-run rows
+refused by the rate limit are kept 400 days.
 
 `src/mcpDryRun.ts` is the framework for the write tools' trial runs. No write tool is listed.
 
@@ -89,7 +91,8 @@ hero-curation prune on that Worker.
 ## Endpoint limits
 
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
-- A body declared larger than 64 KiB (`Content-Length`) is refused with `413` before it is parsed.
+- A body larger than 64 KiB is refused with `413` before it is parsed, whether or not `Content-Length` declares it.
+- A tool call with an argument the tool does not declare is refused.
 - A request to `/mcp` that carries an `Origin` header is refused with `403`, on every method and before the
   token is read (Api#364; the spec requires servers to validate `Origin`). The callers are non-browser
   clients (the M2M client and the connector sign-in), expected to send none, so no origin is allowed.
