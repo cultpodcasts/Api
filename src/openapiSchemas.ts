@@ -426,6 +426,14 @@ export const languageTitleCasingRulesResponseSchema = z.object({
 	isDefault: z.boolean()
 });
 
+/** GET /mcp-lookups/known-terms/{language} (cultpodcasts/Api#455): the known terms only. */
+export const mcpKnownTermsLanguageParam = z.object({ language: z.enum(["*", "en"]) });
+export const mcpKnownTermsResponseSchema = z.object({
+	language: z.string(),
+	knownTerms: z.array(knownTermSchema),
+	isDefault: z.boolean()
+});
+
 const heroEpisodeIdList = z.array(z.string().uuid()).min(1);
 
 /**

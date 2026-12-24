@@ -33,6 +33,8 @@ import {
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
 	GetEliminationTermsRoute,
+	McpEliminationTermsRoute,
+	McpKnownTermsRoute,
 	GetXPostOrderRoute,
 	GetXPostQueueRoute,
 	DeleteDiscoverySubmissionSubjectSuggestionRoute,
@@ -223,6 +225,8 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/search/docs/:id", SearchDocByIdRoute);
 	add("get", "/search/lookup/docs", SearchQueryDocsRoute);
 	add("get", "/search/lookup/counts", SearchCountsRoute);
+	add("get", "/mcp-lookups/elimination-terms", McpEliminationTermsRoute);
+	add("get", "/mcp-lookups/known-terms/:language", McpKnownTermsRoute);
 	add("get", "/search/admin/rebuild", SearchAdminRebuildStatusRoute);
 	add("post", "/search/admin/rebuild/:action", SearchAdminRebuildRoute);
 	add("get", "/submit/lookup", SubmitLookupRoute);
