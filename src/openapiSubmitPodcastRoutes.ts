@@ -47,7 +47,8 @@ export const SubmitRoute = createOpenApiRoute(submit, {
 		description:
 			"With `X-Submit-Staging: 1` (RPP #1813, `submitStaging:Enabled`) a `submit` or `curate` caller stages the link and gets `200 { staged: { id, kind, confidence } }`. " +
 			"A `submit`-only caller whose link another submitter has staged gets 409 `{ message }` (no id) in place of the ambiguous-name id array; every 409 body is forwarded unchanged. " +
-			"Without the header the Worker behaves exactly as before.",
+			"Without the header the Worker behaves exactly as before. " +
+			"A supervised curator (`curate:supervised`) is refused with 400 `{ rejected, message }` when the submit would write to the catalogue without review, including every submit while staging is off (RPP #2021).",
 		request: { headers: submitStagingHeader, body: jsonBody(submitUrlRequestSchema) },
 		responses: {
 			200: {

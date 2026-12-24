@@ -34,6 +34,11 @@ export type OpenApiAuth = {
 	 * identity that carries this app role (cultpodcasts/RedditPodcastPoster#1918, entraWriterAuth.ts).
 	 */
 	entraRole?: EntraWriterRole;
+	/**
+	 * With `entraRole`: also accept a person's Azure CLI token carrying that role
+	 * (cultpodcasts/RedditPodcastPoster#2023).
+	 */
+	entraConsole?: boolean;
 };
 
 export type { OpenApiAuthAnnotation };
@@ -68,6 +73,8 @@ export const searchIndexWriteAuth: OpenApiAuth = {
 };
 /** `GET` and `POST /hero-curation/episodes`, the hero routes the Functions call: `curate`, or their Entra role. */
 export const heroEpisodesWriterAuth: OpenApiAuth = { anyOf: ["curate"], entraRole: ENTRA_HERO_CURATION_WRITE_ROLE };
+/** `POST /hero-curation/episodes` only: the above, or a developer's console token with the same role (RPP #2023). */
+export const heroEpisodesAppendAuth: OpenApiAuth = { ...heroEpisodesWriterAuth, entraConsole: true };
 /** Read-only MCP tools' lookups (cultpodcasts/Api#359, #416): an M2M client with read:mcp or a person with use:mcp (mcpReadAccess.ts). */
 export const mcpReadAuth: OpenApiAuth = { anyOf: ["read:mcp", "use:mcp"] };
 export const signedInAuth: OpenApiAuth = {};
@@ -124,7 +131,7 @@ function applyOpenApiAuth(schema: OpenAPIRouteSchema, auth: OpenApiAuth | boolea
 			? "Only the JWT `permissions` array is checked. A `scope` value alone is not accepted."
 			: "The permission is read from the JWT `permissions` array or the space-delimited `scope` claim. ID-token roles are not checked.";
 	const entraNote = requirement.entraRole
-		? ` A Microsoft Entra ID app token from the Azure Functions' managed identity with app role \`${requirement.entraRole}\` is accepted instead when the Worker's Entra settings are configured (an invalid one is 401, one without the role is 403).`
+		? ` A Microsoft Entra ID app token from the Azure Functions' managed identity with app role \`${requirement.entraRole}\` is accepted instead when the Worker's Entra settings are configured (an invalid one is 401, one without the role is 403).${requirement.entraConsole ? " So is a developer's Azure CLI token with scope `access_as_user` and that role, when `entraConsoleClientId` is also set." : ""}`
 		: "";
 	const note =
 		anyOf.length === 0
@@ -201,7 +208,9 @@ export function createOpenApiRoute(handler: RouteHandler, options: RouteFactoryO
 
 		async handle(c: any): Promise<Response> {
 			if (typeof options.auth === "object" && options.auth.entraRole) {
-				const entra = await authenticateEntraWriter(c, options.auth.entraRole);
+				const entra = await authenticateEntraWriter(c, options.auth.entraRole, {
+					allowConsole: options.auth.entraConsole
+				});
 				if (entra instanceof Response) return entra;
 				if (entra === "accepted") return handler(c);
 			}
