@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The six tools below |
+| `tools/list` | The eight tools below |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -36,10 +36,22 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `get_podcast_episode` | `podcast` (name), `episodeId` | `GET /search/docs/{episodeId}?series={podcast}`. The podcast must be given by **name**; the search index holds no podcast ids. |
 | `search_docs` | `filters`, `match`, `order`, `limit`, `cursor` (all optional) | `GET /search/lookup/docs`: `{ items, count, hasMore, truncated, nextCursor }`. See below. |
 | `get_counts` | none | `GET /search/lookup/counts`: `{ total, byKind }`, a fixed `GROUP BY kind`. |
+| `get_elimination_terms` | none | `GET /mcp-lookups/elimination-terms`: `{ terms }`, from Azure. See below. |
+| `get_known_terms` | `language` (`*`, `en`) | `GET /mcp-lookups/known-terms/{language}`: `{ language, knownTerms, isDefault }`, from Azure. See below. |
 | `audit_recent` | `limit` (1 to 50, default 20) | `GET /mcp-audit/recent`: `{ calls, count }`, the newest audit rows (below), without IP address, Auth0 subject or deleted-record copies. 503 until the audit database is bound. |
 
 Tool results are text content with the route's JSON body. HTTP errors come back as `isError: true` with
 `HTTP <status>: <body>`.
+
+## Term tools (Api#455, slice of #420)
+
+The terms are not in the search index, so these two routes proxy Azure (`GET elimination-terms` and
+`GET title-casing-rules/{language}`) with the caller's own token. Callers and rate limit are those of the other
+read tools. Azure must accept the two MCP callers on those GETs (an RPP change, named in Api#455); until it is
+deployed the tools return Azure's refusal.
+
+`get_known_terms` reads the `*` and `en` title-casing documents, which are what the indexer uses, and returns only
+their known terms.
 
 ## `search_docs` (Api#442)
 

@@ -56,6 +56,7 @@ import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutS
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
+import { getMcpEliminationTerms, getMcpKnownTerms } from "./mcpTermsLookups";
 import { addBookmark } from "./addBookmark";
 import { createPerson } from "./createPerson";
 import { createSubject } from "./createSubject";
@@ -231,6 +232,8 @@ import {
 	searchRebuildStatusSchema,
 	searchAdminInventoryQuerySchema,
 	searchDocSchema,
+	mcpKnownTermsLanguageParam,
+	mcpKnownTermsResponseSchema,
 	searchDocsQueryParam,
 	searchDocsQueryResponseSchema,
 	searchCountsResponseSchema,
@@ -2968,6 +2971,46 @@ export const SearchCountsRoute = createOpenApiRoute(searchQueryCounts, {
 		responses: {
 			200: { description: "Total and per-kind counts", ...contentJson(searchCountsResponseSchema) },
 			...mcpReadRouteErrors,
+			...authResponses
+		}
+	}
+});
+
+const mcpTermsErrors = {
+	429: { description: "MCP read rate limit" }
+};
+
+export const McpEliminationTermsRoute = createOpenApiRoute(getMcpEliminationTerms, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "Elimination terms for MCP callers (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#455); the route behind the `get_elimination_terms` MCP tool. Same callers as " +
+			"`GET /search/docs/{id}`. Proxies Azure `GET elimination-terms` with the caller's token; Azure's refusal is relayed.",
+		responses: {
+			200: { description: "The terms", ...contentJson(eliminationTermsResponseSchema) },
+			...mcpTermsErrors,
+			...authResponses
+		}
+	}
+});
+
+export const McpKnownTermsRoute = createOpenApiRoute(getMcpKnownTerms, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Search],
+		summary: "Known terms for MCP callers (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#455); the route behind the `get_known_terms` MCP tool. Returns only the known terms " +
+			"of the `*` or `en` title-casing document. Azure's refusal is relayed.",
+		request: { params: mcpKnownTermsLanguageParam },
+		responses: {
+			200: { description: "The known terms", ...contentJson(mcpKnownTermsResponseSchema) },
+			400: { description: "Language is not * or en" },
+			404: { description: "No rules for that language" },
+			502: { description: "Unexpected upstream body" },
+			...mcpTermsErrors,
 			...authResponses
 		}
 	}

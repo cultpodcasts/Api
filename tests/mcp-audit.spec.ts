@@ -195,7 +195,8 @@ describe("dry-run framework", () => {
 
 	it("is not listed by /mcp: every listed tool is a read tool", () => {
 		expect(MCP_READ_TOOLS.map((t) => t.name).sort()).toEqual([
-			"audit_recent", "get_catalogue_item", "get_counts", "get_podcast_episode", "lookup_episode_by_service_id", "search_docs"
+			"audit_recent", "get_catalogue_item", "get_counts", "get_elimination_terms", "get_known_terms", "get_podcast_episode",
+			"lookup_episode_by_service_id", "search_docs"
 		]);
 	});
 });
