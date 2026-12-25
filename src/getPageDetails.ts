@@ -57,9 +57,21 @@ function searchHitToPlatformSource(episode: Record<string, unknown>): OgPlatform
 }
 
 /**
+ * The year to show for a news report dated only by year (`releaseYearOnly`, cultpodcasts/RedditPodcastPoster#2024):
+ * its `release` is 1 January of that year, which must not be shown as a date. Undefined for a full date.
+ */
+function yearOnlyRelease(searchHit?: Record<string, unknown>): string | undefined {
+	if (searchHit?.releaseYearOnly !== true || typeof searchHit.release !== "string") {
+		return undefined;
+	}
+	return /^(\d{4})-/.exec(searchHit.release)?.[1];
+}
+
+/**
  * Page-details from a shortener KV record (never rewritten). RPP #1500: when the live search hit says a curator
  * removed the image (`-`), the stored KV art is stale, so no share image is returned (site default) — read-only,
- * the KV record is left as it is.
+ * the KV record is left as it is. Likewise a hit marked year only shows the year, whatever date the record holds
+ * (Api#479).
  */
 export function pageDetailsFromKv(
 	podcastName: string,
@@ -77,19 +89,20 @@ export function pageDetailsFromKv(
 		},
 		searchHit ? searchHitToPlatformSource(searchHit) : undefined
 	);
+	const releaseDate = yearOnlyRelease(searchHit) ?? meta.releaseDate;
 	const image = share?.image
 		? buildBrandedOgImageUrl(requestUrl, share.image, share.imageAspect, {
 				title: meta.episodeTitle,
 				podcast: podcastName,
 				duration: formatOgDuration(meta.duration),
-				date: formatOgReleaseDate(meta.releaseDate),
+				date: formatOgReleaseDate(releaseDate),
 				platforms: platforms || undefined
 			})
 		: undefined;
 	return {
 		description: podcastName,
 		title: `${meta.episodeTitle} | ${podcastName}`,
-		releaseDate: meta.releaseDate,
+		releaseDate,
 		duration: meta.duration,
 		image,
 		imageAspect: imageRemoved ? undefined : share?.imageAspect ?? meta.imageAspect
@@ -312,9 +325,10 @@ async function getEpisodePageDetails(
 			const releaseRaw = typeof episode.release === "string" ? episode.release : "";
 			const dateComponents = releaseRaw.split("T")[0].split("-");
 			const releaseDate =
-				dateComponents.length === 3
+				yearOnlyRelease(episode) ??
+				(dateComponents.length === 3
 					? `${dateComponents[2]}/${dateComponents[1]}/${dateComponents[0]}`
-					: releaseRaw;
+					: releaseRaw);
 			const storage = toShareImageStorage(episode as SearchEpisodeImageFields);
 			const fromSearch = searchHitToPlatformSource(episode);
 			const platforms = serializeOgPlatforms(
