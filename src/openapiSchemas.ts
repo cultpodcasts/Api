@@ -1789,7 +1789,7 @@ export const filmCreateResponseSchema = z.object({
 	retryable: z
 		.boolean()
 		.optional()
-		.describe("True on a 409 whose cause is transient (the redirect store could not be read; nothing was written): re-send shortly. Omitted otherwise."),
+		.describe("True on a 409 or 503 whose cause is transient (409: the redirect store could not be read; 503: TMDB could not be read). Nothing was written: re-send shortly. Omitted otherwise."),
 	redirectKey: z
 		.string()
 		.optional()

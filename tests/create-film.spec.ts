@@ -132,6 +132,30 @@ describe("create film", () => {
 		expect(await resp.json()).toEqual(body);
 	});
 
+	it("passes the retryable 503 of an unreadable TMDB through with its body (Api#480)", async () => {
+		const unavailable = { error: "TMDB could not be read, so nothing was created: send the request again shortly", retryable: true };
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(unavailable), { status: 503 })));
+
+		const resp = await post(appWithCurate(), JSON.stringify({ imdbId: "tt0123456" }));
+
+		expect(resp.status).toBe(503);
+		expect(resp.headers.get("Content-Type")).toContain("application/json");
+		expect(await resp.json()).toEqual(unavailable);
+		expect(filmCreateResponseSchema.parse(unavailable).retryable).toBe(true);
+	});
+
+	it.each(["<html>Service Unavailable</html>", "", JSON.stringify({ error: "down", retryable: false })])(
+		"keeps a 503 that is not a retryable refusal as the Worker 500: %s",
+		async (body) => {
+			vi.stubGlobal("fetch", vi.fn(async () => new Response(body, { status: 503 })));
+
+			const resp = await post(appWithCurate(), JSON.stringify({ imdbId: "tt0123456" }));
+
+			expect(resp.status).toBe(500);
+			expect(await resp.json()).toEqual({ error: "Error" });
+		}
+	);
+
 	it("returns 400 for a malformed body without calling Azure", async () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
@@ -200,6 +224,17 @@ describe("create film schemas and route registration", () => {
 		expect(() => filmCreateResponseSchema.parse({ filmId: "not-a-guid" })).toThrow();
 	});
 
+	it("documents IMDb-only creation, the retryable 503 and what a 404 means (Api#480)", () => {
+		const description = CreateFilmRoute.openApiSchema.description ?? "";
+		const responses = CreateFilmRoute.openApiSchema.responses as Record<number, { description: string }>;
+
+		expect(description).toContain("an `imdbId` sent alone that TMDB does not have");
+		expect(responses[404].description).toContain("IMDb");
+		expect(responses[400].description).toContain("not a film");
+		expect(responses[503].description).toContain("retryable: true");
+		expect(responses[503].description).toContain("nothing written");
+	});
+
 	it("registers openapi.post /film with documented schemas for every outcome", () => {
 		const registered = registerOpenApiRoutes({
 			get: () => undefined,
@@ -218,7 +253,7 @@ describe("create film schemas and route registration", () => {
 		const schemaOf = (status: number) => (responses[status] as JsonContent | undefined)?.content?.["application/json"]?.schema;
 
 		expect(request?.body?.content?.["application/json"]?.schema).toBe(filmCreateRequestSchema);
-		for (const status of [200, 202, 409, 500]) {
+		for (const status of [200, 202, 409, 500, 503]) {
 			expect(schemaOf(status), `status ${status}`).toBe(filmCreateResponseSchema);
 		}
 		for (const status of [400, 404]) {
