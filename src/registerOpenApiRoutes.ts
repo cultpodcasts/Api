@@ -32,6 +32,7 @@ import {
 	GetDiscoveryInfoRoute,
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
+	GetEliminationTermMatchesRoute,
 	GetEliminationTermsRoute,
 	GetXPostOrderRoute,
 	GetPodcastMergePreviewRoute,
@@ -339,6 +340,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("put", "/discovery-schedule", PutDiscoveryScheduleRoute);
 	add("get", "/elimination-terms", GetEliminationTermsRoute);
 	add("post", "/elimination-terms", PostEliminationTermsRoute);
+	add("get", "/elimination-terms/:term/matches", GetEliminationTermMatchesRoute);
 	add("delete", "/elimination-terms/:term", DeleteEliminationTermsRoute);
 	add("get", "/x-post-order", GetXPostOrderRoute);
 	add("get", "/x-post-queue", GetXPostQueueRoute);
