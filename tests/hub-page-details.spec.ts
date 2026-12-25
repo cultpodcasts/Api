@@ -450,13 +450,13 @@ describe("GET /pagedetails/news/{outlet}/{second}: show hub vs desk item (RPP #1
 	});
 
 	it("treats a catalogue short id second segment as a desk item too", async () => {
-		const shortId = "ABEiM0RVRneImaq7zN3u_w";
+		const shortId = "MyIRAFVEd0aImaq7zN3u-w"; // GuidService.toBase64(guid)
 		const guid = "00112233-4455-4677-8899-aabbccddeeff";
 		expect(isCatalogueIdSegment(shortId)).toBe(true);
-		const { bodies } = stubCatalogue({ reports: [deskReport(shortId)] });
+		const { bodies } = stubCatalogue({ reports: [deskReport(guid)] });
 		const resp = await app().request(nested("BBC News", shortId), {}, env());
 		expect(resp.status).toBe(200);
-		expect(bodies[0].filter).toBe(`(seriesName eq 'BBC News') and (id eq '${shortId}')`);
+		expect(bodies[0].filter).toBe(`(seriesName eq 'BBC News') and (id eq '${guid}')`);
 		expect(isCatalogueIdSegment(guid)).toBe(true);
 	});
 
@@ -676,12 +676,66 @@ describe("page details: require a well-formed id", () => {
 			new GuidService().toCatalogueShortId(episodeUuid, "NewsReport")
 		];
 		for (const id of ids) {
-			const { bodies } = stubSearch(() => hit(id));
+			// A short id is looked up by the GUID it encodes; a GUID is looked up in lower case.
+			const lookedUp = id.length === 36 ? id.toLowerCase() : episodeUuid;
+			const { bodies } = stubSearch(() => hit(lookedUp));
 			const resp = await app().request(`/pagedetails/Show/${id}`, {}, env());
 			expect(resp.status, id).toBe(200);
-			expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Show') and (id eq '${id}')`]);
+			expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Show') and (id eq '${lookedUp}')`]);
 			vi.unstubAllGlobals();
 		}
+	});
+
+	const shortIds = () => [
+		new GuidService().toBase64(episodeUuid),
+		new GuidService().toCatalogueShortId(episodeUuid, "Film"),
+		new GuidService().toCatalogueShortId(episodeUuid, "TvShowEpisode"),
+		new GuidService().toCatalogueShortId(episodeUuid, "NewsReport")
+	];
+
+	/** A KV double that keeps what was stored, so both the key and the link value can be read. */
+	function linkStore() {
+		const puts: [string, string][] = [];
+		const e = env();
+		e.shortner = {
+			getWithMetadata: async () => ({ value: null, metadata: null }),
+			put: async (key: string, value: string) => {
+				puts.push([key, value]);
+			}
+		} as unknown as KVNamespace;
+		return { e, puts };
+	}
+
+	it("stores the link under the GUID's key, pointing at the GUID, on the plain route", async () => {
+		for (const id of [episodeUuid, ...shortIds()]) {
+			stubSearch(() => hit());
+			const { e, puts } = linkStore();
+			const resp = await app().request(`/pagedetails/My%20Show%20(UK)/${id}`, {}, e);
+			expect(resp.status, id).toBe(200);
+			expect(puts, id).toEqual([
+				[new GuidService().toBase64(episodeUuid), `My%20Show%20%28UK%29/${episodeUuid}`]
+			]);
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it("resolves a short id on a nested news item route too", async () => {
+		const id = new GuidService().toCatalogueShortId(episodeUuid, "NewsReport");
+		const { bodies } = stubSearch(() => hit());
+		const { e, puts } = linkStore();
+		const resp = await app().request(`/pagedetails/news/Outlet/${id}`, {}, e);
+		expect(resp.status).toBe(200);
+		expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Outlet') and (id eq '${episodeUuid}')`]);
+		expect(puts).toEqual([[new GuidService().toBase64(episodeUuid), `Outlet/${episodeUuid}`]]);
+	});
+
+	it("looks up and stores an upper-case requested id in lower case, as live search matches the id", async () => {
+		const { bodies } = stubSearch(() => hit(episodeUuid));
+		const { e, puts } = linkStore();
+		const resp = await app().request(`/pagedetails/Show/${episodeUuid.toUpperCase()}`, {}, e);
+		expect(resp.status).toBe(200);
+		expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Show') and (id eq '${episodeUuid}')`]);
+		expect(puts).toEqual([[new GuidService().toBase64(episodeUuid), `Show/${episodeUuid}`]]);
 	});
 
 	it("stores a link only when the item found has the requested id", async () => {
