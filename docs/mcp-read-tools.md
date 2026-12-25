@@ -93,6 +93,8 @@ Stored summaries are always valid JSON: a long one is shortened by structure and
 original `count`).
 
 `src/mcpDryRun.ts` is the framework for the write tools' trial runs. No write tool is listed.
+A preview answering 401, 403 or 429 is recorded `refused` (401 and 403 are then kept; 429 follows the rate-limit rule
+above); any other failure is recorded `error`.
 
 To turn the log on (Jon):
 
