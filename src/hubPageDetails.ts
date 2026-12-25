@@ -1,3 +1,4 @@
+import { odata } from "./odataTag";
 import { ActionContext } from "./ActionContext";
 import { buildBrandedOgImageUrl, resolveShareImageAspect, resolveShareImageAbsoluteUrl, type SearchEpisodeImageFields } from "./episodeShareImage";
 import { GuidService } from "./guid-service";
@@ -75,9 +76,11 @@ export function catalogueHubPageDetailsTarget(
 
 /** OData filters for an org / TV hub: seriesName first, podcastName when the live index lacks seriesName. */
 export function hubPageDetailsFilters(hub: CatalogueHub, name: string): readonly [string, string] {
-	const escaped = name.replaceAll("'", "''");
-	const kind = `contentKind eq '${hubContentKind[hub]}'`;
-	return [`(seriesName eq '${escaped}') and (${kind})`, `(podcastName eq '${escaped}') and (${kind})`];
+	const kind = hubContentKind[hub];
+	return [
+		odata`(seriesName eq ${name}) and (contentKind eq ${kind})`,
+		odata`(podcastName eq ${name}) and (contentKind eq ${kind})`
+	];
 }
 
 /**
@@ -85,7 +88,7 @@ export function hubPageDetailsFilters(hub: CatalogueHub, name: string): readonly
  * (which stays the owning organisation on a show's reports).
  */
 export function newsShowHubFilter(newsShowId: string): string {
-	return `(newsShowId eq '${newsShowId.replaceAll("'", "''")}') and (contentKind eq '${hubContentKind.news}')`;
+	return odata`(newsShowId eq ${newsShowId}) and (contentKind eq ${hubContentKind.news})`;
 }
 
 /**
@@ -201,13 +204,16 @@ export async function resolveNewsShow(
 	if (!words || wanted.length === 0 || !organisation.trim()) {
 		return { outcome: "none" };
 	}
-	const escapedOrganisation = organisation.replaceAll("'", "''");
 	const lookup = (organisationField: "seriesName" | "podcastName") =>
 		postSearch(c, {
 			search: words,
 			searchFields: "newsShowName",
 			searchMode: "any",
-			filter: `(contentKind eq '${hubContentKind.news}') and (newsShowId ne null) and (${organisationField} eq '${escapedOrganisation}')`,
+			// Two templates: the tag quotes every value put into it, so a field name cannot be one.
+			filter:
+				organisationField === "seriesName"
+					? odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`
+					: odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (podcastName eq ${organisation})`,
 			select: "newsShowId,newsShowName",
 			skip: "0",
 			top: 100
