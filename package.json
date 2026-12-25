@@ -35,7 +35,6 @@
     "wrangler": "^4.146.0"
   },
   "dependencies": {
-    "@azure/search-documents": "^13.1.0",
     "@cfworker/jwt": "^4.0.6",
     "@cloudflare/puppeteer": "^1.4.0",
     "@cultpodcasts/contracts": "^0.3.4",
