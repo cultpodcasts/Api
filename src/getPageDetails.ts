@@ -252,7 +252,8 @@ async function getEpisodePageDetails(
 		return c.text("No item found", 400);
 	}
 	// Search, the link key and the stored link all use the GUID: a short id is only another spelling of it.
-	const episodeId = new GuidService().parseCatalogueShortId(requestedId)?.id ?? requestedId;
+	// Lower case, because search matches the id exactly.
+	const episodeId = (new GuidService().parseCatalogueShortId(requestedId)?.id ?? requestedId).toLowerCase();
 
 	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
 	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, podcastName, episodeId));

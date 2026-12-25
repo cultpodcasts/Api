@@ -676,8 +676,8 @@ describe("page details: require a well-formed id", () => {
 			new GuidService().toCatalogueShortId(episodeUuid, "NewsReport")
 		];
 		for (const id of ids) {
-			// A short id is looked up by the GUID it encodes; a GUID is used as given.
-			const lookedUp = id.length === 36 ? id : episodeUuid;
+			// A short id is looked up by the GUID it encodes; a GUID is looked up in lower case.
+			const lookedUp = id.length === 36 ? id.toLowerCase() : episodeUuid;
 			const { bodies } = stubSearch(() => hit(lookedUp));
 			const resp = await app().request(`/pagedetails/Show/${id}`, {}, env());
 			expect(resp.status, id).toBe(200);
@@ -729,13 +729,13 @@ describe("page details: require a well-formed id", () => {
 		expect(puts).toEqual([[new GuidService().toBase64(episodeUuid), `Outlet/${episodeUuid}`]]);
 	});
 
-	it("matches the found item's id to an upper-case requested id, under the same link key", async () => {
-		const upper = episodeUuid.toUpperCase();
-		stubSearch(() => hit(episodeUuid));
+	it("looks up and stores an upper-case requested id in lower case, as live search matches the id", async () => {
+		const { bodies } = stubSearch(() => hit(episodeUuid));
 		const { e, puts } = linkStore();
-		const resp = await app().request(`/pagedetails/Show/${upper}`, {}, e);
+		const resp = await app().request(`/pagedetails/Show/${episodeUuid.toUpperCase()}`, {}, e);
 		expect(resp.status).toBe(200);
-		expect(puts).toEqual([[new GuidService().toBase64(episodeUuid), `Show/${upper}`]]);
+		expect(bodies.map((b) => b.filter)).toEqual([`(seriesName eq 'Show') and (id eq '${episodeUuid}')`]);
+		expect(puts).toEqual([[new GuidService().toBase64(episodeUuid), `Show/${episodeUuid}`]]);
 	});
 
 	it("stores a link only when the item found has the requested id", async () => {
