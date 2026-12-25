@@ -11,7 +11,8 @@ import { isPermittedForAzureProxy, proxyToAzure } from "./proxyToAzure";
  * `submitStaging:Enabled` flag (off: 404). The Worker sends only the row's `url`, and marks the row on a 200.
  * The submitter's IP address, country and user agent never leave D1.
  *
- * `promotedAt` (migrations/0002) is read and written with plain SQL, not Prisma: see that migration.
+ * `promotedAt` (migrations/0002) and `dismissedAt` (migrations/0003) are read and written with plain SQL, not Prisma:
+ * see those migrations.
  */
 
 export const signedOutQueuePermission = "curate";
@@ -44,7 +45,7 @@ function utcIso(value: string | number): string {
 	return Number.isNaN(date.getTime()) ? value : date.toISOString();
 }
 
-/** D1 failed (including `promotedAt` not yet migrated): nothing was sent anywhere, so the caller may retry. */
+/** D1 failed (including a column not yet migrated): nothing was sent anywhere, so the caller may retry. */
 function queueUnavailable(c: Auth0ActionContext, event: string): Response {
 	const logCollector = new LogCollector();
 	logCollector.collectRequest(c);
@@ -53,7 +54,33 @@ function queueUnavailable(c: Auth0ActionContext, event: string): Response {
 	return c.json({ error: "The submission queue is unavailable" }, 503);
 }
 
-/** Query: the rows not yet promoted, newest first. */
+type QueueRow = { id: number; url: string; createdAt: string | number };
+
+/**
+ * One page of the queue without dismissed rows. Until migrations/0003 is applied there is no `dismissedAt` column, so
+ * nothing can have been dismissed and every unpromoted row is listed. Only that error falls back.
+ */
+async function queuedRows(db: D1Database, before: number | null, limit: number): Promise<QueueRow[]> {
+	const page = async (filter: string) =>
+		(
+			await db
+				.prepare(
+					`SELECT id, url, createdAt FROM "Submissions" WHERE promotedAt IS NULL${filter} AND (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2`
+				)
+				.bind(before, limit)
+				.all<QueueRow>()
+		).results;
+	try {
+		return await page(" AND dismissedAt IS NULL");
+	} catch (error) {
+		if (!/no such column: dismissedAt/i.test(String(error))) {
+			throw error;
+		}
+		return page("");
+	}
+}
+
+/** Query: the rows not yet promoted or dismissed, newest first. */
 export async function getSignedOutSubmissions(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["GET", "OPTIONS"], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
@@ -71,14 +98,9 @@ export async function getSignedOutSubmissions(c: Auth0ActionContext): Promise<Re
 	if (before === undefined) {
 		return c.json({ error: "before must be a submission id" }, 400);
 	}
-	let rows: { id: number; url: string; createdAt: string | number }[];
+	let rows: QueueRow[];
 	try {
-		({ results: rows } = await c.env.apiDB
-			.prepare(
-				'SELECT id, url, createdAt FROM "Submissions" WHERE promotedAt IS NULL AND (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2'
-			)
-			.bind(before, limit + 1)
-			.all<{ id: number; url: string; createdAt: string | number }>());
+		rows = await queuedRows(c.env.apiDB, before, limit + 1);
 	} catch {
 		return queueUnavailable(c, "signed_out_queue.list_failed");
 	}
@@ -153,4 +175,30 @@ export async function postSignedOutSubmissionPromote(c: Auth0ActionContext): Pro
 		}
 	}
 	return response;
+}
+
+/** Command: hide a queued row from the list. The row is kept, and the first dismissal time stands. */
+export async function postSignedOutSubmissionDismiss(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
+	const refused = refusal(c);
+	if (refused) {
+		return refused;
+	}
+	const id = positiveInteger(c.req.param("id") ?? "");
+	if (id === undefined) {
+		return c.json({ error: "id must be a submission id" }, 400);
+	}
+	try {
+		const row = await c.env.apiDB.prepare('SELECT id FROM "Submissions" WHERE id = ?1').bind(id).first();
+		if (!row) {
+			return c.json({ error: "Unknown submission" }, 404);
+		}
+		await c.env.apiDB
+			.prepare('UPDATE "Submissions" SET dismissedAt = CURRENT_TIMESTAMP WHERE id = ?1 AND dismissedAt IS NULL')
+			.bind(id)
+			.run();
+	} catch {
+		return queueUnavailable(c, "signed_out_queue.dismiss_failed");
+	}
+	return c.body(null, 202);
 }

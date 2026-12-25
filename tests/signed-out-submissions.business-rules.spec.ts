@@ -2,7 +2,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getSignedOutSubmissions, postSignedOutSubmissionPromote } from "../src/signedOutSubmissions";
+import {
+	getSignedOutSubmissions,
+	postSignedOutSubmissionDismiss,
+	postSignedOutSubmissionPromote
+} from "../src/signedOutSubmissions";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
 /** The signed-out queue promote (cultpodcasts/Api#353; RPP route POST StagedSubmissions/promote, RPP #2019). */
@@ -49,7 +53,8 @@ function queueDb(options: { throughMigration?: string; failUpdates?: boolean } =
 	};
 	const promotedAt = (id: number) =>
 		(sqlite.prepare('SELECT promotedAt FROM "Submissions" WHERE id = ?').get(id) as { promotedAt: string | null }).promotedAt;
-	return { d1, add, promotedAt };
+	const row = (id: number) => sqlite.prepare('SELECT * FROM "Submissions" WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+	return { d1, add, promotedAt, row };
 }
 
 function stubAzure(status: number, body: unknown) {
@@ -68,6 +73,14 @@ function list(db: D1Database, query = "", permissions: string[] = ["curate"]) {
 	const app = appWithPermissions("/signed-out-submissions", "get", getSignedOutSubmissions, permissions);
 	return app.request(`/signed-out-submissions${query}`, { headers: authJsonHeaders }, testEnv({ apiDB: db }));
 }
+
+function dismiss(db: D1Database, id: string | number, permissions: string[] = ["curate"]) {
+	const app = appWithPermissions("/signed-out-submissions/:id/dismiss", "post", postSignedOutSubmissionDismiss, permissions);
+	return app.request(`/signed-out-submissions/${id}/dismiss`, { method: "POST", headers: authJsonHeaders }, testEnv({ apiDB: db }));
+}
+
+const listedIds = async (db: D1Database) =>
+	((await (await list(db)).json()) as { submissions: { id: number }[] }).submissions.map((s) => s.id);
 
 const staged = { outcome: "Staged", staged: { id: "550e8400-e29b-41d4-a716-446655440000", kind: "Episode", confidence: "High" } };
 const url = "https://open.spotify.com/episode/abc";
@@ -245,9 +258,104 @@ describe("listing the signed-out queue", () => {
 	});
 });
 
+describe("dismissing a signed-out submission (Api#488)", () => {
+	const beforeDismiss = "0002_submissions_promoted_at.sql";
+
+	it("answers an empty 202, hides the row from the list and keeps it, without calling Azure", async () => {
+		const queue = queueDb();
+		const kept = queue.add("https://example.com/1");
+		const dismissed = queue.add("https://example.com/2");
+		const fetchMock = stubAzure(200, staged);
+
+		const response = await dismiss(queue.d1, dismissed);
+
+		expect(response.status).toBe(202);
+		expect(await response.text()).toBe("");
+		expect(await listedIds(queue.d1)).toEqual([kept]);
+		expect(queue.row(dismissed)).toMatchObject({ url: "https://example.com/2", promotedAt: null });
+		expect(queue.row(dismissed)!.dismissedAt).not.toBeNull();
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("is idempotent and keeps the first dismissal time", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		await dismiss(queue.d1, id);
+		const first = queue.row(id)!.dismissedAt;
+
+		expect((await dismiss(queue.d1, id)).status).toBe(202);
+		expect(queue.row(id)!.dismissedAt).toBe(first);
+	});
+
+	it("pages over the rows that are left", async () => {
+		const queue = queueDb();
+		const ids = [1, 2, 3].map((n) => queue.add(`https://example.com/${n}`));
+		await dismiss(queue.d1, ids[1]);
+
+		const page = (await (await list(queue.d1, "?limit=2")).json()) as { submissions: { id: number }[]; hasMore: boolean };
+
+		expect(page.submissions.map((s) => s.id)).toEqual([ids[2], ids[0]]);
+		expect(page.hasMore).toBe(false);
+	});
+
+	it("is 404 for an unknown row and 400 for an id that is not a positive integer", async () => {
+		const queue = queueDb();
+
+		expect((await dismiss(queue.d1, 999)).status).toBe(404);
+		for (const bad of ["abc", "0", "-1", "1.5"]) {
+			expect((await dismiss(queue.d1, bad)).status).toBe(400);
+		}
+	});
+
+	it("needs curate: 403 without it and 401 unauthenticated, before the queue is read", async () => {
+		const unread = { prepare: vi.fn() } as unknown as D1Database;
+
+		for (const permissions of [["submit"], ["admin"], ["curate:supervised"]]) {
+			expect((await dismiss(unread, 1, permissions)).status).toBe(403);
+		}
+		const anonymous = appWithAuthPayload("/signed-out-submissions/:id/dismiss", "post", postSignedOutSubmissionDismiss, null);
+		const response = await anonymous.request("/signed-out-submissions/1/dismiss", { method: "POST" }, testEnv({ apiDB: unread }));
+		expect(response.status).toBe(401);
+		expect(unread.prepare).not.toHaveBeenCalled();
+	});
+
+	it("still lists and promotes before the dismiss migration is applied, and dismiss is 503", async () => {
+		const queue = queueDb({ throughMigration: beforeDismiss });
+		const id = queue.add(url);
+		stubAzure(200, { outcome: "Rejected" });
+
+		expect(await listedIds(queue.d1)).toEqual([id]);
+		expect((await promote(queue.d1, id)).status).toBe(200);
+		expect((await dismiss(queue.d1, id)).status).toBe(503);
+		expect(await listedIds(queue.d1)).toEqual([id]);
+	});
+
+	it("does not fall back to the unfiltered list on any other database error", async () => {
+		const prepare = vi.fn(() => {
+			const statement = {
+				bind: () => statement,
+				all: async () => {
+					throw new Error("D1_ERROR: database is overloaded");
+				}
+			};
+			return statement;
+		});
+
+		expect((await list({ prepare } as unknown as D1Database)).status).toBe(503);
+		expect(prepare).toHaveBeenCalledTimes(1);
+	});
+
+	it("is 503 when the row cannot be updated", async () => {
+		const queue = queueDb({ failUpdates: true });
+		const id = queue.add(url);
+
+		expect((await dismiss(queue.d1, id)).status).toBe(503);
+	});
+});
+
 describe("signed-out submit while the migration is not applied", () => {
 	// Prisma returns every column in its model from a create, so a column it knows but D1 does not have breaks the submit.
 	it("keeps promotedAt out of the Prisma model", () => {
-		expect(readFileSync(join(root, "prisma", "schema.prisma"), "utf8")).not.toMatch(/^\s*promotedAt\b/m);
+		expect(readFileSync(join(root, "prisma", "schema.prisma"), "utf8")).not.toMatch(/^\s*(promotedAt|dismissedAt)\b/m);
 	});
 });
