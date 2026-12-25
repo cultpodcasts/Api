@@ -19,6 +19,8 @@ export async function createFilm(c: Auth0ActionContext): Promise<Response> {
 			successStatuses: [200, 202],
 			// 409 carries the existing film's filmId; 500 carries failureIndexing + filmId when the search push failed.
 			forwardStatuses: [400, 404, 409, 500],
+			// TMDB could not be read for an IMDb id sent alone (RPP #2118): Azure says retryable, so keep the 503.
+			forwardRetryableJsonStatuses: [503],
 			logName: "secure-film-create-endpoint"
 		},
 		"\"tmdbId\"?: number, \"imdbId\"?: string, \"title\"?: string, \"publisher\"?: string, \"identityDecision\"?: string, \"selectedIdentityKey\"?: string"
