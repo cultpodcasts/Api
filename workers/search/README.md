@@ -41,6 +41,9 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   parent podcast's Spotify show id and main YouTube channel id, JSON keys `podcastSpotifyId` /
   `podcastYouTubeId`). Nullable, unindexed, outside `search_fts`; written by `POST /admin/docs` and the
   rebuild, not yet returned by search or the lookups.
+  Since migration `0008` it also carries `release_year_only` (RPP #2024: JSON key `releaseYearOnly`, a
+  news report whose release is only a year, stored in `release` as 1 January). Written as 1 or NULL;
+  search and `GET /docs/{id}` return `releaseYearOnly: true` only when set.
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):

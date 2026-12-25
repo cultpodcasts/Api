@@ -300,6 +300,7 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 			if (key === "modifiedAt") return T0;
 			if (["subjects", "trailers", "youTubeAlternates", "alternativeTitles", "guests"].includes(key)) return [`${key}-value`];
 			if (/TmdbId$|TvdbId$|^tmdbId$|^tvdbId$/.test(key)) return 42;
+			if (key === "releaseYearOnly") return true;
 			return `${key}-value`;
 		};
 		const keys = Object.keys(searchIndexDocSchema.shape);
@@ -307,7 +308,9 @@ describe("search Worker POST /admin/docs (SP-1.4)", () => {
 		const [parsed] = parseAdminDocsRequest(JSON.stringify({ upserts: [full] })).upserts;
 		expect(Object.keys(parsed).sort()).toEqual([...keys].sort());
 		const stored = Object.values(toDocRow(parsed)).map(String).join("\n");
-		for (const k of keys) expect(stored, k).toContain(String(sample(k)).replace(/^\[|\]$/g, ""));
+		// A boolean is stored as 1, so it is checked on its column.
+		expect(toDocRow(parsed).release_year_only).toBe(1);
+		for (const k of keys.filter((k) => k !== "releaseYearOnly")) expect(stored, k).toContain(String(sample(k)).replace(/^\[|\]$/g, ""));
 		expect(() => parseAdminDocsRequest(JSON.stringify({ upserts: [{ ...full, notInSchema: 1 }] }))).toThrow(/unknown field 'notInSchema'/);
 	});
 
