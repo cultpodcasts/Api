@@ -2325,9 +2325,10 @@ export const PostEliminationTermsRoute = createOpenApiRoute(postEliminationTerms
         summary: "Add one elimination term (admin)",
         request: { body: jsonBody(eliminationTermAddRequestSchema) },
         responses: {
-            202: { description: "Elimination term added (empty body); GET the list to read it" },
+            202: { description: "Elimination term added (empty body); GET the list to read it. With applyRetroactively true, a sweep of stored items is also queued (also when the term was already listed)" },
             400: { description: "Bad request", ...contentJson(errorSchema) },
             409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
+            503: { description: "applyRetroactively only: the term is saved but no sweep was queued; send the same request again", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }

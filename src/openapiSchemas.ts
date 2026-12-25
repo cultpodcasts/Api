@@ -346,7 +346,9 @@ export const eliminationTermsResponseSchema = z.object({
 
 /** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
 export const eliminationTermAddRequestSchema = z.object({
-	term: z.string().min(1)
+	term: z.string().min(1),
+	applyRetroactively: z.boolean().nullable().optional()
+		.describe("True also marks removed, in the background, stored podcast episodes, TV episodes and news reports of any age that match (RPP #2072). Absent or false: the term applies only within the index period.")
 });
 
 /** Api.Dtos.ContentKindDto (RPP #1990): the catalogue content kinds an X post order can reference. */
