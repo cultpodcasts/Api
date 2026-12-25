@@ -181,7 +181,7 @@ describe("search live proof: the report format is stable (Api#394)", () => {
 			"Generated: 2026-12-17T12:00:00.000Z",
 			"Database: db-1 (read-only, real `docsSearch`, DEFAULT_RANKING)",
 			"Worker version under test: ver-1",
-			"Search schema_version: 7",
+			"Search schema_version: 8",
 			"Documents: Episode 2, Film 1",
 			""
 		]);
