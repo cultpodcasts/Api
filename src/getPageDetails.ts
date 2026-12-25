@@ -236,21 +236,24 @@ async function getEpisodePageDetails(
 	c: ActionContext,
 	logCollector: LogCollector,
 	podcastName: string,
-	episodeId: string | undefined,
+	requestedId: string | undefined,
 	accept?: (episode: Record<string, unknown>) => boolean
 ): Promise<Response> {
-	if (!episodeId || !podcastName) {
+	if (!requestedId || !podcastName) {
 		logCollector.addMessage(
-			`Missing episode-id or podcast-name from request to api. Podcast-name: '${podcastName}', episode-id '${episodeId}'`
+			`Missing episode-id or podcast-name from request to api. Podcast-name: '${podcastName}', episode-id '${requestedId}'`
 		);
 		logCollector.emitError({ event: "page_details.missing_params", outcome: "error" });
 		return c.text(logCollector.message ?? "Missing episode-id or podcast-name", 400);
 	}
-	if (!isWellFormedItemId(episodeId)) {
+	if (!isWellFormedItemId(requestedId)) {
 		logCollector.addMessage("The id is not an episode id or short id");
 		logCollector.emitError({ event: "page_details.search_empty", outcome: "error" });
 		return c.text("No item found", 400);
 	}
+	// Search, the link key and the stored link all use the GUID: a short id is only another spelling of it.
+	// Lower case, because search matches the id exactly.
+	const episodeId = (new GuidService().parseCatalogueShortId(requestedId)?.id ?? requestedId).toLowerCase();
 
 	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
 	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, podcastName, episodeId));
