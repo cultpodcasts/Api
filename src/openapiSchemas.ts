@@ -344,7 +344,6 @@ export const eliminationTermsResponseSchema = z.object({
 	terms: z.array(z.string())
 });
 
-/** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
 /**
  * Api.Dtos.EliminationTermMatchesResponse (RPP #2120). Hand-written until the contracts package that exports it is
  * adopted.
@@ -356,6 +355,7 @@ export const eliminationTermMatchesResponseSchema = z.object({
 	newsReports: z.number().int()
 });
 
+/** Api.Dtos.AddEliminationTermRequest (RPP #1975). Trimmed, 3-100 characters, stored lower-cased. */
 export const eliminationTermAddRequestSchema = z.object({
 	term: z.string().min(1),
 	applyRetroactively: z.boolean().nullable().optional()
