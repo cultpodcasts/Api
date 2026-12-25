@@ -402,6 +402,7 @@ const adminPaths = [
 	"put /discovery-schedule",
 	"get /elimination-terms",
 	"post /elimination-terms",
+	"get /elimination-terms/{term}/matches",
 	"delete /elimination-terms/{term}",
 	"get /podcast/{targetId}/merge-preview",
 	"get /x-post-order",

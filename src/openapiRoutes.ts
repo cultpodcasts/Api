@@ -141,6 +141,7 @@ import {
 	discoveryScheduleResponseSchema,
 	discoveryScheduleUpdateRequestSchema,
 	eliminationTermAddRequestSchema,
+	eliminationTermMatchesResponseSchema,
 	eliminationTermsResponseSchema,
 	xPostOrderResponseSchema,
 	xPostOrderUpdateRequestSchema,
@@ -287,7 +288,12 @@ import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishC
 import { publishHomepage } from "./publishHomepage";
 import { getPodcastMergePreview } from "./getPodcastMergePreview";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
-import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "./eliminationTerms";
+import {
+	deleteEliminationTerms,
+	getEliminationTermMatches,
+	getEliminationTerms,
+	postEliminationTerms
+} from "./eliminationTerms";
 import { getXPostOrder, getXPostQueue, putXPostOrder } from "./xPostOrder";
 import { mcpAuditRecent } from "./mcpAuditRecent";
 import { getSupportedLanguages, getNeutralCultures, postSupportedLanguages, deleteSupportedLanguages } from "./supportedLanguages";
@@ -2334,6 +2340,24 @@ export const PostEliminationTermsRoute = createOpenApiRoute(postEliminationTerms
             400: { description: "Bad request", ...contentJson(errorSchema) },
             409: { description: "Concurrent change on every attempt; nothing saved, retry", ...contentJson(errorSchema) },
             503: { description: "applyRetroactively only: the term is saved but no sweep was queued; send the same request again", ...contentJson(errorSchema) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetEliminationTermMatchesRoute = createOpenApiRoute(getEliminationTermMatches, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Metadata],
+        summary: "Count what a retroactive elimination term would remove (admin)",
+        description:
+            "Query (RPP #2120), changes nothing. The term is a path segment: URL-encode it. Counts the stored items a retroactive add would mark removed now, " +
+            "already removed items left out, whether or not the term is listed. It reads every stored item: call on demand, never per keystroke.",
+        request: { params: z.object({ term: z.string().min(1) }) },
+        responses: {
+            200: { description: "Match counts", ...contentJson(eliminationTermMatchesResponseSchema) },
+            400: { description: "A term that could not be added (same rules as add)", ...contentJson(errorSchema) },
             ...serverErrorResponse,
             ...authResponses
         }

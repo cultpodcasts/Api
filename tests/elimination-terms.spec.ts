@@ -2,9 +2,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // openapiRoutes pulls in the og-image route; its wasm renderer is not needed here.
 vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
-import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "../src/eliminationTerms";
-import { PostEliminationTermsRoute } from "../src/openapiRoutes";
-import { eliminationTermAddRequestSchema } from "../src/openapiSchemas";
+import {
+	deleteEliminationTerms,
+	getEliminationTermMatches,
+	getEliminationTerms,
+	postEliminationTerms
+} from "../src/eliminationTerms";
+import { GetEliminationTermMatchesRoute, PostEliminationTermsRoute } from "../src/openapiRoutes";
+import { eliminationTermAddRequestSchema, eliminationTermMatchesResponseSchema } from "../src/openapiSchemas";
+import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
 const azureList = { terms: ["alpha", "bible study"] };
@@ -102,6 +108,73 @@ describe("elimination-terms (RPP #1975, admin only)", () => {
 		const responses = PostEliminationTermsRoute.openApiSchema.responses as Record<number, { description: string }>;
 		expect(responses[503].description).toContain("send the same request again");
 		expect(responses[202].description).toContain("queued");
+	});
+
+	const matches = { term: "bible study", episodes: 12, tvShowEpisodes: 0, newsReports: 3 };
+	const matchesRoute = "/elimination-terms/:term/matches";
+
+	it.each([
+		["bible study", "bible%20study"],
+		["50% off/sale?", "50%25%20off%2Fsale%3F"],
+		["a%20b", "a%2520b"]
+	])("admin GET matches URL-encodes the term %j exactly once and returns the counts (Api#485)", async (term, encoded) => {
+		const fetchMock = vi.fn(async () => new Response(JSON.stringify(matches), { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions(matchesRoute, "get", getEliminationTermMatches, ["admin"]);
+
+		const resp = await app.request(
+			`/elimination-terms/${encodeURIComponent(term)}/matches`,
+			{ method: "GET", headers: authJsonHeaders },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(200);
+		expect(resp.headers.get("Cache-Control")).toBe("no-store");
+		expect(await resp.json()).toEqual(matches);
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(String(url).endsWith(`/api/elimination-terms/${encoded}/matches`)).toBe(true);
+		expect(init.method).toBe("GET");
+	});
+
+	it("GET matches requires admin: other permissions get 403, missing auth 401, Azure is not called (Api#485)", async () => {
+		const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const get = (app: ReturnType<typeof appWithPermissions>) =>
+			app.request("/elimination-terms/alpha/matches", { method: "GET", headers: authJsonHeaders }, testEnv());
+
+		expect((await get(appWithAuthPayload(matchesRoute, "get", getEliminationTermMatches, null))).status).toBe(401);
+		for (const permissions of [["curate"], ["submit"], ["read:mcp"]]) {
+			expect((await get(appWithPermissions(matchesRoute, "get", getEliminationTermMatches, permissions))).status).toBe(403);
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("GET matches forwards Azure's 400 for a term that could not be added (Api#485)", async () => {
+		const payload = { error: "Term is too short" };
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status: 400 })));
+		const app = appWithPermissions(matchesRoute, "get", getEliminationTermMatches, ["admin"]);
+
+		const resp = await app.request("/elimination-terms/ab/matches", { method: "GET", headers: authJsonHeaders }, testEnv());
+
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual(payload);
+	});
+
+	it("registers GET /elimination-terms/:term/matches with its response schema (Api#485)", () => {
+		const registered = registerOpenApiRoutes({
+			get: () => undefined,
+			post: () => undefined,
+			put: () => undefined,
+			patch: () => undefined,
+			delete: () => undefined
+		});
+		expect(
+			registered.some(
+				(r) => r.method === "get" && r.path === matchesRoute && r.route === GetEliminationTermMatchesRoute
+			)
+		).toBe(true);
+		expect(eliminationTermMatchesResponseSchema.parse(matches)).toEqual(matches);
+		expect(eliminationTermMatchesResponseSchema.safeParse({ term: "x" }).success).toBe(false);
 	});
 
 	it("admin DELETE URL-encodes the term and returns an empty 202", async () => {
