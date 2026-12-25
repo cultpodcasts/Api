@@ -1317,6 +1317,7 @@ export const CreateFilmRoute = createOpenApiRoute(createFilm, {
             "Curator command (RPP #1413). Creates a film with no services, trailers or episode, so a trailer-only upload can then attach to it " +
             "(`POST /episode/{podcastId}/{episodeId}/trailer` with `filmId`). Give `tmdbId` and/or `imdbId`, or a `title` to look up. " +
             "Release, description, runtime, image, publisher and alternative titles are filled from the identity; a field sent is kept. " +
+            "IMDb-only creation: an `imdbId` sent alone that TMDB does not have takes its title and year from IMDb, and the film gets no TMDB id (RPP #2118). " +
             "Responds 202 `{ filmId, name }` (a command outcome: GET /film/:id for the film). " +
             "A title with no ids that matches ambiguously returns 200 with `identityDecision` and nothing written; re-POST with `identityDecision` = select / continue / cancel (and `selectedIdentityKey`). " +
             "`continue` is the opt-in to a film with no identity; without it a title that finds no identity is a 404. " +
@@ -1326,10 +1327,11 @@ export const CreateFilmRoute = createOpenApiRoute(createFilm, {
         responses: {
             202: { description: "Created (command outcome; GET /film/:id for the film)", ...contentJson(filmCreateResponseSchema) },
             200: { description: "Identity decision required or cancelled (nothing written)", ...contentJson(filmCreateResponseSchema) },
-            400: { description: "No ids or title, a bad id, tmdbId and imdbId for different films, or a name containing '/'", ...contentJson(errorSchema) },
-            404: { description: "No TMDB movie for the id, or no identity found for a title without identityDecision continue", ...contentJson(errorSchema) },
+            400: { description: "No ids or title, a bad id, tmdbId and imdbId for different films, an imdbId sent alone that IMDb lists as something that is not a film, or a name containing '/'", ...contentJson(errorSchema) },
+            404: { description: "No film for the id (no TMDB movie and, for an imdbId sent alone, nothing on IMDb either; with both ids, no TMDB movie for the IMDb id), or no identity found for a title without identityDecision continue", ...contentJson(errorSchema) },
             409: { description: "A film already has the TMDB or IMDb id or the name (filmId names it; no filmId when the winner of a create race was deleted: send again), or a live film/{name} redirect blocks creating the film (redirectKey, redirectTarget; retryable: true when the redirect store could not be read, nothing written)", ...contentJson(filmCreateResponseSchema) },
             500: { description: "Server error: `error` carries the message; with `failureIndexing: true` the film was created but the search push failed (`filmId` names the kept film)", ...contentJson(filmCreateResponseSchema) },
+            503: { description: "TMDB could not be read for an imdbId sent alone: retryable: true, nothing written, send the request again shortly", ...contentJson(filmCreateResponseSchema) },
             ...authResponses
         }
     }
