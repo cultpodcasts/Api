@@ -4,7 +4,7 @@ Api Builds only publishes Api. US scrape Workers are separate local/ops deploys 
 
 | Worker | Git Builds (as of 2026-12-13) | Typical deploy command |
 |--------|-------------------------------|------------------------|
-| **api** | Connected: production `api` auto-deploys from `main` via Workers Builds | `npx wrangler deploy` or `npm run deploy` |
+| **api** | Connected: production `api` auto-deploys from `main` via Workers Builds | `npm run deploy:production` (applies D1 migrations first; [owner setup](d1-api-migrations.md#one-off-owner-setup)). Until that is set: `npx wrangler deploy` |
 | **api-preview** | Connected (`main` + PR branches) | `npx wrangler deploy --env preview` or `npm run deploy -- --env preview` |
 
 Evidence for **api** (2026-12-13): Api#362 merged on 12 Dec 2026 at 17:46 UTC and the production `api` Worker deployed at 17:48 UTC as version `7db366c8` via Workers Builds from `main`. Production `api` has been observed to deploy within minutes (Api#362: merged 17:46 UTC, deployed 17:48 UTC as version `7db366c8`; Workers Builds: `api` check run success on the merge commit).
