@@ -32,6 +32,8 @@ export type McpDryRunContext = {
 };
 
 const MAX_TEXT = 500;
+/** Preview answers that refuse the call, so they are recorded `refused`, not `error`. */
+const REFUSED_STATUSES = new Set([401, 403, 429]);
 
 function errorResult(text: string): McpToolResult {
 	return { content: [{ type: "text", text }], isError: true };
@@ -111,8 +113,9 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 		httpStatus = response.status;
 		if (!response.ok) {
 			// Never the downstream body: an error page can carry connection details.
-			await finish({ status: "error", httpStatus });
-			return errorResult(`HTTP ${httpStatus}: the preview failed`);
+			const refused = REFUSED_STATUSES.has(response.status);
+			await finish({ status: refused ? "refused" : "error", httpStatus });
+			return errorResult(`HTTP ${httpStatus}: the preview ${refused ? "was refused" : "failed"}`);
 		}
 		plan = redact(tool.serialise(await response.json()));
 	} catch {

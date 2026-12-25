@@ -193,6 +193,23 @@ describe("dry-run framework", () => {
 		expect(audit.rows()[0]).toMatchObject({ status: "error", http_status: 500 });
 	});
 
+	it.each([401, 403, 429])("records a preview answering %i as refused", async (status) => {
+		const audit = auditDb();
+
+		const { text } = await dryRun(audit.db, args, m2m, { preview: async () => new Response("no", { status }) });
+
+		expect(text).toBe(`HTTP ${status}: the preview was refused`);
+		expect(audit.rows()[0]).toMatchObject({ status: "refused", http_status: status });
+	});
+
+	it.each([[401, 0], [403, 0], [429, 1]])("purges a preview's %i refusal after 400 days: %i rows", async (status, deleted) => {
+		const audit = auditDb();
+		await dryRun(audit.db, args, m2m, { preview: async () => new Response("no", { status }) });
+		audit.age(audit.rows()[0].id as string, "2025-01-01T00:00:00.000Z");
+
+		expect(await purgeMcpAudit(audit.db, "0.0.0", new Date("2026-12-24T00:00:00Z"))).toBe(deleted);
+	});
+
 	it("is not listed by /mcp: every listed tool is a read tool", () => {
 		expect(MCP_READ_TOOLS.map((t) => t.name).sort()).toEqual([
 			"audit_recent", "get_catalogue_item", "get_counts", "get_elimination_terms", "get_known_terms", "get_podcast_episode",
