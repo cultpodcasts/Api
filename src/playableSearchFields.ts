@@ -1,9 +1,10 @@
 /** OData filters for one playable. Try seriesName first; podcastName is the live index. */
 export function playableLookupFilters(name: string, id: string): readonly [string, string] {
-	const escaped = name.replaceAll("'", "''");
+	const escapedName = name.replaceAll("'", "''");
+	const escapedId = id.replaceAll("'", "''");
 	return [
-		`(seriesName eq '${escaped}') and (id eq '${id}')`,
-		`(podcastName eq '${escaped}') and (id eq '${id}')`
+		`(seriesName eq '${escapedName}') and (id eq '${escapedId}')`,
+		`(podcastName eq '${escapedName}') and (id eq '${escapedId}')`
 	];
 }
 

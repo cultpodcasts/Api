@@ -24,6 +24,7 @@ import { mcpAudience, mcpReadRefusal } from './mcpReadAccess';
 import { mcpProtectedResourceMetadata, mcpWwwAuthenticate } from './mcpProtectedResource';
 import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 import { mcpOriginAllowed } from './mcpOrigin';
+import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
@@ -350,7 +351,8 @@ mcpApp.post('/', async (c) => {
 	if (await isMcpRateLimited(c.env, payload!, 'mcp')) {
 		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { 'Retry-After': String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
-	// Reject an oversized body before parsing it (the read tools take a few short strings).
+	// Reject an oversized body before parsing it (the read tools take a few short strings): first by the declared
+	// length, then by counting the bytes as they are read.
 	const declaredLength = Number(c.req.header('Content-Length') ?? '0');
 	if (Number.isFinite(declaredLength) && declaredLength > MCP_MAX_BODY_BYTES) {
 		return c.json({ error: 'Request body too large' }, 413);
@@ -358,7 +360,11 @@ mcpApp.post('/', async (c) => {
 	const authorization = c.req.header('Authorization') ?? '';
 	let body: unknown;
 	try {
-		body = await c.req.json();
+		const text = await readCappedText(c.req.raw, MCP_MAX_BODY_BYTES);
+		if (text === undefined) {
+			return c.json({ error: 'Request body too large' }, 413);
+		}
+		body = JSON.parse(text);
 	} catch {
 		return c.json({ jsonrpc: '2.0', id: null, error: { code: JSON_RPC_ERRORS.parse, message: 'Parse error' } }, 400);
 	}

@@ -362,7 +362,7 @@ export const xPostOrderResponseSchema = z.object({
 		kind: xPostOrderKindSchema,
 		rank: z.number().int()
 	})),
-	updatedUtc: z.string().datetime().optional()
+	updatedUtc: z.string().datetime().nullable().optional()
 });
 
 /**
@@ -1284,6 +1284,8 @@ export const discoverySubmitResponseSchema = z.object({
 		error: z.string().nullable().optional().describe("Why the item failed (exception type and message). null on success.")
 	})),
 	searchIndexerState: searchIndexerStateSchema.optional(),
+	conflict: z.literal("KindTargetConflict").optional()
+		.describe("Why the response is a 409: a selected film holds a different link, and each item's `error` says which. Omitted otherwise."),
 	languageDecisionsRequired: z.array(discoveryLanguageDecisionSchema).optional().nullable()
 		.describe("Items whose detected language is not supported yet. Empty results accompany this. Re-POST with languageDecisions."),
 	kindDecisionsRequired: z.array(discoveryIdentityDecisionSchema).optional().nullable()
@@ -2972,7 +2974,9 @@ export const newsOrganisationPatchUnavailableSchema = errorSchema.extend({
 export const newsReportDtoSchema = z.object({
 	...playableFieldsDtoShape,
 	newsOrganisationId: z.string().uuid(),
-	newsOrganisationName: z.string().optional().nullable()
+	newsOrganisationName: z.string().optional().nullable(),
+	newsShowId: z.string().uuid().optional().describe("The news show the report belongs to; omitted for a desk report."),
+	newsShowName: z.string().optional().describe("The show's name; omitted for a desk report.")
 });
 
 /** Api.Dtos.NewsReportChangeRequest: the shared playable fields, including guests. */
@@ -3071,7 +3075,8 @@ export const searchDocsQueryParam = z.object({
 	releaseBefore: z.string().optional().describe("Before: YYYY-MM-DD or YYYY-MM-DDTHH:MM:SSZ."),
 	match: z.string().min(1).max(512).optional().describe("Full-text search, Azure simple syntax."),
 	order: z.enum(["relevance", "release_desc", "release_asc"]).optional().describe("`relevance` needs `match`."),
-	limit: z.string().optional().describe("1 to 50; default 20.")
+	limit: z.string().optional().describe("1 to 50; default 20."),
+	cursor: z.string().optional().describe("`nextCursor` of the previous page; release orders only.")
 });
 
 /** 200 of `GET /search/lookup/docs`: allow-listed columns only, at most 256 KiB. */
@@ -3095,7 +3100,8 @@ export const searchDocsQueryResponseSchema = z.object({
 	),
 	count: z.number().int().describe("Number of items returned."),
 	hasMore: z.boolean().describe("More documents match than were returned."),
-	truncated: z.boolean().describe("Rows were dropped to keep the body within 256 KiB.")
+	truncated: z.boolean().describe("Rows were dropped to keep the body within 256 KiB."),
+	nextCursor: z.string().nullable().optional().describe("Pass as `cursor` for the next page; null on the last page and in relevance order.")
 });
 
 /** 200 of `GET /search/lookup/counts`. */

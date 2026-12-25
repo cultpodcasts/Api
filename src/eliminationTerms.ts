@@ -1,7 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
-import { proxyToAzure } from "./proxyToAzure";
+import { isPermittedForAzureProxy, proxyToAzure } from "./proxyToAzure";
 
 const adminMethods = ["GET", "POST", "DELETE", "OPTIONS"] as const;
 
@@ -22,8 +22,15 @@ export async function getEliminationTerms(c: Auth0ActionContext): Promise<Respon
 export async function postEliminationTerms(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: [...adminMethods], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
+	let body: string | undefined;
+	try {
+		body = JSON.stringify(await c.req.json());
+	} catch {
+		// A caller without the permission falls through to proxyToAzure, which answers 401 or 403.
+		if (isPermittedForAzureProxy(c.var.auth0("payload"), "admin")) {
+			return c.json({ error: "Invalid JSON body" }, 400);
+		}
+	}
 	return proxyToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.eliminationTerms,

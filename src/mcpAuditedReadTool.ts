@@ -1,5 +1,5 @@
 import { finishMcpAudit, McpAuditCaller, McpAuditStatus, startMcpAudit } from "./mcpAudit";
-import type { McpReadToolDispatch, McpToolResult } from "./mcpReadTools";
+import { MCP_READ_TOOLS, McpReadToolDispatch, McpToolResult } from "./mcpReadTools";
 
 export type McpToolAudit = (
 	name: string,
@@ -27,7 +27,8 @@ export function auditReadTools(db: D1Database | undefined, caller: McpAuditCalle
 		const started = Date.now();
 		let id: string | undefined;
 		try {
-			id = await startMcpAudit(db, { ...caller, tool: name, mode: "read", args });
+			const declaredArgs = MCP_READ_TOOLS.find((tool) => tool.name === name)?.inputSchema.properties;
+			id = await startMcpAudit(db, { ...caller, tool: name, mode: "read", args, declaredArgs });
 		} catch (error) {
 			console.error("mcp audit: could not record the call", error);
 		}

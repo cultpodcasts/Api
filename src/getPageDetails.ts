@@ -25,6 +25,7 @@ import {
 	getHubPageDetails,
 	getNewsShowHubPageDetails,
 	isCatalogueIdSegment,
+	isWellFormedItemId,
 	newsShowMatchesSegment
 } from "./hubPageDetails";
 import { playableCardTitle, playableLookupFilters, playableLookupPrefersSeries } from "./playableSearchFields";
@@ -93,6 +94,10 @@ export function pageDetailsFromKv(
 		image,
 		imageAspect: imageRemoved ? undefined : share?.imageAspect ?? meta.imageAspect
 	};
+}
+
+function isSameItemId(found: unknown, requested: string): boolean {
+	return typeof found === "string" && found.toLowerCase() === requested.toLowerCase();
 }
 
 async function lookupSearchEpisode(
@@ -241,6 +246,11 @@ async function getEpisodePageDetails(
 		logCollector.emitError({ event: "page_details.missing_params", outcome: "error" });
 		return c.text(logCollector.message ?? "Missing episode-id or podcast-name", 400);
 	}
+	if (!isWellFormedItemId(episodeId)) {
+		logCollector.addMessage("The id is not an episode id or short id");
+		logCollector.emitError({ event: "page_details.search_empty", outcome: "error" });
+		return c.text("No item found", 400);
+	}
 
 	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
 	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, podcastName, episodeId));
@@ -293,7 +303,8 @@ async function getEpisodePageDetails(
 
 	const lookup = await lookupOnce();
 	if (lookup.status == 200) {
-		if (lookup.episode) {
+		// A link is only stored for the item that was asked for.
+		if (lookup.episode && isSameItemId(lookup.episode.id, episodeId)) {
 			const episode = lookup.episode;
 			const releaseRaw = typeof episode.release === "string" ? episode.release : "";
 			const dateComponents = releaseRaw.split("T")[0].split("-");

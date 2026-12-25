@@ -40,6 +40,18 @@ export function isCatalogueIdSegment(segment: string): boolean {
 	return Boolean(guids.getEpisodeUuid(segment) || guids.parseCatalogueShortId(segment));
 }
 
+const hyphenatedGuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 22 characters for an episode, 23 with a kind prefix (`GuidService.toCatalogueShortId`). */
+const shortIdText = /^[A-Za-z0-9_-]{22,23}$/;
+
+/**
+ * True when an item id may be looked up: a hyphenated GUID of any version (the website decodes short ids into these)
+ * or a catalogue short id.
+ */
+export function isWellFormedItemId(id: string): boolean {
+	return hyphenatedGuid.test(id) || (shortIdText.test(id) && new GuidService().parseCatalogueShortId(id) !== null);
+}
+
 /**
  * `GET /pagedetails/{news|tv}/{name}` is a hub page, not an episode: the first segment is the hub and
  * the second is the outlet (news organisation) / TV show name. A second segment that is a UUID or a catalogue

@@ -36,7 +36,7 @@ export async function authenticateEntraWriter(
 		c.set("auth0", () => undefined);
 		c.set("entraWriterRole", role);
 		// The only proof a write came in on Entra: the handler's own success line is the same for Auth0.
-		log.addMessage(`role=${role} ${c.req.method} ${c.req.path}${result.console ? " caller=console" : ""}`);
+		log.addMessage(`role=${role} ${c.req.method} ${c.req.path}${result.isConsole ? " caller=console" : ""}`);
 		log.emit({ event: "entra.accepted", outcome: "success" });
 		return "accepted";
 	}

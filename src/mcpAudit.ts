@@ -3,7 +3,8 @@
  * finished after it, so a crash part-way stays visible. The database is `mcpAuditDB`
  * (migrations-mcp-audit/); until it is bound, read tools run unrecorded and write tools refuse.
  *
- * Retention (D5): apply and refused rows are kept for ever, other rows 400 days. `purgeMcpAudit` holds the only DELETE.
+ * Retention (D5): apply and refused rows are kept for ever, other rows 400 days. A read or dry-run row refused by the
+ * rate limit (429) counts as an other row. `purgeMcpAudit` holds the only DELETE.
  */
 
 export type McpAuditMode = "read" | "dry-run" | "apply";
@@ -20,11 +21,26 @@ export type McpAuditStart = McpAuditCaller & {
 	tool: string;
 	mode: McpAuditMode;
 	args: unknown;
+	/** The tool's `inputSchema.properties`. Argument names outside it are not stored. */
+	declaredArgs?: McpDeclaredArgs;
 	reason?: string;
 	requestedBy?: string;
 	approvedBy?: string;
 	batchId?: string;
 };
+
+/** What an argument declares: its schema type, or `isId` for a list of ids. */
+export type McpDeclaredArg = {
+	type?: string;
+	enum?: readonly string[];
+	minimum?: number;
+	maximum?: number;
+	properties?: McpDeclaredArgs;
+	isId?: boolean;
+};
+
+/** Declared argument names and what each declares. */
+export type McpDeclaredArgs = Readonly<Record<string, McpDeclaredArg>>;
 
 export type McpAuditFinish = {
 	status: McpAuditStatus;
@@ -37,8 +53,13 @@ export type McpAuditFinish = {
 };
 
 export const MCP_AUDIT_RETENTION_DAYS = 400;
-const MAX_SUMMARY_CHARS = 4000;
+/** Longest stored summary. Write calls and results get more, so every id of a call at a write tool's cap is kept. */
+const MAX_READ_SUMMARY_CHARS = 4000;
+const MAX_SUMMARY_CHARS = 40_000;
 const MAX_SUMMARY_ARRAY = 500;
+/** Arguments nested deeper than this are hashed as a placeholder. */
+const MAX_ARG_DEPTH = 16;
+const TOO_DEEP = "<nested>";
 
 const SECRET_KEY = /secret|token|password|authorization|connection_?string|api_?key|account_?key|^key$/i;
 const SECRET_TEXT: readonly RegExp[] = [
@@ -71,28 +92,69 @@ export function redact(value: unknown): unknown {
 	return value;
 }
 
-function summariseArgs(value: unknown, key: string): unknown {
+function lengthOnly(value: unknown): string {
 	if (typeof value === "string") {
-		return PLAIN_ARGS.has(key) && /^[\w.:-]{1,64}$/.test(value) ? redactText(value) : `<string:${value.length}>`;
+		return `<string:${value.length}>`;
 	}
-	if (Array.isArray(value)) {
-		return value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseArgs(item, key));
-	}
-	if (value !== null && typeof value === "object") {
-		return Object.fromEntries(
-			Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) => [k, summariseArgs(v, k)]));
-	}
-	return value;
+	return Array.isArray(value) ? `<array:${value.length}>` : `<${typeof value}>`;
 }
 
-/** JSON with object keys sorted, so equal values hash equally. */
-export function canonicalJson(value: unknown): string {
-	if (Array.isArray(value)) {
-		return `[${value.map(canonicalJson).join(",")}]`;
+function summariseId(value: unknown, key: string): string {
+	return typeof value === "string" && PLAIN_ARGS.has(key) && /^[\w.:-]{1,64}$/.test(value) ? redactText(value) : lengthOnly(value);
+}
+
+/** A value is stored as sent only when it matches what its argument declares; otherwise its type and length are. */
+function summariseArg(value: unknown, key: string, declared: McpDeclaredArg): unknown {
+	if (value === null) {
+		return null;
 	}
+	if (declared.isId) {
+		if (!Array.isArray(value)) {
+			return lengthOnly(value);
+		}
+		const items = value.slice(0, MAX_SUMMARY_ARRAY).map((item) => summariseId(item, "ids"));
+		return value.length > MAX_SUMMARY_ARRAY ? { truncated: true, count: value.length, items } : items;
+	}
+	switch (declared.type) {
+		case "string":
+			return declared.enum && !declared.enum.includes(value as string) ? lengthOnly(value) : summariseId(value, key);
+		case "integer":
+			return Number.isInteger(value) && (value as number) >= declared.minimum! && (value as number) <= declared.maximum!
+				? value
+				: lengthOnly(value);
+		case "object":
+			return summariseArgs(value, declared.properties ?? {});
+		default:
+			return typeof value === "boolean" ? value : lengthOnly(value);
+	}
+}
+
+function summariseArgs(value: unknown, declared: McpDeclaredArgs): unknown {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) {
+		return lengthOnly(value);
+	}
+	let unknown = 0;
+	return Object.fromEntries(
+		Object.entries(value).filter(([k]) => k !== "reason").map(([k, v]) =>
+			Object.prototype.hasOwnProperty.call(declared, k)
+				? [k, summariseArg(v, k, declared[k])]
+				: [`<unknown:${++unknown}>`, "<omitted>"]));
+}
+
+/**
+ * JSON with object keys sorted, so equal values hash equally. `maxDepth` cuts off deeper values; without it the
+ * whole value is covered.
+ */
+export function canonicalJson(value: unknown, maxDepth = Number.POSITIVE_INFINITY, depth = 0): string {
 	if (value !== null && typeof value === "object") {
+		if (depth >= maxDepth) {
+			return JSON.stringify(TOO_DEEP);
+		}
+		if (Array.isArray(value)) {
+			return `[${value.map((item) => canonicalJson(item, maxDepth, depth + 1)).join(",")}]`;
+		}
 		const entries = Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
-		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+		return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v, maxDepth, depth + 1)}`).join(",")}}`;
 	}
 	return JSON.stringify(value) ?? "null";
 }
@@ -102,8 +164,36 @@ export async function sha256Hex(text: string): Promise<string> {
 	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function bounded(value: unknown): string {
-	return JSON.stringify(value ?? null).slice(0, MAX_SUMMARY_CHARS);
+/** A copy with lists, objects and strings cut to `keep` entries, each cut one saying so and its original size. */
+function shortened(value: unknown, keep: number): unknown {
+	if (typeof value === "string") {
+		return value.length > keep ? `${value.slice(0, keep)}<truncated:${value.length}>` : value;
+	}
+	if (Array.isArray(value)) {
+		const items = value.slice(0, keep).map((item) => shortened(item, keep));
+		return value.length > keep ? { truncated: true, count: value.length, items } : items;
+	}
+	if (value !== null && typeof value === "object") {
+		const entries = Object.entries(value);
+		const kept = Object.fromEntries(entries.slice(0, keep).map(([k, v]) => [k, shortened(v, keep)]));
+		return entries.length > keep ? { ...kept, truncated: true, keys: entries.length } : kept;
+	}
+	return value;
+}
+
+/** JSON of at most `maxChars` characters. It always parses: a long value is shortened by structure, never cut. */
+function bounded(value: unknown, maxChars: number): string {
+	const full = JSON.stringify(value ?? null);
+	if (full.length <= maxChars) {
+		return full;
+	}
+	for (let keep = MAX_SUMMARY_ARRAY; keep > 0; keep = Math.floor(keep / 2)) {
+		const json = JSON.stringify(shortened(value, keep));
+		if (json.length <= maxChars) {
+			return json;
+		}
+	}
+	return JSON.stringify({ truncated: true, chars: full.length });
 }
 
 /** Writes the `started` row and returns its id. Throws when it cannot: the caller decides whether to go on. */
@@ -122,8 +212,11 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 			entry.subject ?? null,
 			entry.tool,
 			entry.mode,
-			await sha256Hex(canonicalJson(hashed)),
-			bounded(summariseArgs(entry.args, "")),
+			await sha256Hex(canonicalJson(hashed, MAX_ARG_DEPTH)),
+			bounded(
+				redact(summariseArgs(entry.args ?? {}, entry.declaredArgs ?? {})),
+				entry.mode === "read" ? MAX_READ_SUMMARY_CHARS : MAX_SUMMARY_CHARS
+			),
 			entry.reason === undefined ? null : redactText(entry.reason),
 			entry.requestedBy === undefined ? null : redactText(entry.requestedBy),
 			entry.approvedBy === undefined ? null : redactText(entry.approvedBy),
@@ -146,7 +239,7 @@ export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAud
 			outcome.status,
 			outcome.httpStatus ?? null,
 			outcome.planHash ?? null,
-			outcome.resultSummary === undefined ? null : bounded(redact(outcome.resultSummary)),
+			outcome.resultSummary === undefined ? null : bounded(redact(outcome.resultSummary), MAX_SUMMARY_CHARS),
 			outcome.deletedRecords === undefined ? null : JSON.stringify(outcome.deletedRecords),
 			outcome.durationMs,
 			id
@@ -158,7 +251,7 @@ export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAud
 export async function purgeMcpAudit(db: D1Database, workerVersion: string, now: Date = new Date()): Promise<number> {
 	const before = new Date(now.getTime() - MCP_AUDIT_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
 	const result = await db
-		.prepare('DELETE FROM "mcp_audit" WHERE ts < ? AND mode <> \'apply\' AND status <> \'refused\'')
+		.prepare('DELETE FROM "mcp_audit" WHERE ts < ? AND mode <> \'apply\' AND (status <> \'refused\' OR http_status = 429)')
 		.bind(before)
 		.run();
 	const deleted = result.meta?.changes ?? 0;

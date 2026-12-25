@@ -78,6 +78,20 @@ describe("elimination-terms (RPP #1975, admin only)", () => {
 		expect(init.method).toBe("DELETE");
 	});
 
+	it.each(["", "{not json"])("POST answers 400 for the unreadable body %j without calling Azure", async (body) => {
+		const fetchMock = vi.fn(async () => new Response("", { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const send = (app: ReturnType<typeof appWithPermissions>) =>
+			app.request("/elimination-terms", { method: "POST", headers: authJsonHeaders, body }, testEnv());
+
+		const resp = await send(appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["admin"]));
+		expect(resp.status).toBe(400);
+		expect(await resp.json()).toEqual({ error: "Invalid JSON body" });
+		expect((await send(appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["curate"]))).status).toBe(403);
+		expect((await send(appWithAuthPayload("/elimination-terms", "post", postEliminationTerms, null))).status).toBe(401);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("POST forwards Azure 400 and does not turn it into an acknowledgement", async () => {
 		const payload = { error: "Term is too short" };
 		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status: 400 })));

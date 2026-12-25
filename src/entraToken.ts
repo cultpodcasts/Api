@@ -150,7 +150,7 @@ async function resolveEntraKey(decoded: DecodedJwt): Promise<CryptoKey | null> {
 }
 
 export type EntraVerification =
-	| { ok: true; roles: string[]; console: boolean }
+	| { ok: true; roles: string[]; isConsole: boolean }
 	| { ok: false; reason: "invalid_token" | "keys_unavailable" | "tid" | "azp" | "scp" };
 
 /**
@@ -180,8 +180,8 @@ export async function verifyEntraToken(
 		// `parseJwt` also allows an `aud` array that merely contains the audience; Entra sends a string.
 		if (claims.aud !== config.audience) return { ok: false, reason: "invalid_token" };
 		if (claims.tid !== config.tenantId) return { ok: false, reason: "tid" };
-		const console = claims.azp !== config.writerClientId;
-		if (console) {
+		const isConsole = claims.azp !== config.writerClientId;
+		if (isConsole) {
 			if (!allowConsole || !config.consoleClientId || claims.azp !== config.consoleClientId) {
 				return { ok: false, reason: "azp" };
 			}
@@ -189,7 +189,7 @@ export async function verifyEntraToken(
 			if (!scopes.includes(ENTRA_CONSOLE_SCOPE)) return { ok: false, reason: "scp" };
 		}
 		const roles = Array.isArray(claims.roles) ? claims.roles.filter((r): r is string => typeof r === "string") : [];
-		return { ok: true, roles, console };
+		return { ok: true, roles, isConsole };
 	} catch {
 		return { ok: false, reason: "invalid_token" };
 	}

@@ -1954,7 +1954,7 @@ export const SubmitDiscoveryRoute = createOpenApiRoute(submitDiscovery, {
             200: { description: "Discovery curation applied", ...contentJson(discoverySubmitResponseSchema) },
             202: { description: "Held for supervisor review (curate:supervised caller)", ...contentJson(discoverySubmissionHeldResponseSchema) },
             400: { description: "Bad request. Supervised hold path lists `resultIds` not in the named reports.", ...contentJson(z.union([discoverySubmitBadRequestSchema, errorSchema])) },
-            409: { description: "A requested report is awaiting supervisor review or otherwise not curatable; `documentIds` lists them (normal and supervised paths).", ...contentJson(discoverySubmitConflictSchema) },
+            409: { description: "Either a requested report is awaiting supervisor review or otherwise not curatable, and `documentIds` lists them (normal and supervised paths); or the submit result with `conflict: \"KindTargetConflict\"`.", ...contentJson(z.union([discoverySubmitResponseSchema.extend({ conflict: z.literal("KindTargetConflict") }), discoverySubmitConflictSchema])) },
             422: { description: "Unprocessable", ...contentJson(errorSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
