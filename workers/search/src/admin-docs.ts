@@ -62,6 +62,8 @@ export type SearchDocUpsert = {
 	description?: string | null;
 	/** Any ISO-8601 date-time; stored as UTC `yyyy-MM-ddTHH:mm:ssZ` (the Azure shape). */
 	release: string;
+	/** News report only: `release` is only a year, stored as 1 January (RPP #2024). Sent only when true. */
+	releaseYearOnly?: boolean | null;
 	/** .NET TimeSpan string, as Azure stores it. */
 	duration: string;
 	spotifyId?: string | null;
@@ -129,6 +131,7 @@ type DocRow = {
 	publisher_search_terms: string | null;
 	episode_search_terms: string | null;
 	release: string;
+	release_year_only: number | null;
 	duration: string;
 	lang: string | null;
 	spotify_id: string | null;
@@ -168,6 +171,7 @@ const ROW_COLUMNS = [
 	"publisher_search_terms",
 	"episode_search_terms",
 	"release",
+	"release_year_only",
 	"duration",
 	"lang",
 	"spotify_id",
@@ -364,6 +368,7 @@ const STRING_FIELDS = [
 ] as const;
 const STRING_LIST_FIELDS = ["subjects", "trailers", "youTubeAlternates", "alternativeTitles", "guests"] as const;
 const INTEGER_FIELDS = ["tmdbId", "tvdbId", "seriesTmdbId", "seriesTvdbId"] as const;
+const BOOLEAN_FIELDS = ["releaseYearOnly"] as const;
 /** On `EpisodeSearchRecord` but `[FieldBuilderIgnore]` (not on the live index): accepted and dropped. */
 const IGNORED_LEGACY_FIELDS = ["podcastName", "episodeTitle", "episodeDescription"] as const;
 
@@ -376,6 +381,7 @@ const KNOWN_FIELDS = new Set<string>([
 	...STRING_FIELDS,
 	...STRING_LIST_FIELDS,
 	...INTEGER_FIELDS,
+	...BOOLEAN_FIELDS,
 	...IGNORED_LEGACY_FIELDS
 ]);
 
@@ -447,6 +453,12 @@ function parseUpsert(value: unknown, at: string): SearchDocUpsert {
 		if (typeof v !== "number" || !Number.isSafeInteger(v)) throw new SearchRequestError(`${at}.${f} must be an integer`);
 		doc[f] = v;
 	}
+	for (const f of BOOLEAN_FIELDS) {
+		const v = value[f];
+		if (v === undefined || v === null) continue;
+		if (typeof v !== "boolean") throw new SearchRequestError(`${at}.${f} must be a boolean`);
+		doc[f] = v;
+	}
 	if (encoder.encode(JSON.stringify(toDocRow(doc))).length > MAX_DOC_BYTES) {
 		throw new SearchRequestError(`${at} is too large (at most ${MAX_DOC_BYTES} bytes stored)`);
 	}
@@ -471,6 +483,7 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		publisher_search_terms: doc.publisherSearchTerms ?? null,
 		episode_search_terms: doc.episodeSearchTerms ?? null,
 		release: doc.release,
+		release_year_only: doc.releaseYearOnly ? 1 : null,
 		duration: doc.duration,
 		lang: doc.lang ?? null,
 		spotify_id: doc.spotifyId ?? null,

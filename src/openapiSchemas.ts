@@ -2195,6 +2195,8 @@ export const searchIndexDocSchema = z.object({
 		.describe("Denormalised show name: retrievable and filterable (newsShowName eq ...), not full-text searchable; the show hub filters on newsShowId. Null/absent for desk reports and non-news kinds."),
 	description: z.string().nullable().optional().describe("Full description, never truncated"),
 	release: z.string().describe("ISO-8601 date-time with a zone (Z or ±hh:mm); stored as UTC yyyy-MM-ddTHH:mm:ssZ"),
+	releaseYearOnly: z.boolean().nullable().optional()
+		.describe("News report only: release is only a year, sent as 1 January (RPP #2024). Search returns it only when true."),
 	duration: z.string().describe(".NET TimeSpan string"),
 	spotifyId: z.string().nullable().optional(),
 	appleId: z.string().nullable().optional(),
