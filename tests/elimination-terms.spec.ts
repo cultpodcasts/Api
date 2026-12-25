@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+// openapiRoutes pulls in the og-image route; its wasm renderer is not needed here.
+vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 import { deleteEliminationTerms, getEliminationTerms, postEliminationTerms } from "../src/eliminationTerms";
+import { PostEliminationTermsRoute } from "../src/openapiRoutes";
+import { eliminationTermAddRequestSchema } from "../src/openapiSchemas";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
 const azureList = { terms: ["alpha", "bible study"] };
@@ -59,6 +64,44 @@ describe("elimination-terms (RPP #1975, admin only)", () => {
 		expect(String(url)).toMatch(/\/api\/elimination-terms$/);
 		expect(init.method).toBe("POST");
 		expect(JSON.parse(String(init.body))).toEqual({ term: "Bible Study" });
+	});
+
+	it.each([true, false])("admin POST forwards applyRetroactively %s with the term (Api#483)", async (applyRetroactively) => {
+		const fetchMock = vi.fn(async () => new Response("", { status: 202 }));
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["admin"]);
+		const resp = await app.request(
+			"/elimination-terms",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ term: "Bible Study", applyRetroactively }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(202);
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(JSON.parse(String(init.body))).toEqual({ term: "Bible Study", applyRetroactively });
+	});
+
+	it("POST forwards Azure's 503 (term saved, sweep not queued) with its body (Api#483)", async () => {
+		const payload = { error: "The term was saved, but applying it to stored episodes could not be started; send it again." };
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(payload), { status: 503 })));
+		const app = appWithPermissions("/elimination-terms", "post", postEliminationTerms, ["admin"]);
+		const resp = await app.request(
+			"/elimination-terms",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify({ term: "Bible Study", applyRetroactively: true }) },
+			testEnv()
+		);
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual(payload);
+	});
+
+	it("documents applyRetroactively and the 503 in OpenAPI (Api#483)", () => {
+		expect(eliminationTermAddRequestSchema.parse({ term: "x", applyRetroactively: true }).applyRetroactively).toBe(true);
+		expect(eliminationTermAddRequestSchema.parse({ term: "x" })).not.toHaveProperty("applyRetroactively");
+		expect(eliminationTermAddRequestSchema.safeParse({ term: "x", applyRetroactively: "true" }).success).toBe(false);
+		const responses = PostEliminationTermsRoute.openApiSchema.responses as Record<number, { description: string }>;
+		expect(responses[503].description).toContain("send the same request again");
+		expect(responses[202].description).toContain("queued");
 	});
 
 	it("admin DELETE URL-encodes the term and returns an empty 202", async () => {
