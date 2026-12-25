@@ -52,7 +52,7 @@ import {
 	postStagedSubmissionReturn,
 	postStagedSubmissionsCommitHighConfidence
 } from "./stagedSubmissions";
-import { getSignedOutSubmissions, postSignedOutSubmissionPromote } from "./signedOutSubmissions";
+import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote } from "./signedOutSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
@@ -3041,7 +3041,7 @@ export const GetSignedOutSubmissionsRoute = createOpenApiRoute(getSignedOutSubmi
 		tags: [OpenApiTags.Submission],
 		summary: "List the signed-out submit queue",
 		description:
-			"Query. The URLs sent by signed-out callers that have not been promoted, newest first. Does not depend on `submitStaging:Enabled`.",
+			"Query. The URLs sent by signed-out callers that have not been promoted or dismissed, newest first. Does not depend on `submitStaging:Enabled`.",
 		request: {
 			query: z.object({
 				limit: z.string().optional().describe("1 to 200, default 100."),
@@ -3049,8 +3049,26 @@ export const GetSignedOutSubmissionsRoute = createOpenApiRoute(getSignedOutSubmi
 			})
 		},
 		responses: {
-			200: { description: "Unpromoted rows", ...contentJson(signedOutSubmissionListResponseSchema) },
+			200: { description: "Rows neither promoted nor dismissed", ...contentJson(signedOutSubmissionListResponseSchema) },
 			400: { description: "Bad `limit` or `before`", ...contentJson(errorSchema) },
+			...signedOutQueueUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const PostSignedOutSubmissionDismissRoute = createOpenApiRoute(postSignedOutSubmissionDismiss, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Dismiss a signed-out submission",
+		description:
+			"Command. Hides the row from the queue list; the row is kept. Dismissing it again is a no-op. Nothing is sent to Azure.",
+		request: { params: z.object({ id: z.string().describe("The queue row id.") }) },
+		responses: {
+			202: { description: "Dismissed (empty body); GET the list to read it" },
+			400: { description: "Bad id", ...contentJson(errorSchema) },
+			404: { description: "Unknown row", ...contentJson(errorSchema) },
 			...signedOutQueueUnavailable,
 			...authResponses
 		}

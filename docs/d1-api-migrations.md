@@ -7,6 +7,7 @@ an operator does, from a checkout of `main`.
 |-----------|------|-----------|
 | `0001_init.sql` | Creates `Submissions` | Signed-out submit |
 | `0002_submissions_promoted_at.sql` | Adds `Submissions.promotedAt` | The `/signed-out-submissions` routes |
+| `0003_submissions_dismissed_at.sql` | Adds `Submissions.dismissedAt` | `POST /signed-out-submissions/{id}/dismiss` (the list works without it) |
 
 1. List what is pending:
 
