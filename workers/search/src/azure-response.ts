@@ -20,6 +20,7 @@ export const DOC_COLUMNS = [
 	"news_show_name",
 	"description",
 	"release",
+	"release_year_only",
 	"duration",
 	"spotify_id",
 	"apple_id",
@@ -52,6 +53,8 @@ export type AzureSearchDocRow = {
 	description: string | null;
 	/** ISO-8601 UTC with a trailing Z and no milliseconds, as Azure returns it. */
 	release: string;
+	/** 1 when `release` is only a year (RPP #2024); NULL otherwise. */
+	release_year_only: number | null;
 	duration: string;
 	spotify_id: string | null;
 	apple_id: string | null;
@@ -81,6 +84,7 @@ export type AzureSearchDocRow = {
  * (RPP main, after #1431 and #1437). `publisherSearchTerms` and `episodeSearchTerms` are
  * hidden and are not returned. Legacy `podcastName` / `episodeTitle` / `episodeDescription`
  * are FieldBuilderIgnore and are not on the live index.
+ * `releaseYearOnly` (RPP #2024) is not listed: it is returned, after `release`, only when true.
  */
 export const LIVE_AZURE_RETRIEVABLE_KEYS = [
 	"id",
@@ -143,6 +147,7 @@ export function toAzureSearchDocument(d: AzureSearchDocRow, score: number, subje
 		newsShowName: d.news_show_name,
 		description: d.description,
 		release: d.release,
+		...(d.release_year_only ? { releaseYearOnly: true } : {}),
 		duration: d.duration,
 		spotifyId: d.spotify_id,
 		appleId: d.apple_id,
