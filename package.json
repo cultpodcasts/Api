@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "deploy": "wrangler deploy",
+    "deploy:production": "node ./scripts/deploy-production.mjs",
     "deploy:scrape-us": "wrangler deploy -c ./wrangler.streaming-scrape-us.jsonc",
     "deploy:scrape-us:preview": "wrangler deploy -c ./wrangler.streaming-scrape-us.jsonc --env preview",
     "deploy:search": "wrangler deploy -c ./wrangler.search.jsonc --env=\"\"",
