@@ -40,6 +40,7 @@ import {
 	McpFilmRoute,
 	McpTvShowRoute,
 	GetXPostOrderRoute,
+	GetEpisodeFilmCandidatesRoute,
 	GetPodcastMergePreviewRoute,
 	McpAuditRecentRoute,
 	GetXPostQueueRoute,
@@ -262,6 +263,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/episode/:podcastId/:episodeId/undo-attach", UndoEpisodeAttachRoute);
 	add("post", "/episode/:podcastId/:episodeId/tvshow", MoveEpisodeToTvShowRoute);
 	add("post", "/episode/:podcastId/:episodeId/news", MoveEpisodeToNewsRoute);
+	add("get", "/episode/:podcastId/:episodeId/film-candidates", GetEpisodeFilmCandidatesRoute);
 	add("get", "/episode/:id", GetEpisodeRoute);
 	add("get", "/episodes/outgoing", GetOutgoingRoute);
 	add("get", "/episodes/awaiting-approval", GetAwaitingApprovalRoute);
