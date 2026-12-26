@@ -18,6 +18,7 @@ import {
 	type D1SearchFetchFailure
 } from "./searchEngine";
 import { searchLogCollector } from "./searchLogCollector";
+import { writeSearchOutcome } from "./searchOutcome";
 import { oDataSearchModel } from "./oDataSearchModel";
 import { boostUnquotedPhraseInSearchRequest } from "./boostUnquotedPhrase";
 import { rewriteLegacyPodcastNameInSearchRequest } from "./rewriteLegacyPodcastNameInSearchRequest";
@@ -185,10 +186,23 @@ function maybeScheduleSearchShadow(
 	);
 }
 
+/** Serves `POST /search` and records one outcome per request for the D1 outage monitor (Api #503). */
 export async function search(c: ActionContext): Promise<Response> {
+	const searchLog = new searchLogCollector();
+	let status = 500;
+	try {
+		const response = await serveSearch(c, searchLog);
+		status = response.status;
+		return response;
+	} finally {
+		const engine = searchLog.engine ?? parseSearchPrimaryConfig(c.env).engine;
+		writeSearchOutcome(c.env.Analytics, engine, c.req.url, status);
+	}
+}
+
+async function serveSearch(c: ActionContext, searchLog: searchLogCollector): Promise<Response> {
 	const started = Date.now();
 	const leechHandlingActive: boolean = false;
-	const searchLog = new searchLogCollector();
 	searchLog.collectRequest(c);
 	try {
 		const isLeech: boolean = await evalIsLeech(leechHandlingActive, c.env.Data, c.req.header('cf-connecting-ip'));
