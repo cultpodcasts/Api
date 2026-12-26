@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eleven read tools below and one [trial-run tool](#trial-runs-of-write-tools-api412) |
+| `tools/list` | The eleven read tools below and seven [trial-run tools](#trial-runs-of-write-tools-api412) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -85,6 +85,22 @@ shape. Both are trial runs only.
 There is no tool to create a news organisation: the move creates one (`createOrganisation`). The move plan holds the
 episode's title, release, removed and ignored values only, not a full copy of the record, so it is no basis for an
 undo. An apply path needs a full copy saved before the episode is deleted.
+
+### Term-list trial runs (Api#420)
+
+The same callers, audit and result shape, for the two word lists. Each asks Azure's look-only preview (RPP#2170) and
+changes nothing; there is no apply path. A term, literal or pattern is sent as given (not trimmed).
+
+| Tool | Arguments (besides `reason`, `requestedBy`, `apply`) | Azure preview route |
+|------|------------------------------------------------------|---------------------|
+| `elimination_term_add` | `term` | `POST elimination-terms/preview` |
+| `elimination_term_remove` | `term` | `POST elimination-terms/{term}/delete-preview` |
+| `known_term_set` | `language` (`*` or `en`), `literal`, `pattern`, `options` | `POST title-casing-rules/{language}/known-terms/{literal}/preview` |
+| `known_term_remove` | `language`, `literal` | `POST title-casing-rules/{language}/known-terms/{literal}/delete-preview` |
+
+An elimination-term plan lists only the entries that would be `added` and `removed`, with the counts; a known-term
+plan has the entry `before` and `after`. The add preview does not cover `applyRetroactively` (marking stored items
+removed). The audit log keeps the length of a term, not its text.
 
 ## `search_docs` (Api#442)
 
