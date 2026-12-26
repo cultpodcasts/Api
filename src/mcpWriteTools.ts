@@ -7,7 +7,7 @@ import { Endpoint } from "./Endpoint";
 import { getEndpoint } from "./endpoints";
 import { Env } from "./Env";
 import { idList, McpDryRunContext, McpDryRunRequest, McpDryRunTool, runMcpDryRun, text } from "./mcpDryRun";
-import type { McpToolResult } from "./mcpReadTools";
+import { KNOWN_TERM_LANGUAGES, McpToolResult } from "./mcpReadTools";
 
 const NEWS_REPORT_CLEAR_MAX = 100;
 const MAX_DESCRIPTION = 4000;
@@ -36,7 +36,53 @@ const NEWS_SHOW_ARGS = {
 	searchTerms: { type: "string" }
 } as const;
 
+/** A term, literal or pattern is sent as given: a stored entry may carry spaces, and a pattern's spaces count. */
+const TERM_ARGS = {
+	term: { type: "string", description: "Elimination term (1 to 500 characters), as given." }
+} as const;
+
+const KNOWN_TERM_ARGS = {
+	language: { type: "string", enum: KNOWN_TERM_LANGUAGES, description: "* (universal) or en." },
+	literal: { type: "string", description: "The known term, as it should be cased." }
+} as const;
+
+const KNOWN_TERM_SET_ARGS = {
+	...KNOWN_TERM_ARGS,
+	pattern: { type: "string", description: "Regular expression that finds the term in a title." },
+	options: { type: "string", description: "Regular expression options, as the write takes them." }
+} as const;
+
+function termTool(
+	name: string,
+	description: string,
+	declared: Record<string, object>,
+	required: readonly string[]
+) {
+	return {
+		name,
+		description: `Trial run only: says what ${description} would do, or why it would be refused. ` + TRIAL_ONLY,
+		inputSchema: {
+			type: "object",
+			properties: { ...declared, reason: REASON, requestedBy: REQUESTED_BY, apply: APPLY },
+			required: [...required, "reason", "requestedBy"],
+			additionalProperties: false
+		}
+	};
+}
+
 export const MCP_WRITE_TOOLS = [
+	termTool("elimination_term_add",
+		"adding one elimination term to the list (only the entries that would change, and the counts)",
+		TERM_ARGS, ["term"]),
+	termTool("elimination_term_remove",
+		"removing one elimination term from the list (only the entries that would change, and the counts)",
+		TERM_ARGS, ["term"]),
+	termTool("known_term_set",
+		"adding or changing one known term of a language (the entry before and after)",
+		KNOWN_TERM_SET_ARGS, ["language", "literal", "pattern"]),
+	termTool("known_term_remove",
+		"removing one known term of a language (the entry before and after)",
+		KNOWN_TERM_ARGS, ["language", "literal"]),
 	{
 		name: "newsreport_clear",
 		description:
@@ -153,6 +199,53 @@ function newsShowCreatePlan(body: unknown) {
 	]);
 }
 
+function eliminationTermPlan(body: unknown) {
+	return pick(body, [
+		"term", "wouldBeAccepted", "wouldChange", "added", "removed", "countBefore", "countAfter", "error"
+	]);
+}
+
+function knownTermPlan(body: unknown) {
+	const plan = pick(body, ["language", "literal", "wouldBeAccepted", "wouldChange", "error"]);
+	for (const side of ["before", "after"]) {
+		const entry = (body as Record<string, Record<string, unknown> | undefined>)[side];
+		if (entry) {
+			const { literal, pattern, options } = entry;
+			plan[side] = { literal, pattern, options };
+		}
+	}
+	return plan;
+}
+
+/**
+ * The term tools' arguments, untrimmed. `literal` and `term` go into the request path, so `.` and `..`, which a URL
+ * would resolve to another route, are refused.
+ */
+function parseTerms(
+	args: Record<string, unknown>,
+	declared: Record<string, object>,
+	optional: readonly string[] = []
+): McpDryRunRequest | string {
+	const input: Record<string, unknown> = {};
+	for (const key of Object.keys(declared)) {
+		const value = args[key];
+		if (value === undefined && optional.includes(key)) {
+			continue;
+		}
+		if (typeof value !== "string" || !text(value)) {
+			return `${key} must be a string of 1 to 500 characters.`;
+		}
+		if ((key === "term" || key === "literal") && /^\s*\.{1,2}\s*$/.test(value)) {
+			return `${key} must not be . or ..`;
+		}
+		if (key === "language" && !(KNOWN_TERM_LANGUAGES as readonly string[]).includes(value)) {
+			return `language must be one of: ${KNOWN_TERM_LANGUAGES.join(", ")}.`;
+		}
+		input[key] = value;
+	}
+	return { input, items: 1 };
+}
+
 /**
  * The given arguments, trimmed: ids must be GUIDs (they go into the request path), other strings 1 to 500
  * characters (description longer). Which combinations Azure accepts is left to the preview route.
@@ -198,7 +291,42 @@ export function callMcpWriteTool(name: string, args: unknown, context: McpWriteT
 	const { request, env, ...dryRun } = context;
 	const post = (url: URL, body: unknown) =>
 		fetch(url, { method: "POST", headers: buildFetchHeaders(request, url), body: JSON.stringify(body) });
+	const eliminationTerms = () => getEndpoint(Endpoint.eliminationTerms, env).toString();
+	const knownTerm = (language: unknown, literal: unknown) =>
+		`${getEndpoint(Endpoint.titleCasingRules, env)}/${encodeURIComponent(String(language))}` +
+		`/known-terms/${encodeURIComponent(String(literal))}`;
 	const tools: Record<string, McpDryRunTool> = {
+		elimination_term_add: {
+			name: "elimination_term_add",
+			declaredArgs: TERM_ARGS,
+			parse: (args) => parseTerms(args, TERM_ARGS),
+			preview: ({ term }) => post(new URL(`${eliminationTerms()}/preview`), { term }),
+			serialise: eliminationTermPlan
+		},
+		elimination_term_remove: {
+			name: "elimination_term_remove",
+			declaredArgs: TERM_ARGS,
+			parse: (args) => parseTerms(args, TERM_ARGS),
+			preview: ({ term }) =>
+				post(new URL(`${eliminationTerms()}/${encodeURIComponent(String(term))}/delete-preview`), {}),
+			serialise: eliminationTermPlan
+		},
+		known_term_set: {
+			name: "known_term_set",
+			declaredArgs: KNOWN_TERM_SET_ARGS,
+			parse: (args) => parseTerms(args, KNOWN_TERM_SET_ARGS, ["options"]),
+			preview: ({ language, literal, pattern, options }) =>
+				post(new URL(`${knownTerm(language, literal)}/preview`), { pattern, options }),
+			serialise: knownTermPlan
+		},
+		known_term_remove: {
+			name: "known_term_remove",
+			declaredArgs: KNOWN_TERM_ARGS,
+			parse: (args) => parseTerms(args, KNOWN_TERM_ARGS),
+			preview: ({ language, literal }) =>
+				post(new URL(`${knownTerm(language, literal)}/delete-preview`), {}),
+			serialise: knownTermPlan
+		},
 		newsreport_clear: {
 			name: "newsreport_clear",
 			...idList("reportIds", NEWS_REPORT_CLEAR_MAX),
