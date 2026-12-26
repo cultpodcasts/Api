@@ -1911,7 +1911,12 @@ export const catalogueIdentityIdsBodySchema = z.object({
 /** Api.Dtos.CatalogueIdentityLookupRequest — POST /catalogue/identity/lookup */
 export const catalogueIdentityLookupRequestSchema = z.object({
 	kind: z.enum(["Film", "TvShow", "TvShowEpisode"]),
-	title: z.string().min(1),
+	title: z.string().min(1).optional()
+		.describe("Film / TV show name, or episode title. Required, except for a film looked up by id."),
+	imdbId: z.string().nullable().optional()
+		.describe("Film only: look the title up by this IMDb title id (`tt` then digits). Send this or tmdbId, not both."),
+	tmdbId: z.number().int().positive().nullable().optional()
+		.describe("Film only: look the title up by this TMDB movie id."),
 	year: z.number().int().nullable().optional(),
 	showName: z.string().nullable().optional(),
 	showTmdbId: z.number().int().nullable().optional(),
@@ -1919,12 +1924,25 @@ export const catalogueIdentityLookupRequestSchema = z.object({
 	showImdbId: z.string().nullable().optional(),
 	identityDecision: z.enum(["select", "continue", "cancel"]).nullable().optional(),
 	selectedIdentityKey: z.string().nullable().optional()
+}).refine(
+	(body) => {
+		const ids = [body.imdbId?.trim(), body.tmdbId].filter(Boolean).length;
+		return body.kind === "Film" && ids > 0 ? ids === 1 : Boolean(body.title);
+	},
+	{ message: "title is required, except for a Film looked up by imdbId or tmdbId (one of them)." }
+);
+
+/** POST /catalogue/identity/lookup 503: TMDB could not be read on a lookup by id (RPP#2121). */
+export const catalogueIdentityLookupRetryableSchema = z.object({
+	message: z.string().optional(),
+	retryable: z.literal(true).describe("Always true on a forwarded 503: nothing was read, send the request again shortly.")
 });
 
 /** Api.Dtos.CatalogueIdentityLookupResponse */
 export const catalogueIdentityLookupResponseSchema = z.object({
 	status: z.enum(["Matched", "Ambiguous", "NoMatch"]),
 	message: z.string().nullable().optional(),
+	title: z.string().nullable().optional().describe("The film's title, on a Matched lookup by id."),
 	ids: catalogueIdentityIdsBodySchema.nullable().optional(),
 	parentIds: catalogueIdentityIdsBodySchema.nullable().optional(),
 	identityDecision: catalogueIdentityDecisionSchema.nullable().optional()
