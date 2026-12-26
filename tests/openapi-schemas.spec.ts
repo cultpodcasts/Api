@@ -222,6 +222,20 @@ describe("openapi Zod schemas", () => {
 		}).identityDecision?.candidates[0].pageUrl).toContain("language=en-US");
 	});
 
+	it("needs no title only for a film looked up by one id (RPP#2121)", () => {
+		const ok = (body: unknown) => catalogueIdentityLookupRequestSchema.safeParse(body).success;
+
+		expect(ok({ kind: "Film", imdbId: "tt0000001" })).toBe(true);
+		expect(ok({ kind: "Film", tmdbId: 42 })).toBe(true);
+		expect(ok({ kind: "Film", title: "Synthetic" })).toBe(true);
+		expect(ok({ kind: "Film" })).toBe(false);
+		expect(ok({ kind: "Film", imdbId: " " })).toBe(false);
+		expect(ok({ kind: "Film", tmdbId: 42, imdbId: "tt0000001" })).toBe(false);
+		expect(ok({ kind: "Film", tmdbId: 0 })).toBe(false);
+		expect(ok({ kind: "TvShow", tmdbId: 42 })).toBe(false);
+		expect(catalogueIdentityLookupResponseSchema.parse({ status: "Matched", title: "Synthetic" }).title).toBe("Synthetic");
+	});
+
 	it("accepts discovery submit body matching Azure DiscoverySubmitRequest", () => {
 		const parsed = discoverySubmitRequestSchema.parse({
 			ids: ["550e8400-e29b-41d4-a716-446655440000"],

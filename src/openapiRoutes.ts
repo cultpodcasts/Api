@@ -277,6 +277,7 @@ import {
 	discoverySessionSnapshotSchema,
 	catalogueIdentityLookupRequestSchema,
 	catalogueIdentityLookupResponseSchema,
+	catalogueIdentityLookupRetryableSchema,
 	catalogueIndexResponseSchema,
 	catalogueIndexRejectionSchema,
 	catalogueIndexTimedOutSchema,
@@ -1852,11 +1853,13 @@ export const CatalogueIdentityLookupRoute = createOpenApiRoute(catalogueIdentity
 		description:
 			"Best-effort IMDb / TMDB / TheTVDB probe for Film, TvShow, or TvShowEpisode. Does not write Cosmos — " +
 			"the curator applies returned ids to the form, then saves. Ambiguous matches return candidates with " +
-			"optional pageUrl, thumbnailUrl, and description for a picker; send identityDecision=select with selectedIdentityKey to resolve.",
+			"optional pageUrl, thumbnailUrl, and description for a picker; send identityDecision=select with selectedIdentityKey to resolve. " +
+			"A Film may instead send one of imdbId or tmdbId with no title: the answer carries the film's title and ids.",
 		request: { body: jsonBody(catalogueIdentityLookupRequestSchema) },
 		responses: {
 			200: { description: "Matched, Ambiguous, or NoMatch", ...contentJson(catalogueIdentityLookupResponseSchema) },
-			400: { description: "Invalid kind/title", ...contentJson(errorSchema) },
+			400: { description: "Invalid kind/title, both ids, or a malformed id", ...contentJson(errorSchema) },
+			503: { description: "TMDB could not be read on a lookup by id (not a NoMatch); retryable", ...contentJson(catalogueIdentityLookupRetryableSchema) },
 			...serverErrorResponse,
 			...authResponses
 		}

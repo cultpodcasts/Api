@@ -15,6 +15,8 @@ export async function catalogueIdentityLookup(c: Auth0ActionContext): Promise<Re
 		body,
 		successStatuses: [200],
 		forwardStatuses: [400, 401, 500],
+		// TMDB could not be read on a lookup by id (RPP#2121): Azure says retryable, so keep the 503.
+		forwardRetryableJsonStatuses: [503],
 		logName: "secure-catalogue-identity-lookup-endpoint"
 	});
 }

@@ -128,6 +128,46 @@ describe("POST /catalogue/identity/lookup", () => {
 		expect(resp.status).toBe(400);
 	});
 
+	const lookup = async (body: unknown, upstream: Response) => {
+		const fetchMock = vi.fn(async () => upstream);
+		vi.stubGlobal("fetch", fetchMock);
+		const app = appWithPermissions("/catalogue/identity/lookup", "post", catalogueIdentityLookup, ["curate"]);
+		const resp = await app.request(
+			"/catalogue/identity/lookup",
+			{ method: "POST", headers: authJsonHeaders, body: JSON.stringify(body) },
+			testEnv()
+		);
+		return { resp, fetchMock };
+	};
+
+	it.each([{ kind: "Film", imdbId: "tt0000001" }, { kind: "Film", tmdbId: 42 }])(
+		"passes an id-only film lookup to Azure and returns its title (RPP#2121): %o",
+		async (body) => {
+			const payload = { status: "Matched", title: "Synthetic Title", ids: { imdbId: "tt0000001", tmdbId: null } };
+
+			const { resp, fetchMock } = await lookup(body, new Response(JSON.stringify(payload), { status: 200 }));
+
+			expect(resp.status).toBe(200);
+			expect(await resp.json()).toEqual(payload);
+			const [, init] = fetchMock.mock.calls[0] as unknown as [RequestInfo | URL, RequestInit];
+			expect(JSON.parse(String(init.body))).toEqual(body);
+		});
+
+	it("keeps Azure's retryable 503 (TMDB could not be read)", async () => {
+		const payload = { message: "TMDB could not be read: send the request again shortly", retryable: true };
+
+		const { resp } = await lookup({ kind: "Film", tmdbId: 42 }, new Response(JSON.stringify(payload), { status: 503 }));
+
+		expect(resp.status).toBe(503);
+		expect(await resp.json()).toEqual(payload);
+	});
+
+	it("does not forward a bare gateway 503", async () => {
+		const { resp } = await lookup({ kind: "Film", tmdbId: 42 }, new Response("<html/>", { status: 503 }));
+
+		expect(resp.status).toBe(500);
+	});
+
 	it("returns 403 without curate and does not call Azure", async () => {
 		const fetchMock = vi.fn();
 		vi.stubGlobal("fetch", fetchMock);
