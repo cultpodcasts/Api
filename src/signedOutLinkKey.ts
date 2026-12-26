@@ -28,7 +28,16 @@ export function signedOutLinkKey(url: string): string {
 	return `${host}${path}${query ? `?${query}` : ""}${spotify ? "" : parsed.hash}`;
 }
 
+/** Embed paths that name a playlist or a channel's live stream, though they are shaped like a video id. */
+const NOT_VIDEO_IDS = new Set(["videoseries", "live_stream"]);
+
+/** The video the URL names, else undefined: the URL is then compared by its path and query. */
 function youtubeVideoId(host: string, url: URL): string | undefined {
+	const candidate = youtubeVideoSegment(host, url);
+	return candidate && /^[\w-]{11}$/.test(candidate) && !NOT_VIDEO_IDS.has(candidate) ? candidate : undefined;
+}
+
+function youtubeVideoSegment(host: string, url: URL): string | undefined {
 	const [first, second] = url.pathname.split("/").filter(Boolean);
 	if (host === "youtu.be") {
 		return first;

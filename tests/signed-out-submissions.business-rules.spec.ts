@@ -355,13 +355,13 @@ describe("dismissing a signed-out submission (Api#488)", () => {
 });
 
 describe("one row per link (cultpodcasts/website#880)", () => {
-	const video = "https://www.youtube.com/watch?v=aBc123";
-	const copies = ["https://youtu.be/aBc123?si=share", "http://m.youtube.com/watch?v=aBc123&t=30s"];
+	const video = "https://www.youtube.com/watch?v=aBcDeF12345";
+	const copies = ["https://youtu.be/aBcDeF12345?si=share", "http://m.youtube.com/watch?v=aBcDeF12345&t=30s"];
 
 	function queued() {
 		const queue = queueDb();
 		const oldest = queue.add(video, "2026-12-01 00:00:00");
-		const other = queue.add("https://www.youtube.com/watch?v=abc123");
+		const other = queue.add("https://www.youtube.com/watch?v=abcdef12345");
 		const newer = queue.add(copies[0], "2026-12-02 00:00:00");
 		const newest = queue.add(copies[1], "2026-12-03 00:00:00");
 		return { queue, oldest, other, newer, newest };
@@ -432,6 +432,9 @@ describe("one row per link (cultpodcasts/website#880)", () => {
 		["https://example.com/#/one", "https://example.com/#/two"],
 		["https://example.com/a?si=1", "https://example.com/a?si=2"],
 		["https://youtube.com/playlist?list=a", "https://youtube.com/playlist?list=b"],
+		["https://www.youtube.com/embed/videoseries?list=PLa", "https://www.youtube.com/embed/videoseries?list=PLb"],
+		["https://www.youtube.com/embed/live_stream?channel=UCa", "https://www.youtube.com/embed/live_stream?channel=UCb"],
+		["https://youtube.com/watch?v=short&list=a", "https://youtube.com/watch?v=short&list=b"],
 		["not a url", "not a url either"]
 	])("Business rule: %s and %s are different links", (a, b) => {
 		expect(signedOutLinkKey(a)).not.toBe(signedOutLinkKey(b));
