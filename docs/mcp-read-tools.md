@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eight tools below |
+| `tools/list` | The eight read tools below and one [trial-run tool](#trial-runs-of-write-tools-api412) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -52,6 +52,18 @@ deployed the tools return Azure's refusal.
 
 `get_known_terms` reads the `*` and `en` title-casing documents, which are what the indexer uses, and returns only
 their known terms.
+
+## Trial runs of write tools (Api#412)
+
+`newsreport_clear` (`reportIds` 1 to 100, `reason`, `requestedBy`, `apply` only `false`) says what
+`POST newsshow/reports/clear` would do. It asks Azure's look-only `POST newsshow/reports/clear/preview` with the
+caller's token (RPP#2135) and changes nothing; there is no apply path.
+
+- M2M `read:mcp` only: a person's sign-in is refused.
+- It needs the audit log: `503` until `mcpAuditDB` is bound (below).
+- Returns `{ mode, status, plan, planHash, counts, auditId }`. `plan` is `wouldBeAccepted`, `reports` (with the show
+  each holds now, for an undo), `alreadyClearedReportIds`, `notFoundReportIds`, `conflictReportIds` and `error`.
+- Until Azure has the preview route the tool reports `HTTP 404: the preview failed`.
 
 ## `search_docs` (Api#442)
 
@@ -92,7 +104,7 @@ refused by the rate limit are kept 400 days.
 Stored summaries are always valid JSON: a long one is shortened by structure and says so (`truncated`, with the
 original `count`).
 
-`src/mcpDryRun.ts` is the framework for the write tools' trial runs. No write tool is listed.
+`src/mcpDryRun.ts` is the framework for the write tools' trial runs.
 A preview answering 401, 403 or 429 is recorded `refused` (401 and 403 are then kept; 429 follows the rate-limit rule
 above); any other failure is recorded `error`.
 

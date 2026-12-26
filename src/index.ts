@@ -26,6 +26,7 @@ import { handleMcpPayload, JSON_RPC_ERRORS } from './mcpServer';
 import { mcpOriginAllowed } from './mcpOrigin';
 import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
+import { callMcpWriteTool } from './mcpWriteTools';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -368,13 +369,17 @@ mcpApp.post('/', async (c) => {
 	} catch {
 		return c.json({ jsonrpc: '2.0', id: null, error: { code: JSON_RPC_ERRORS.parse, message: 'Parse error' } }, 400);
 	}
+	const caller = {
+		clientId: payload!.azp || payload!.sub || 'unknown',
+		subject: payload!.sub,
+		requestIp: c.req.header('CF-Connecting-IP'),
+		workerVersion: openApiDocumentVersion
+	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
-		audit: auditReadTools(c.env.mcpAuditDB, {
-			clientId: payload!.azp || payload!.sub || 'unknown',
-			subject: payload!.sub,
-			requestIp: c.req.header('CF-Connecting-IP'),
-			workerVersion: openApiDocumentVersion
+		audit: auditReadTools(c.env.mcpAuditDB, caller),
+		write: (name, args) => callMcpWriteTool(name, args, {
+			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
 		}),
 		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
 			method: 'GET',
