@@ -18,6 +18,9 @@ export const SEARCH_PROBE_CRON = "*/5 * * * *";
 /** The cheapest search that must have a hit: the newest document, read off the release index. No count or facets. */
 export const SEARCH_PROBE_BODY = JSON.stringify({ search: "*", top: 1 });
 
+/** Starts the `requestId` of a test search, so its search Worker log lines can be left out of the figures. */
+export const SEARCH_PROBE_REQUEST_ID_PREFIX = "probe-";
+
 /** `blob1` of a probe data point, so it is never counted as a visitor search. */
 export const SEARCH_PROBE_MARK = "probe";
 
@@ -30,13 +33,15 @@ export async function runSearchProbe(env: Env): Promise<void> {
 	const primary = parseSearchPrimaryConfig(env).engine;
 	let result: D1SearchFetchResult | undefined;
 	let thrown: string | undefined;
+	const requestId = `${SEARCH_PROBE_REQUEST_ID_PREFIX}${crypto.randomUUID()}`;
 	try {
 		for (let attempt = 1; attempt <= SEARCH_PRIMARY_MAX_ATTEMPTS; attempt++) {
 			result = await fetchD1Search({
 				fetcher: d1SearchFetcher(env),
 				url: searchShadowUrl(env.apihost),
 				requestBody: SEARCH_PROBE_BODY,
-				timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS
+				timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS,
+				requestId
 			});
 			if (result.ok || !d1PrimaryIsRetriable(result)) break;
 		}
@@ -50,6 +55,7 @@ export async function runSearchProbe(env: Env): Promise<void> {
 	if (!healthy) {
 		console.error({
 			message: "search probe failed",
+			requestId,
 			probeStatus: status,
 			probeError: thrown ?? (result?.ok === false ? result.error : "no results")
 		});

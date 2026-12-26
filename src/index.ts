@@ -428,7 +428,11 @@ registerOpenApiRoutes(openapi);
 export default {
 	fetch: app.fetch,
 	async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-		ctx.waitUntil(controller?.cron === SEARCH_PROBE_CRON ? runSearchProbe(env) : pruneHeroCurationScheduled(env));
+		if (controller?.cron === SEARCH_PROBE_CRON) {
+			ctx.waitUntil(runSearchProbe(env));
+			return;
+		}
+		ctx.waitUntil(pruneHeroCurationScheduled(env));
 		if (env.mcpAuditDB) {
 			ctx.waitUntil(purgeMcpAudit(env.mcpAuditDB, openApiDocumentVersion)
 				.catch((error) => console.error('mcp audit: purge failed', error)));

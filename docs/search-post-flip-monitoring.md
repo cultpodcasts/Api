@@ -110,6 +110,7 @@ Read: `arrivals = search: request arrival`; `finished = search: d1 read + search
 - **Error share** = `search: D1 failure / arrivals`.
 - **Slow share** = `search: slow request / arrivals`.
 - **Aborts** = `search: caller aborted` (best effort, so a floor, never a ceiling).
+- **Test searches** (Api #506) are counted here too: about 12 arrivals and 12 `search: d1 read` an hour (288 a day), and up to twice that while they fail. See [Leaving out the test searches](#leaving-out-the-test-searches).
 
 ### S2. `flip s2 d1 failures by class` (search Worker)
 
@@ -171,8 +172,18 @@ soak doc only says "list events".
 ```
 
 Handler time on the search Worker, successful reads only, so it excludes the service-binding hop and failed
-requests. The user-facing latency is S6. Add a group-by on `colo` to see per-colo stalls (Api #392 found them in
+requests. It includes the test searches (Api #506), whose trivial reads pull the percentiles down: [leave them out](#leaving-out-the-test-searches). The user-facing latency is S6. Add a group-by on `colo` to see per-colo stalls (Api #392 found them in
 1 to 3 minute bursts).
+
+#### Leaving out the test searches
+
+The [test search](#test-search-for-quiet-hours-api-506) sends a `requestId` starting `probe-`. Add this filter to S1 to S4:
+
+```json
+{ "key": "requestId", "operation": "not_includes", "type": "string", "value": "probe-" }
+```
+
+It needs `requestId` to be indexed (UNVERIFIED, above). Check the first time that the filtered S1 arrivals are lower than the unfiltered ones by about 12 an hour and not empty. If not, run unfiltered and subtract 12 an hour from arrivals and from `search: d1 read`; S4 percentiles then include the test reads.
 
 ### S5. `flip s5 caller aborts` (search Worker, events)
 
@@ -270,7 +281,8 @@ Builder works only if the field is indexed or free-text search covers it (UNVERI
    soak dashboard's Azure p95. This is the latency baseline.
 3. Record the production `api` version id and its vars (RPP runbook draft F5, Q9) and note the time of the flip
    (UTC). Every checkpoint below is measured from that time.
-4. Record the zero-state: search Worker arrivals per hour and slow-line count per hour at current shadow volume.
+4. Record the zero-state: search Worker arrivals per hour and slow-line count per hour at current shadow volume,
+   [leaving out the test searches](#leaving-out-the-test-searches).
 
 ## Checkpoints
 
@@ -367,7 +379,7 @@ WHERE accountTag = '<ACCOUNT_TAG>'
 
 The api Worker's `*/5 * * * *` cron (production only) asks the D1 search Worker for the newest document (`search: "*"`, `top: 1`), with the served path's 3 s timeout and one retry. Healthy is HTTP 200 with at least one result. It records one data point in the same dataset: `blob1` `probe`, `blob2` the primary engine, `double1` 1 when unhealthy, `double2` HTTP status (0 when there was no answer).
 
-It is not a `/search` request, so it is in neither S6 / S7 nor the visitor monitor above, and no figure needs adjusting. It does not exercise the public route, the api's `/search` handler or full-text matching.
+It is not a `/search` request, so it is in neither S6 / S7 nor the visitor monitor above. It **is** a `docs/search` request on the search Worker, so S1 to S4 count it unless [left out](#leaving-out-the-test-searches). It does not exercise the public route, the api's `/search` handler or full-text matching.
 
 **Second monitor:** same settings as above (Manual time range, execution interval 1 minute, Jon's email), threshold **value > 1**. It fires when at least two test searches in 15 minutes failed while D1 is primary, so about 5 to 10 minutes into an outage. Check searches are still failing before rolling back.
 
@@ -378,6 +390,16 @@ WHERE accountTag = '<ACCOUNT_TAG>'
   AND timestamp >= NOW() - INTERVAL '15' MINUTE
   AND blob1 = 'probe'
   AND blob2 = 'd1'
+```
+
+**Test notification** (after the merge, before or after the flip, breaks nothing): create a temporary monitor with the query below, threshold **value > 0**, same destination. It fires on any test search. Check the email arrives, then delete it.
+
+```sql
+SELECT COUNT(*) AS value
+FROM events.analyticsEngine.Analytics
+WHERE accountTag = '<ACCOUNT_TAG>'
+  AND timestamp >= NOW() - INTERVAL '15' MINUTE
+  AND blob1 = 'probe'
 ```
 
 It cannot report that the cron itself has stopped. Cost: 288 test searches a day, each reading only a handful of rows, and 288 data points.

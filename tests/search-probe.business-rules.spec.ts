@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 
 import worker from "../src/index";
-import { runSearchProbe, SEARCH_PROBE_BODY, SEARCH_PROBE_CRON, SEARCH_PROBE_MARK } from "../src/searchProbe";
+import { runSearchProbe, SEARCH_PROBE_BODY, SEARCH_PROBE_CRON, SEARCH_PROBE_MARK, SEARCH_PROBE_REQUEST_ID_PREFIX } from "../src/searchProbe";
 import { testEnv } from "./honoTestApp";
 
 beforeEach(() => {
@@ -91,11 +91,42 @@ describe("quiet-hours test search (cultpodcasts/Api#506)", () => {
 		expect(fetch).not.toHaveBeenCalled();
 	});
 
+	it("Business rule: the 5-minute cron never runs the MCP audit purge", async () => {
+		const { env } = setup([answer(200)]);
+		const prepare = vi.fn(() => {
+			throw new Error("no database here");
+		});
+		const bound = { ...env, mcpAuditDB: { prepare } as unknown as D1Database };
+		const tasks: Promise<unknown>[] = [];
+		const ctx = { waitUntil: (p: Promise<unknown>) => tasks.push(p) } as unknown as ExecutionContext;
+
+		await worker.scheduled({ cron: SEARCH_PROBE_CRON } as ScheduledController, bound, ctx);
+		await Promise.allSettled(tasks);
+
+		expect(prepare).not.toHaveBeenCalled();
+		await worker.scheduled({ cron: "0 */6 * * *" } as ScheduledController, bound, ctx);
+		await Promise.allSettled(tasks);
+
+		expect(prepare).toHaveBeenCalled();
+	});
+
+	it("Business rule: its search Worker log lines carry a recognisable requestId, the same on the retry", async () => {
+		const { env, fetch } = setup([answer(503)]);
+
+		await runSearchProbe(env);
+
+		const ids = fetch.mock.calls.map((call) => (call[1]?.headers as Record<string, string>)["x-request-id"]);
+		expect(ids).toHaveLength(2);
+		expect(ids[0].startsWith(SEARCH_PROBE_REQUEST_ID_PREFIX)).toBe(true);
+		expect(ids[1]).toBe(ids[0]);
+	});
+
 	it("Business rule: the documented monitor reads what the probe writes", () => {
 		const doc = readFileSync(resolve(__dirname, "../docs/search-post-flip-monitoring.md"), "utf8");
 
 		expect(doc).toContain(`blob1 = '${SEARCH_PROBE_MARK}'`);
 		expect(doc).toContain("blob2 = 'd1'");
+		expect(doc).toContain(`"not_includes", "type": "string", "value": "${SEARCH_PROBE_REQUEST_ID_PREFIX}"`);
 		expect(doc).toContain("SELECT SUM(double1) AS value");
 	});
 });
