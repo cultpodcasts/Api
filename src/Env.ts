@@ -99,6 +99,7 @@ export type Env = {
 	apiDB: D1Database;
 	/** MCP audit log, `cultpodcasts-mcp-audit` (cultpodcasts/Api#412). Not bound until the database exists. */
 	mcpAuditDB?: D1Database;
+	/** One data point per `/search` request, read by the D1 outage monitor (Api #503). */
 	Analytics: AnalyticsEngineDataset;
 	/**
 	 * Search shadow soak samples (cultpodcasts/Api#304): one data point per `search shadow` sample,
