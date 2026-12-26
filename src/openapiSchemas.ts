@@ -1055,6 +1055,11 @@ export const podcastChangeRequestSchema = z.object({
 		.describe(
 			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
 		),
+	declinedFilmIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("Films never offered to this podcast again (Keep as podcast). Replaces the list; an empty list clears it; omitted or null leaves it unchanged."),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	clearYouTubeIndexingHints: z
@@ -1206,6 +1211,11 @@ export const podcastDtoSchema = z.object({
 		.describe(
 			"Podcast carries films: discovery offers an existing film on an exact title match for results held by this podcast (suggestion only)"
 		),
+	declinedFilmIds: z
+		.array(z.string().uuid())
+		.optional()
+		.nullable()
+		.describe("Films never offered to this podcast again (Keep as podcast). Omitted when there are none."),
 	youTubeChannelId: z.string().optional().nullable(),
 	youTubePlaylistId: z.string().optional().nullable(),
 	youTubePlaylistIdHistory: z
