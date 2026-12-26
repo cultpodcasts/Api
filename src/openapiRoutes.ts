@@ -3139,11 +3139,12 @@ export const GetSignedOutSubmissionsRoute = createOpenApiRoute(getSignedOutSubmi
 		tags: [OpenApiTags.Submission],
 		summary: "List the signed-out submit queue",
 		description:
-			"Query. The URLs sent by signed-out callers that have not been promoted or dismissed, newest first. Does not depend on `submitStaging:Enabled`.",
+			"Query. The links sent by signed-out callers that have not been promoted or dismissed, newest first. The same link " +
+			"is one entry: `id`, `url` and `createdAt` are its newest submission's. Does not depend on `submitStaging:Enabled`.",
 		request: {
 			query: z.object({
 				limit: z.string().optional().describe("1 to 200, default 100."),
-				before: z.string().optional().describe("Only rows with a lower id (paging).")
+				before: z.string().optional().describe("Only links whose `id` is lower (paging).")
 			})
 		},
 		responses: {
@@ -3161,7 +3162,7 @@ export const PostSignedOutSubmissionDismissRoute = createOpenApiRoute(postSigned
 		tags: [OpenApiTags.Submission],
 		summary: "Dismiss a signed-out submission",
 		description:
-			"Command. Hides the row from the queue list; the row is kept. Dismissing it again is a no-op. Nothing is sent to Azure.",
+			"Command. Hides the row and every other submission of the same link from the queue list; rows are kept. Dismissing again is a no-op. Nothing is sent to Azure.",
 		request: { params: z.object({ id: z.string().describe("The queue row id.") }) },
 		responses: {
 			202: { description: "Dismissed (empty body); GET the list to read it" },

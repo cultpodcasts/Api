@@ -3,6 +3,7 @@ import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { Endpoint } from "./Endpoint";
 import { LogCollector } from "./LogCollector";
+import { signedOutLinkKey } from "./signedOutLinkKey";
 import { isPermittedForAzureProxy, proxyToAzure } from "./proxyToAzure";
 
 /**
@@ -18,6 +19,8 @@ import { isPermittedForAzureProxy, proxyToAzure } from "./proxyToAzure";
 export const signedOutQueuePermission = "curate";
 const DEFAULT_LIMIT = 100;
 export const SIGNED_OUT_QUEUE_MAX_LIMIT = 200;
+/** Newest open rows read to group copies of a link. Older ones appear once newer ones are dealt with. */
+export const SIGNED_OUT_QUEUE_SCAN_LIMIT = 5000;
 /** Azure's outcomes (all 200) after which the row is done with. */
 const PROMOTED_OUTCOMES = ["Staged", "AlreadyStaged", "AlreadyInCatalogue"];
 const logName = "secure-signed-out-submissions-endpoint";
@@ -57,30 +60,55 @@ function queueUnavailable(c: Auth0ActionContext, event: string): Response {
 type QueueRow = { id: number; url: string; createdAt: string | number };
 
 /**
- * One page of the queue without dismissed rows. Until migrations/0003 is applied there is no `dismissedAt` column, so
- * nothing can have been dismissed and every unpromoted row is listed. Only that error falls back.
+ * The newest open rows: neither promoted nor dismissed. Until migrations/0003 is applied there is no `dismissedAt`
+ * column, so nothing can have been dismissed and every unpromoted row is open. Only that error falls back.
  */
-async function queuedRows(db: D1Database, before: number | null, limit: number): Promise<QueueRow[]> {
-	const page = async (filter: string) =>
+async function openRows(db: D1Database): Promise<QueueRow[]> {
+	const read = async (filter: string) =>
 		(
 			await db
 				.prepare(
-					`SELECT id, url, createdAt FROM "Submissions" WHERE promotedAt IS NULL${filter} AND (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2`
+					`SELECT id, url, createdAt FROM "Submissions" WHERE promotedAt IS NULL${filter} ORDER BY id DESC LIMIT ?1`
 				)
-				.bind(before, limit)
+				.bind(SIGNED_OUT_QUEUE_SCAN_LIMIT)
 				.all<QueueRow>()
 		).results;
 	try {
-		return await page(" AND dismissedAt IS NULL");
+		return await read(" AND dismissedAt IS NULL");
 	} catch (error) {
 		if (!/no such column: dismissedAt/i.test(String(error))) {
 			throw error;
 		}
-		return page("");
+		return read("");
 	}
 }
 
-/** Query: the rows not yet promoted or dismissed, newest first. */
+type QueueGroup = { newest: QueueRow; oldest: QueueRow; count: number };
+
+/** One group per link, ordered by its newest row. `rows` are newest first. */
+function byLink(rows: QueueRow[]): QueueGroup[] {
+	const groups = new Map<string, QueueGroup>();
+	for (const row of rows) {
+		const key = signedOutLinkKey(row.url);
+		const group = groups.get(key);
+		if (group) {
+			group.oldest = row;
+			group.count++;
+		} else {
+			groups.set(key, { newest: row, oldest: row, count: 1 });
+		}
+	}
+	return [...groups.values()];
+}
+
+/** The ids of the row and of every open row with the same link, as a JSON array for `json_each`. */
+async function idsOfSameLink(db: D1Database, id: number, url: string): Promise<string> {
+	const key = signedOutLinkKey(url);
+	const copies = (await openRows(db)).filter((row) => row.id !== id && signedOutLinkKey(row.url) === key);
+	return JSON.stringify([id, ...copies.map((row) => row.id)]);
+}
+
+/** Query: the links not yet promoted or dismissed, one entry each, newest first. */
 export async function getSignedOutSubmissions(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["GET", "OPTIONS"], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
@@ -100,13 +128,20 @@ export async function getSignedOutSubmissions(c: Auth0ActionContext): Promise<Re
 	}
 	let rows: QueueRow[];
 	try {
-		rows = await queuedRows(c.env.apiDB, before, limit + 1);
+		rows = await openRows(c.env.apiDB);
 	} catch {
 		return queueUnavailable(c, "signed_out_queue.list_failed");
 	}
+	const groups = byLink(rows).filter((group) => before === null || group.newest.id < before);
 	return c.json({
-		submissions: rows.slice(0, limit).map((row) => ({ id: row.id, url: row.url, createdAt: utcIso(row.createdAt) })),
-		hasMore: rows.length > limit
+		submissions: groups.slice(0, limit).map(({ newest, oldest, count }) => ({
+			id: newest.id,
+			url: newest.url,
+			createdAt: utcIso(newest.createdAt),
+			count,
+			firstCreatedAt: utcIso(oldest.createdAt)
+		})),
+		hasMore: groups.length > limit
 	});
 }
 
@@ -123,7 +158,7 @@ async function isPromotedResponse(response: Response): Promise<boolean> {
 }
 
 /**
- * Command: stage one queued URL. A promoted row is not sent again. Azure is idempotent, so a row left unmarked
+ * Command: stage one queued URL and mark every open copy of the link. A promoted row is not sent again. Azure is idempotent, so a row left unmarked
  * (a failed update, or two calls at once) is safe to promote again.
  */
 export async function postSignedOutSubmissionPromote(c: Auth0ActionContext): Promise<Response> {
@@ -164,8 +199,10 @@ export async function postSignedOutSubmissionPromote(c: Auth0ActionContext): Pro
 	if (await isPromotedResponse(response)) {
 		try {
 			await c.env.apiDB
-				.prepare('UPDATE "Submissions" SET promotedAt = CURRENT_TIMESTAMP WHERE id = ?1 AND promotedAt IS NULL')
-				.bind(id)
+				.prepare(
+					'UPDATE "Submissions" SET promotedAt = CURRENT_TIMESTAMP WHERE id IN (SELECT value FROM json_each(?1)) AND promotedAt IS NULL'
+				)
+				.bind(await idsOfSameLink(c.env.apiDB, id, row.url))
 				.run();
 		} catch {
 			const logCollector = new LogCollector();
@@ -177,7 +214,7 @@ export async function postSignedOutSubmissionPromote(c: Auth0ActionContext): Pro
 	return response;
 }
 
-/** Command: hide a queued row from the list. The row is kept, and the first dismissal time stands. */
+/** Command: hide a link, every open copy, from the list. Rows are kept, and the first dismissal time stands. */
 export async function postSignedOutSubmissionDismiss(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
 	const refused = refusal(c);
@@ -189,13 +226,18 @@ export async function postSignedOutSubmissionDismiss(c: Auth0ActionContext): Pro
 		return c.json({ error: "id must be a submission id" }, 400);
 	}
 	try {
-		const row = await c.env.apiDB.prepare('SELECT id FROM "Submissions" WHERE id = ?1').bind(id).first();
+		const row = await c.env.apiDB
+			.prepare('SELECT url FROM "Submissions" WHERE id = ?1')
+			.bind(id)
+			.first<{ url: string }>();
 		if (!row) {
 			return c.json({ error: "Unknown submission" }, 404);
 		}
 		await c.env.apiDB
-			.prepare('UPDATE "Submissions" SET dismissedAt = CURRENT_TIMESTAMP WHERE id = ?1 AND dismissedAt IS NULL')
-			.bind(id)
+			.prepare(
+				'UPDATE "Submissions" SET dismissedAt = CURRENT_TIMESTAMP WHERE id IN (SELECT value FROM json_each(?1)) AND dismissedAt IS NULL'
+			)
+			.bind(await idsOfSameLink(c.env.apiDB, id, row.url))
 			.run();
 	} catch {
 		return queueUnavailable(c, "signed_out_queue.dismiss_failed");

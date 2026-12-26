@@ -7,6 +7,7 @@ import {
 	postSignedOutSubmissionDismiss,
 	postSignedOutSubmissionPromote
 } from "../src/signedOutSubmissions";
+import { signedOutLinkKey } from "../src/signedOutLinkKey";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
 /** The signed-out queue promote (cultpodcasts/Api#353; RPP route POST StagedSubmissions/promote, RPP #2019). */
@@ -233,8 +234,8 @@ describe("listing the signed-out queue", () => {
 		expect(response.headers.get("cache-control")).toBe("no-store");
 		expect(await response.json()).toEqual({
 			submissions: [
-				{ id: last, url: "https://example.com/3", createdAt: "2026-12-21T09:00:00.000Z" },
-				{ id: first, url: "https://example.com/1", createdAt: "2026-12-20T10:11:12.000Z" }
+				{ id: last, url: "https://example.com/3", createdAt: "2026-12-21T09:00:00.000Z", count: 1, firstCreatedAt: "2026-12-21T09:00:00.000Z" },
+				{ id: first, url: "https://example.com/1", createdAt: "2026-12-20T10:11:12.000Z", count: 1, firstCreatedAt: "2026-12-20T10:11:12.000Z" }
 			],
 			hasMore: false
 		});
@@ -350,6 +351,93 @@ describe("dismissing a signed-out submission (Api#488)", () => {
 		const id = queue.add(url);
 
 		expect((await dismiss(queue.d1, id)).status).toBe(503);
+	});
+});
+
+describe("one row per link (cultpodcasts/website#880)", () => {
+	const video = "https://www.youtube.com/watch?v=aBcDeF12345";
+	const copies = ["https://youtu.be/aBcDeF12345?si=share", "http://m.youtube.com/watch?v=aBcDeF12345&t=30s"];
+
+	function queued() {
+		const queue = queueDb();
+		const oldest = queue.add(video, "2026-12-01 00:00:00");
+		const other = queue.add("https://www.youtube.com/watch?v=abcdef12345");
+		const newer = queue.add(copies[0], "2026-12-02 00:00:00");
+		const newest = queue.add(copies[1], "2026-12-03 00:00:00");
+		return { queue, oldest, other, newer, newest };
+	}
+
+	it("Business rule: the same link is one entry with a count, under its newest submission", async () => {
+		const { queue, other, newest } = queued();
+
+		const body = (await (await list(queue.d1)).json()) as { submissions: unknown[] };
+
+		expect(body.submissions).toEqual([
+			{ id: newest, url: copies[1], createdAt: "2026-12-03T00:00:00.000Z", count: 3, firstCreatedAt: "2026-12-01T00:00:00.000Z" },
+			expect.objectContaining({ id: other, count: 1 })
+		]);
+	});
+
+	it("Business rule: pages count links, not submissions", async () => {
+		const { queue, other, newest } = queued();
+
+		const page = (await (await list(queue.d1, "?limit=1")).json()) as { submissions: { id: number }[]; hasMore: boolean };
+		const next = (await (await list(queue.d1, `?limit=1&before=${newest}`)).json()) as typeof page;
+
+		expect(page.submissions.map((s) => s.id)).toEqual([newest]);
+		expect(page.hasMore).toBe(true);
+		expect(next.submissions.map((s) => s.id)).toEqual([other]);
+		expect(next.hasMore).toBe(false);
+	});
+
+	it("Business rule: dismissing it dismisses every copy and nothing else", async () => {
+		const { queue, oldest, other, newer, newest } = queued();
+
+		expect((await dismiss(queue.d1, newest)).status).toBe(202);
+
+		for (const id of [oldest, newer, newest]) expect(queue.row(id)!.dismissedAt).not.toBeNull();
+		expect(await listedIds(queue.d1)).toEqual([other]);
+	});
+
+	it("Business rule: promoting it sends one url and marks every copy", async () => {
+		const { queue, oldest, other, newer, newest } = queued();
+		const fetchMock = stubAzure(200, staged);
+
+		await promote(queue.d1, newest);
+
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		for (const id of [oldest, newer, newest]) expect(queue.promotedAt(id)).not.toBeNull();
+		expect(queue.promotedAt(other)).toBeNull();
+	});
+
+	it("Business rule: a refused promotion leaves every copy", async () => {
+		const { queue, newest } = queued();
+		stubAzure(422, { outcome: "Rejected", message: "no" });
+
+		await promote(queue.d1, newest);
+
+		expect(((await (await list(queue.d1)).json()) as { submissions: { count: number }[] }).submissions[0].count).toBe(3);
+	});
+
+	it.each([
+		["https://open.spotify.com/episode/abc?si=1", "https://open.spotify.com/intl-de/episode/abc/"],
+		["https://example.com/a?b=2&a=1&utm_source=x", "http://www.example.com/a/?a=1&b=2&fbclid=y"]
+	])("Business rule: %s and %s are the same link", (a, b) => {
+		expect(signedOutLinkKey(a)).toBe(signedOutLinkKey(b));
+	});
+
+	it.each([
+		["https://podcasts.apple.com/us/podcast/x/id1?i=2", "https://podcasts.apple.com/us/podcast/x/id1?i=3"],
+		["https://example.com/A", "https://example.com/a"],
+		["https://example.com/#/one", "https://example.com/#/two"],
+		["https://example.com/a?si=1", "https://example.com/a?si=2"],
+		["https://youtube.com/playlist?list=a", "https://youtube.com/playlist?list=b"],
+		["https://www.youtube.com/embed/videoseries?list=PLa", "https://www.youtube.com/embed/videoseries?list=PLb"],
+		["https://www.youtube.com/embed/live_stream?channel=UCa", "https://www.youtube.com/embed/live_stream?channel=UCb"],
+		["https://youtube.com/watch?v=short&list=a", "https://youtube.com/watch?v=short&list=b"],
+		["not a url", "not a url either"]
+	])("Business rule: %s and %s are different links", (a, b) => {
+		expect(signedOutLinkKey(a)).not.toBe(signedOutLinkKey(b));
 	});
 });
 

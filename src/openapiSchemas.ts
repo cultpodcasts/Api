@@ -2096,9 +2096,11 @@ export const signedOutSubmissionListResponseSchema = z.object({
 	submissions: z.array(z.object({
 		id: z.number().int().positive(),
 		url: z.string(),
-		createdAt: z.string().describe("UTC, ISO-8601 with `Z`.")
+		createdAt: z.string().describe("UTC, ISO-8601 with `Z`."),
+		count: z.number().int().positive().describe("Open submissions of this link."),
+		firstCreatedAt: z.string().describe("When the oldest of them arrived. UTC, ISO-8601 with `Z`.")
 	})),
-	hasMore: z.boolean().describe("More unpromoted rows exist: ask again with `before` set to the last `id`.")
+	hasMore: z.boolean().describe("More links exist: ask again with `before` set to the last `id`.")
 });
 
 /**
