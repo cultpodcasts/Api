@@ -6,7 +6,7 @@ import type { McpToolResult } from "./mcpReadTools";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
- * Framework for the write tools' trial runs (cultpodcasts/Api#412). No tool uses it yet and none is listed by `/mcp`.
+ * Framework for the write tools' trial runs (cultpodcasts/Api#412). The tools are in mcpWriteTools.ts.
  *
  * - Azure works out the plan on a look-only preview route (D2); the Worker never predicts outcomes.
  * - M2M `read:mcp` only: a person's sign-in never reaches a write tool.
