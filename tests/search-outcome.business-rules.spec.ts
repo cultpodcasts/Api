@@ -8,6 +8,7 @@ vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
 import type { Env } from "../src/Env";
 import type { ActionContext } from "../src/ActionContext";
 import { search } from "../src/search";
+import { searchLogCollector } from "../src/searchLogCollector";
 import { SearchEngine } from "../src/searchEngine";
 import { SEARCH_OUTCOME_ALERT_HOST, searchOutcomeDataPoint } from "../src/searchOutcome";
 import { testEnv } from "./honoTestApp";
@@ -71,6 +72,16 @@ describe("search outcome data points (cultpodcasts/Api#503)", () => {
 
 		expect(writeDataPoint).toHaveBeenCalledTimes(1);
 		expect(writeDataPoint.mock.calls[0][0]).toMatchObject({ blobs: [SearchEngine.Azure, SEARCH_OUTCOME_ALERT_HOST], doubles: [1, 503] });
+	});
+
+	it("Business rule: a search whose handler throws is still recorded, as a 500 under the configured engine", async () => {
+		const { writeDataPoint, dataset } = points();
+		vi.spyOn(searchLogCollector.prototype, "collectRequest").mockImplementation(() => { throw new Error("boom"); });
+
+		const response = await post({ searchPrimaryEngine: "d1", Analytics: dataset });
+
+		expect(response.status).toBe(500);
+		expect(writeDataPoint.mock.calls).toEqual([[searchOutcomeDataPoint(SearchEngine.D1, SEARCH_OUTCOME_ALERT_HOST, 500)]]);
 	});
 
 	it("Business rule: a failing data point write never changes the search answer", async () => {

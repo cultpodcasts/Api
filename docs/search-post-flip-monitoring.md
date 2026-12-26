@@ -346,8 +346,9 @@ HAVING COUNT(*) >= 10
   AND sumIf(double1, timestamp < NOW() - INTERVAL '10' MINUTE) > 0
 ```
 
-- **Fires when** more than 5% of the last 15 minutes' D1 searches failed, at least 10 searches ran, and there was a failure in each of the three 5-minute slices. A burst shorter than that does not fire. A continuous outage fires about 10 minutes after it starts, once the third slice has a failure.
-- **Minimum sample (proposed):** 10 searches in the 15 minutes (production averages about 11), and the three-slice rule means at least 3 failures. The 200-search rule above is for judging a rate and would not be met in 15 minutes.
+- **Fires when** more than 5% of the last 15 minutes' D1 searches failed, at least 10 searches ran, and there was a failure in each of the three 5-minute slices. The slices need only one failure each, so this is shorter than the 15 minutes of the rollback trigger: an outage of little more than 5 minutes can fire, about 10 minutes after it starts, even if it has already ended. One under 5 minutes cannot.
+- **Before rolling back,** check with S6 and S7 that searches are still failing.
+- **Minimum sample (accepted by Jon 26 Dec 2026, with the three-slice rule):** 10 searches in the 15 minutes (production averages about 11), and the three-slice rule means at least 3 failures. The 200-search rule above is for judging a rate and would not be met in 15 minutes.
 - **Gap:** in quiet hours (fewer than 10 searches in 15 minutes, or a slice with no searches) an outage is not reported until traffic returns.
 - **Not yet verified on this account:** that Monitors and an email destination are available on the plan, and that the editor accepts `sumIf` and `HAVING` on this dataset (it validates the query before saving).
 
