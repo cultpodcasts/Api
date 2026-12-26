@@ -62,6 +62,15 @@
 			"expectHomeHosts": ["gem.cbc.ca"],
 			"assumedTechnique": "azurePrepare",
 			"notes": "Free CBC Gem film page /{slug}; server-rendered JSON-LD Movie (og:type is video.tv_show on every page). Episodes are /{show}/s{NN}e{NN}. Survey 2026-11-01: azure, cfFetch, cfBr, and cfUsFetch all usable; recommend=azurePrepare (title Queen of Canada, publisher CBC Gem, image on images.gem.cbc.ca). No US/BR profile. RPP registers HTML extract as well."
+		},
+		{
+			"id": "abc-listen-background-briefing",
+			"service": "abcListen",
+			"url": "https://www.abc.net.au/listen/programs/backgroundbriefing/06-the-unbreakable-cult-universal-medicine-brendan-made-famous/107429534",
+			"enabled": true,
+			"expectHomeHosts": ["abc.net.au"],
+			"assumedTechnique": "azurePrepare",
+			"notes": "ABC listen episode page /listen/programs/{show}/{slug}/{id} (RPP#2159). Survey not run yet: azurePrepare is assumed, no US or BR profile."
 		}
 	]
 }
