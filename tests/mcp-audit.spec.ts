@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { finishMcpAudit, purgeMcpAudit, redact, startMcpAudit } from "../src/mcpAudit";
 import { auditReadTools } from "../src/mcpAuditedReadTool";
-import { McpDryRunTool, runMcpDryRun } from "../src/mcpDryRun";
+import { idList, McpDryRunTool, runMcpDryRun } from "../src/mcpDryRun";
 import { MCP_READ_TOOLS } from "../src/mcpReadTools";
 import { handleMcpPayload } from "../src/mcpServer";
 import { Auth0JwtPayload } from "../src/Auth0JwtPayload";
@@ -90,8 +90,7 @@ describe("read tool calls", () => {
 
 const tool: McpDryRunTool = {
 	name: "test_tool",
-	itemsKey: "reportIds",
-	maxItems: 2,
+	...idList("reportIds", 2),
 	preview: async () => new Response(JSON.stringify({ move: 2, internal: "x" })),
 	serialise: (body) => ({ move: (body as { move: number }).move })
 };
@@ -132,7 +131,7 @@ describe("dry-run framework", () => {
 		const { preview, result } = await dryRun(auditDb().db, { ...args, reportIds: ["a", "a", " b "] });
 
 		expect(result.isError).toBe(false);
-		expect(preview).toHaveBeenCalledWith(["a", "b"]);
+		expect(preview).toHaveBeenCalledWith({ items: ["a", "b"] });
 	});
 
 	it.each([
@@ -307,7 +306,7 @@ describe("tool call records", () => {
 		const audit = auditDb();
 		const items = Array.from({ length: 500 }, () => crypto.randomUUID());
 
-		await dryRun(audit.db, { reason: "tidy up", requestedBy: "ticket", [itemsKey]: items }, m2m, { itemsKey, maxItems: 500 });
+		await dryRun(audit.db, { reason: "tidy up", requestedBy: "ticket", [itemsKey]: items }, m2m, idList(itemsKey, 500));
 
 		expect(JSON.parse(audit.rows()[0].args_summary)[itemsKey]).toEqual(items);
 	});

@@ -74,6 +74,18 @@ caller's token (RPP#2135) and changes nothing; there is no apply path.
   each holds now, for an undo), `alreadyClearedReportIds`, `notFoundReportIds`, `conflictReportIds` and `error`.
 - Until Azure has the preview route the tool reports `HTTP 404: the preview failed`.
 
+`episode_move_to_news` and `newsshow_create` (Api#501) work the same way, with the same callers, audit and result
+shape. Both are trial runs only.
+
+| Tool | Arguments (besides `reason`, `requestedBy`, `apply`) | Azure preview route (RPP#2161) |
+|------|------------------------------------------------------|--------------------------------|
+| `episode_move_to_news` | `podcastId`, `episodeId` (one episode), `newsOrganisationId` or `newsOrganisationName`, `createOrganisation`, `publisher` | `POST episode/{podcastId}/{episodeId}/news/preview` |
+| `newsshow_create` | `name`, `newsOrganisationId`, `description`, `publisher`, `language`, `searchTerms` | `POST newsshow/preview` |
+
+There is no tool to create a news organisation: the move creates one (`createOrganisation`). The move plan holds the
+episode's title, release, removed and ignored values only, not a full copy of the record, so it is no basis for an
+undo. An apply path needs a full copy saved before the episode is deleted.
+
 ## `search_docs` (Api#442)
 
 There is no SQL argument. The search Worker (`workers/search/src/query-docs.ts`) holds the allow-lists, builds
