@@ -2044,6 +2044,25 @@ export const submitUrlStagedResponseSchema = z.object({
 }).strict();
 
 /**
+ * Api.Dtos.FilmCandidatesResponse (RPP #2058 / #2152). Hand-written until the contracts package that exports it is
+ * adopted.
+ */
+export const filmCandidatesResponseSchema = z.object({
+	query: z.string(),
+	total: z.number().int(),
+	films: z.array(z.object({
+		id: z.string().uuid(),
+		name: z.string(),
+		year: z.number().int().optional(),
+		description: z.string(),
+		subjects: z.array(z.string()),
+		duration: z.string().optional(),
+		image: z.string().url().optional(),
+		match: z.enum(["id", "strong", "weak"])
+	}))
+});
+
+/**
  * Api.Dtos.PodcastMergePreviewResponse (RPP #2036 / #1921). Hand-written until the contracts package that exports it is
  * adopted.
  */

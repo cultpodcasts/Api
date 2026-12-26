@@ -196,6 +196,7 @@ import {
 	episodeFilmMoveResponseSchema,
 	episodeMergeRequestSchema,
 	episodeMergeResponseSchema,
+	filmCandidatesResponseSchema,
 	filmCreateRequestSchema,
 	filmCreateResponseSchema,
 	episodeTrailerAttachRequestSchema,
@@ -289,6 +290,7 @@ import { publishEpisode, publishPodcastEpisode } from "./publish";
 import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishCatalogue";
 import { publishHomepage } from "./publishHomepage";
 import { getPodcastMergePreview } from "./getPodcastMergePreview";
+import { getEpisodeFilmCandidates } from "./getEpisodeFilmCandidates";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import {
 	deleteEliminationTerms,
@@ -1309,6 +1311,29 @@ export const GetPodcastMergePreviewRoute = createOpenApiRoute(getPodcastMergePre
         responses: {
             200: { description: "What the merge would do", ...contentJson(podcastMergePreviewResponseSchema) },
             400: { description: "Bad `sourceId`, the same podcast, or a removed podcast", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetEpisodeFilmCandidatesRoute = createOpenApiRoute(getEpisodeFilmCandidates, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Films],
+        summary: "Existing films ranked for an episode",
+        description:
+            "Query (RPP #2058). Films ranked for one podcast episode, best first. Writes nothing.",
+        request: {
+            params: z.object({ podcastId: z.string().uuid(), episodeId: z.string().uuid() }),
+            query: z.object({
+                q: z.string().optional().describe("Typed text, or a film, IMDb or TMDB id or page address. Blank searches with the episode's title."),
+                limit: z.string().optional().describe("Films returned: default 10, at most 200.")
+            })
+        },
+        responses: {
+            200: { description: "The ranked films; `total` counts every match", ...contentJson(filmCandidatesResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
