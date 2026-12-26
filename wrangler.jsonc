@@ -166,10 +166,12 @@
     }
   ],
   // Hero-curation prune, and the MCP audit purge once mcpAuditDB is bound (Api#450). Matches the schedule
-  // already set on the `api` Worker in Cloudflare.
+  // already set on the `api` Worker in Cloudflare. The 5-minute one is the search test (Api#506,
+  // src/searchProbe.ts); production only.
   "triggers": {
     "crons": [
-      "0 */6 * * *"
+      "0 */6 * * *",
+      "*/5 * * * *"
     ]
   },
   "env": {
