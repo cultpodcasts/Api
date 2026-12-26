@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eight read tools below and one [trial-run tool](#trial-runs-of-write-tools-api412) |
+| `tools/list` | The eleven read tools below and one [trial-run tool](#trial-runs-of-write-tools-api412) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -38,6 +38,7 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `get_counts` | none | `GET /search/lookup/counts`: `{ total, byKind }`, a fixed `GROUP BY kind`. |
 | `get_elimination_terms` | none | `GET /mcp-lookups/elimination-terms`: `{ terms }`, from Azure. See below. |
 | `get_known_terms` | `language` (`*`, `en`) | `GET /mcp-lookups/known-terms/{language}`: `{ language, knownTerms, isDefault }`, from Azure. See below. |
+| `get_newsshow`, `get_film`, `get_tv_show` | `id` | The record from Azure. See below. |
 | `audit_recent` | `limit` (1 to 50, default 20) | `GET /mcp-audit/recent`: `{ calls, count }`, the newest audit rows (below), without IP address, Auth0 subject or deleted-record copies. 503 until the audit database is bound. |
 
 Tool results are text content with the route's JSON body. HTTP errors come back as `isError: true` with
@@ -52,6 +53,14 @@ deployed the tools return Azure's refusal.
 
 `get_known_terms` reads the `*` and `en` title-casing documents, which are what the indexer uses, and returns only
 their known terms.
+
+## Record tools (Api#498, Api#412 D3)
+
+`get_newsshow`, `get_film` and `get_tv_show` take `id` (a film or TV show may also be named) and return Azure's
+`GET newsshow/{id}`, `film/{id}` or `tvshow/{id}` body, through `GET /mcp-lookups/{newsshow|film|tvshow}/{id}` with
+the caller's token. Callers and rate limit are those of the other read tools; the MCP audience is accepted on these
+routes only. Azure must accept the two MCP callers on those GETs (RPP#2142); until it is deployed the tools return
+Azure's refusal.
 
 ## Trial runs of write tools (Api#412)
 

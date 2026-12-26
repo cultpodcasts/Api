@@ -57,6 +57,7 @@ import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
 import { getMcpEliminationTerms, getMcpKnownTerms } from "./mcpTermsLookups";
+import { getMcpFilm, getMcpNewsShow, getMcpTvShow } from "./mcpRecordLookups";
 import { addBookmark } from "./addBookmark";
 import { createPerson } from "./createPerson";
 import { createSubject } from "./createSubject";
@@ -3018,6 +3019,32 @@ export const McpKnownTermsRoute = createOpenApiRoute(getMcpKnownTerms, {
 		}
 	}
 });
+
+function mcpRecordRoute(handler: Parameters<typeof createOpenApiRoute>[0], record: string, tool: string) {
+	return createOpenApiRoute(handler, {
+		auth: mcpReadAuth,
+		schema: {
+			tags: [OpenApiTags.Metadata],
+			summary: `One ${record} for MCP callers (read-only, read:mcp)`,
+			description:
+				`Read-only (cultpodcasts/Api#498); the route behind the \`${tool}\` MCP tool. Proxies the Azure GET with the ` +
+				"caller's token and returns its body; Azure's refusal is relayed.",
+			request: { params: z.object({ identifier: z.string() }) },
+			responses: {
+				200: { description: `The ${record}` },
+				404: { description: "Not found" },
+				409: { description: "More than one has that name" },
+				500: { description: "Upstream failure; its body is not relayed" },
+				...mcpTermsErrors,
+				...authResponses
+			}
+		}
+	});
+}
+
+export const McpNewsShowRoute = mcpRecordRoute(getMcpNewsShow, "news show", "get_newsshow");
+export const McpFilmRoute = mcpRecordRoute(getMcpFilm, "film", "get_film");
+export const McpTvShowRoute = mcpRecordRoute(getMcpTvShow, "TV show", "get_tv_show");
 
 export const McpAuditRecentRoute = createOpenApiRoute(mcpAuditRecent, {
 	auth: mcpReadAuth,

@@ -47,7 +47,7 @@ export function isMcpAudiencePath(path: string): boolean {
 		p.startsWith("/search/lookup/") ||
 		p.startsWith("/search/docs/") ||
 		p === "/mcp-lookups/elimination-terms" ||
-		/^\/mcp-lookups\/known-terms\/[^/]+$/.test(p)
+		/^\/mcp-lookups\/(known-terms|newsshow|film|tvshow)\/[^/]+$/.test(p)
 	);
 }
 
