@@ -48,7 +48,8 @@ export const streamingServiceKeys = [
 	"ard",
 	"canalPlus",
 	"abcIview",
-	"cbcGem"
+	"cbcGem",
+	"abcListen"
 ] as const;
 
 export type StreamingServiceKey = (typeof streamingServiceKeys)[number];
@@ -302,7 +303,8 @@ export const streamingSpecimenUrls: Record<StreamingServiceKey, string> = {
 	ard: "https://www.ardmediathek.de/video/Y3JpZDovL2V4YW1wbGUvaWQ",
 	canalPlus: "https://www.canalplus.com/series/example-slug/h/12345_67890",
 	abcIview: "https://iview.abc.net.au/video/EXAMPLEVIDEO01",
-	cbcGem: "https://gem.cbc.ca/example-slug"
+	cbcGem: "https://gem.cbc.ca/example-slug",
+	abcListen: "https://www.abc.net.au/listen/programs/example-show/example-episode/100000000"
 };
 
 export type StreamingMembershipKnown = {
