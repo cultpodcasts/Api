@@ -12,6 +12,7 @@ import { ProfileDurableObjectLegacy } from './ProfileDurableObjectLegacy';
 import { HeroCurationDurableObject } from './HeroCurationDurableObject';
 import { DiscoveryCurationDurableObject } from './DiscoveryCurationDurableObject';
 import { pruneHeroCurationScheduled } from './pruneHeroCurationScheduled';
+import { runSearchProbe, SEARCH_PROBE_CRON } from "./searchProbe";
 import { buildDocsPageHtml } from './resources/docsPageHtml';
 import { SEARCH_SHADOW_SOAK_PATH, searchShadowSoakPage } from './searchShadowSoakPage';
 import { openApiDocumentVersion, openApiInfoForEnvironment, resolveApiEnvironment } from './apiEnvironment';
@@ -426,8 +427,8 @@ registerOpenApiRoutes(openapi);
 
 export default {
 	fetch: app.fetch,
-	async scheduled(_controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-		ctx.waitUntil(pruneHeroCurationScheduled(env));
+	async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+		ctx.waitUntil(controller?.cron === SEARCH_PROBE_CRON ? runSearchProbe(env) : pruneHeroCurationScheduled(env));
 		if (env.mcpAuditDB) {
 			ctx.waitUntil(purgeMcpAudit(env.mcpAuditDB, openApiDocumentVersion)
 				.catch((error) => console.error('mcp audit: purge failed', error)));

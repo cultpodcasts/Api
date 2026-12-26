@@ -349,7 +349,7 @@ HAVING COUNT(*) >= 10
 - **Fires when** more than 5% of the last 15 minutes' D1 searches failed, at least 10 searches ran, and there was a failure in each of the three 5-minute slices. The slices need only one failure each, so this is shorter than the 15 minutes of the rollback trigger: an outage of little more than 5 minutes can fire, about 10 minutes after it starts, even if it has already ended. One under 5 minutes cannot.
 - **Before rolling back,** check with S6 and S7 that searches are still failing.
 - **Minimum sample (accepted by Jon 26 Dec 2026, with the three-slice rule):** 10 searches in the 15 minutes (production averages about 11), and the three-slice rule means at least 3 failures. The 200-search rule above is for judging a rate and would not be met in 15 minutes.
-- **Gap:** in quiet hours (fewer than 10 searches in 15 minutes, or a slice with no searches) an outage is not reported until traffic returns.
+- **Gap:** in quiet hours (fewer than 10 searches in 15 minutes, or a slice with no searches) this monitor does not report an outage; the [test search](#test-search-for-quiet-hours-api-506) covers that.
 - **Not yet verified on this account:** that Monitors and an email destination are available on the plan, and that the editor accepts `sumIf` and `HAVING` on this dataset (it validates the query before saving).
 
 **Test notification** (works before the flip, breaks nothing): create a second monitor with the query below, threshold **value > 0**, same destination. It fires on ordinary Azure-served traffic. Check the email arrives, then delete it.
@@ -362,6 +362,25 @@ WHERE accountTag = '<ACCOUNT_TAG>'
   AND blob1 = 'azure'
   AND blob2 = 'api.cultpodcasts.com'
 ```
+
+### Test search for quiet hours (Api #506)
+
+The api Worker's `*/5 * * * *` cron (production only) asks the D1 search Worker for the newest document (`search: "*"`, `top: 1`), with the served path's 3 s timeout and one retry. Healthy is HTTP 200 with at least one result. It records one data point in the same dataset: `blob1` `probe`, `blob2` the primary engine, `double1` 1 when unhealthy, `double2` HTTP status (0 when there was no answer).
+
+It is not a `/search` request, so it is in neither S6 / S7 nor the visitor monitor above, and no figure needs adjusting. It does not exercise the public route, the api's `/search` handler or full-text matching.
+
+**Second monitor:** same settings as above (Manual time range, execution interval 1 minute, Jon's email), threshold **value > 1**. It fires when at least two test searches in 15 minutes failed while D1 is primary, so about 5 to 10 minutes into an outage. Check searches are still failing before rolling back.
+
+```sql
+SELECT SUM(double1) AS value
+FROM events.analyticsEngine.Analytics
+WHERE accountTag = '<ACCOUNT_TAG>'
+  AND timestamp >= NOW() - INTERVAL '15' MINUTE
+  AND blob1 = 'probe'
+  AND blob2 = 'd1'
+```
+
+It cannot report that the cron itself has stopped. Cost: 288 test searches a day, each reading only a handful of rows, and 288 data points.
 
 ## Related
 
