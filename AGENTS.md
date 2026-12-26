@@ -37,7 +37,7 @@ Any new Worker secret for preview/staging **must** also be planned for productio
 
 ## Public metadata comes from search (HARD)
 
-Public metadata about films, TV shows and news, links included, comes from search. Do not add public routes or R2 side files that serve it outside search.
+Film, TV show and news details, links included, reach public pages through search. If search does not have them yet, the feature waits. Do not build another file or web address for them. What already exists stays.
 
 ## CQRS (HARD)
 
