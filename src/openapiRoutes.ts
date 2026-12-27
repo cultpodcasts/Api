@@ -52,7 +52,7 @@ import {
 	postStagedSubmissionReturn,
 	postStagedSubmissionsCommitHighConfidence
 } from "./stagedSubmissions";
-import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote } from "./signedOutSubmissions";
+import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote, postSignedOutSubmissionPromotePreview } from "./signedOutSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
@@ -131,6 +131,7 @@ import {
 	stagedSubmissionCommitOutcomeSchema,
 	signedOutSubmissionListResponseSchema,
 	signedOutSubmissionPromoteOutcomeSchema,
+	signedOutSubmissionPromotePreviewSchema,
 	stagedSubmissionCommitRequestSchema,
 	stagedSubmissionListResponseSchema,
 	stagedSubmissionMessageSchema,
@@ -3169,6 +3170,26 @@ export const PostSignedOutSubmissionDismissRoute = createOpenApiRoute(postSigned
 			400: { description: "Bad id", ...contentJson(errorSchema) },
 			404: { description: "Unknown row", ...contentJson(errorSchema) },
 			...signedOutQueueUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const PostSignedOutSubmissionPromotePreviewRoute = createOpenApiRoute(postSignedOutSubmissionPromotePreview, {
+	auth: curateAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Preview promoting a signed-out submission",
+		description:
+			`Query. ${stagedSubmissionFlagNote} What the row's link is and what promoting it would do. Writes nothing. It can ` +
+			"spend platform lookups and a page scrape, so ask once per row.",
+		request: { params: z.object({ id: z.string().describe("The queue row id.") }) },
+		responses: {
+			200: { description: "What the link is and what a promote would do", ...contentJson(signedOutSubmissionPromotePreviewSchema) },
+			400: { description: "Bad id, or Azure refused the request", ...contentJson(signedOutPromoteRefusal) },
+			404: { description: "Unknown row, or the flag is off", ...contentJson(signedOutPromoteRefusal) },
+			...signedOutQueueUnavailable,
+			...serverErrorResponse,
 			...authResponses
 		}
 	}

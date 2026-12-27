@@ -109,6 +109,7 @@ import {
 	GetSignedOutSubmissionsRoute,
 	PostSignedOutSubmissionDismissRoute,
 	PostSignedOutSubmissionPromoteRoute,
+	PostSignedOutSubmissionPromotePreviewRoute,
 	GetStagedSubmissionRoute,
 	GetStagedSubmissionsRoute,
 	PostStagedSubmissionApproveRoute,
@@ -337,6 +338,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	// commit-high-confidence is a one-segment POST and the id routes are `:id/<verb>`: no clash.
 	add("get", "/signed-out-submissions", GetSignedOutSubmissionsRoute);
 	add("post", "/signed-out-submissions/:id/promote", PostSignedOutSubmissionPromoteRoute);
+	add("post", "/signed-out-submissions/:id/promote/preview", PostSignedOutSubmissionPromotePreviewRoute);
 	add("post", "/signed-out-submissions/:id/dismiss", PostSignedOutSubmissionDismissRoute);
 	add("get", "/staged-submissions", GetStagedSubmissionsRoute);
 	add("get", "/staged-submissions/:id", GetStagedSubmissionRoute);
