@@ -284,6 +284,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"post /signed-out-submissions/{id}/promote/preview": {
+		kind: "authorised",
+		anyOf: ["curate"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /signed-out-submissions/{id}/dismiss": {
 		kind: "authorised",
 		anyOf: ["curate"],

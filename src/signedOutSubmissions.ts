@@ -214,6 +214,43 @@ export async function postSignedOutSubmissionPromote(c: Auth0ActionContext): Pro
 	return response;
 }
 
+/**
+ * Query (website#880): what the row's link is and what promoting it would do, from Azure's look-only
+ * `POST StagedSubmissions/promote/preview` (RPP #2174). Nothing is written, here or there. A POST, as it can spend
+ * platform lookups and a page scrape; it is made only for a curator, never when a link is submitted.
+ */
+export async function postSignedOutSubmissionPromotePreview(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"], omitCacheControlHeader: true });
+	c.header("Cache-Control", "no-store");
+	const refused = refusal(c);
+	if (refused) {
+		return refused;
+	}
+	const id = positiveInteger(c.req.param("id") ?? "");
+	if (id === undefined) {
+		return c.json({ error: "id must be a submission id" }, 400);
+	}
+	let row: { url: string } | null;
+	try {
+		row = await c.env.apiDB.prepare('SELECT url FROM "Submissions" WHERE id = ?1').bind(id).first<{ url: string }>();
+	} catch {
+		return queueUnavailable(c, "signed_out_queue.read_failed");
+	}
+	if (!row) {
+		return c.json({ error: "Unknown submission" }, 404);
+	}
+	return proxyToAzure(c, {
+		permission: signedOutQueuePermission,
+		endpoint: Endpoint.stagedSubmissions,
+		method: "POST",
+		pathSuffix: "/promote/preview",
+		body: JSON.stringify({ url: row.url }),
+		successStatuses: [200],
+		forwardStatuses: [400, 401, 403, 404],
+		logName
+	});
+}
+
 /** Command: hide a link, every open copy, from the list. Rows are kept, and the first dismissal time stands. */
 export async function postSignedOutSubmissionDismiss(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
