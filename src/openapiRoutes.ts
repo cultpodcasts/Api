@@ -198,6 +198,7 @@ import {
 	episodeMergeRequestSchema,
 	episodeMergeResponseSchema,
 	filmCandidatesResponseSchema,
+	discoveryFilmCandidatesResponseSchema,
 	filmCreateRequestSchema,
 	filmCreateResponseSchema,
 	episodeTrailerAttachRequestSchema,
@@ -292,6 +293,7 @@ import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishC
 import { publishHomepage } from "./publishHomepage";
 import { getPodcastMergePreview } from "./getPodcastMergePreview";
 import { getEpisodeFilmCandidates } from "./getEpisodeFilmCandidates";
+import { getDiscoveryFilmCandidates } from "./getDiscoveryFilmCandidates";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
 import {
 	deleteEliminationTerms,
@@ -1929,6 +1931,30 @@ export const BanDiscoveryChannelRoute = createOpenApiRoute(banDiscoveryChannel, 
 });
 
 const discoveryHoldIdParam = z.object({ id: z.string().uuid().describe("The hold id: the discovery result id.") });
+
+export const GetDiscoveryFilmCandidatesRoute = createOpenApiRoute(getDiscoveryFilmCandidates, {
+    auth: curateAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Existing films ranked for a discovery result",
+        description:
+            "Requires `curate`. Query (RPP #2058). Films ranked for one result in the discovery queue, best first. Writes nothing. " +
+            "`carriesFilms` says whether the curator is asked about a film; when it is false and `q` is blank the list is empty. Not cached.",
+        request: {
+            params: z.object({ resultId: z.string().uuid() }),
+            query: z.object({
+                q: z.string().optional().describe("Typed text, or a film, IMDb or TMDB id or page address. Blank searches with the result's title."),
+                limit: z.string().optional().describe("Films returned: default 10, at most 200.")
+            })
+        },
+        responses: {
+            200: { description: "The ranked films; `total` counts every match", ...contentJson(discoveryFilmCandidatesResponseSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
 
 export const GetDiscoveryIdentityHoldsRoute = createOpenApiRoute(getDiscoveryIdentityHolds, {
     auth: curateAuth,

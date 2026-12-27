@@ -2062,6 +2062,11 @@ export const filmCandidatesResponseSchema = z.object({
 	}))
 });
 
+/** The same read model for a discovery result (RPP #2186), which always says whether the result carries films. */
+export const discoveryFilmCandidatesResponseSchema = filmCandidatesResponseSchema.extend({
+	carriesFilms: z.boolean()
+});
+
 /**
  * Api.Dtos.PodcastMergePreviewResponse (RPP #2036 / #1921). Hand-written until the contracts package that exports it is
  * adopted.
