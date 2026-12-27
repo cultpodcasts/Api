@@ -1,6 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 import { proxyToAzure } from "./proxyToAzure";
 
 const adminMethods = ["GET", "POST", "DELETE", "OPTIONS"] as const;
@@ -35,18 +36,15 @@ export async function getNeutralCultures(c: Auth0ActionContext): Promise<Respons
 export async function postSupportedLanguages(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: [...adminMethods], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.supportedLanguages,
 		method: "POST",
-		body,
 		successStatuses: [200, 202],
 		emptyAcknowledgement: true,
 		passthroughOtherStatuses: true,
 		logName: "supported-languages-post"
-	});
+	}, "code, ...", { requireBody: true });
 }
 
 export async function deleteSupportedLanguages(c: Auth0ActionContext): Promise<Response> {
