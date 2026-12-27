@@ -52,7 +52,7 @@ const KNOWN_TERM_SET_ARGS = {
 	options: { type: "string", description: "Regular expression options, as the write takes them." }
 } as const;
 
-function termTool(
+function trialTool(
 	name: string,
 	description: string,
 	declared: Record<string, object>,
@@ -70,17 +70,95 @@ function termTool(
 	};
 }
 
+const NEWS_REPORT_MOVE_MAX = 100;
+
+const ID = (what: string) => ({ type: "string", description: `${what} id (GUID).` }) as const;
+const TEXT = { type: "string" } as const;
+
+const REPORT_MOVE_ARGS = {
+	newsShowId: ID("Target news show"),
+	reportIds: {
+		type: "array", description: "News report ids.", items: { type: "string" }, minItems: 1,
+		maxItems: NEWS_REPORT_MOVE_MAX
+	}
+} as const;
+
+/** The news show PATCH fields an agent may trial: no removal, social handles or term lists. */
+const NEWS_SHOW_PATCH_FIELDS = {
+	publisher: TEXT,
+	description: TEXT,
+	language: TEXT,
+	searchTerms: TEXT,
+	titleRegex: TEXT,
+	descriptionRegex: TEXT,
+	episodeMatchRegex: TEXT,
+	episodeIncludeTitleRegex: TEXT,
+	youTubeChannelId: TEXT,
+	youTubePlaylistId: TEXT,
+	spotifyId: TEXT,
+	ignoreAllEpisodes: { type: "boolean" },
+	additionalYouTubeChannels: {
+		type: "array",
+		description: "The whole list of extra channels, as the edit takes it.",
+		items: {
+			type: "object",
+			properties: { youTubeChannelId: TEXT, youTubePlaylistId: TEXT },
+			required: ["youTubeChannelId"],
+			additionalProperties: false
+		}
+	}
+} as const;
+
+const NEWS_SHOW_PATCH_ARGS = { newsShowId: ID("News show"), ...NEWS_SHOW_PATCH_FIELDS } as const;
+
+const KIND_ARGS = {
+	podcastId: ID("Podcast"),
+	targetKind: { type: "string", enum: ["TvShow", "NewsOrganisation", "NewsShow"] }
+} as const;
+
+const ALTERNATE_ARGS = {
+	podcastId: ID("Podcast holding the episode:"),
+	episodeId: ID("Episode"),
+	targetKind: { type: "string", enum: ["Film", "NewsReport", "TvShowEpisode", "Episode"] },
+	targetId: ID("Item the upload would be attached to:")
+} as const;
+
+const FILM_CHOICE_ARGS = {
+	filmId: ID("Existing film (omit for a new one):"),
+	title: { type: "string", description: "Name of a new film; blank keeps the title." },
+	identityDecision: { type: "string", enum: ["select", "continue", "cancel"] },
+	selectedIdentityKey: { type: "string", description: "Candidate key, with identityDecision select." }
+} as const;
+
+const EPISODE_FILM_ARGS = { podcastId: ALTERNATE_ARGS.podcastId, episodeId: ALTERNATE_ARGS.episodeId, ...FILM_CHOICE_ARGS } as const;
+const REPORT_FILM_ARGS = { reportId: ID("News report"), ...FILM_CHOICE_ARGS } as const;
+
 export const MCP_WRITE_TOOLS = [
-	termTool("elimination_term_add",
+	trialTool("newsreport_move",
+		"moving news reports to a news show (which would move, change organisation, are already there, are not found or conflict)",
+		REPORT_MOVE_ARGS, ["newsShowId", "reportIds"]),
+	trialTool("newsshow_patch",
+		"editing a news show (each field before and after, and how many reports would be refreshed; an empty string clears a field)",
+		NEWS_SHOW_PATCH_ARGS, ["newsShowId"]),
+	trialTool("podcast_kind_transfer",
+		"transferring a podcast and its episodes to another kind", KIND_ARGS, ["podcastId", "targetKind"]),
+	trialTool("episode_attach_youtube_alternate",
+		"attaching a podcast episode's YouTube upload to another item as an alternate",
+		ALTERNATE_ARGS, ["podcastId", "episodeId", "targetKind", "targetId"]),
+	trialTool("episode_move_to_film",
+		"moving a podcast episode to a film, new or existing", EPISODE_FILM_ARGS, ["podcastId", "episodeId"]),
+	trialTool("newsreport_move_to_film",
+		"moving a news report to a film, new or existing", REPORT_FILM_ARGS, ["reportId"]),
+	trialTool("elimination_term_add",
 		"adding one elimination term to the list (only the entries that would change, and the counts)",
 		TERM_ARGS, ["term"]),
-	termTool("elimination_term_remove",
+	trialTool("elimination_term_remove",
 		"removing one elimination term from the list (only the entries that would change, and the counts)",
 		TERM_ARGS, ["term"]),
-	termTool("known_term_set",
+	trialTool("known_term_set",
 		"adding or changing one known term of a language (the entry before and after)",
 		KNOWN_TERM_SET_ARGS, ["language", "literal", "pattern"]),
-	termTool("known_term_remove",
+	trialTool("known_term_remove",
 		"removing one known term of a language (the entry before and after)",
 		KNOWN_TERM_ARGS, ["language", "literal"]),
 	{
@@ -252,7 +330,7 @@ function parseTerms(
  */
 function parseFields(
 	args: Record<string, unknown>,
-	declared: Record<string, { type: string }>,
+	declared: Record<string, { type: string; enum?: readonly string[] }>,
 	ids: readonly string[],
 	required: readonly string[]
 ): McpDryRunRequest | string {
@@ -277,9 +355,102 @@ function parseFields(
 		if (!trimmed || (ids.includes(key) && !GUID.test(trimmed))) {
 			return ids.includes(key) ? `${key} must be a GUID.` : `${key} must be a string of 1 to ${max ?? 500} characters.`;
 		}
+		const allowed = declared[key].enum;
+		if (allowed && !allowed.includes(trimmed)) {
+			return `${key} must be one of: ${allowed.join(", ")}.`;
+		}
 		input[key] = trimmed;
 	}
 	return { input, items: 1 };
+}
+
+function parseReportMove(args: Record<string, unknown>): McpDryRunRequest | string {
+	const newsShowId = text(args.newsShowId);
+	if (!newsShowId || !GUID.test(newsShowId)) {
+		return "newsShowId must be a GUID.";
+	}
+	const reports = idList("reportIds", NEWS_REPORT_MOVE_MAX).parse(args);
+	return typeof reports === "string"
+		? reports
+		: { input: { newsShowId, reportIds: reports.input.items }, items: reports.items };
+}
+
+/** Only the listed fields, as given: an empty string clears a field and a pattern's spaces count. */
+function parseNewsShowPatch(args: Record<string, unknown>): McpDryRunRequest | string {
+	const newsShowId = text(args.newsShowId);
+	if (!newsShowId || !GUID.test(newsShowId)) {
+		return "newsShowId must be a GUID.";
+	}
+	const change: Record<string, unknown> = {};
+	for (const [key, { type }] of Object.entries(NEWS_SHOW_PATCH_FIELDS)) {
+		const value = args[key];
+		if (value === undefined) {
+			continue;
+		}
+		if (type === "boolean") {
+			if (typeof value !== "boolean") {
+				return `${key} must be true or false.`;
+			}
+		} else if (type === "array") {
+			const channel = (item: unknown) =>
+				item !== null && typeof item === "object" && !Array.isArray(item) &&
+				Object.entries(item).every(([k, v]) =>
+					(k === "youTubeChannelId" || k === "youTubePlaylistId") && typeof v === "string" && v.length <= 100) &&
+				!!text((item as Record<string, unknown>).youTubeChannelId);
+			if (!Array.isArray(value) || value.length > 20 || !value.every(channel)) {
+				return `${key} must be a list of at most 20 channels, each with youTubeChannelId.`;
+			}
+		} else if (typeof value !== "string" || value.length > (key === "description" ? MAX_DESCRIPTION : 500)) {
+			return `${key} must be a string of at most ${key === "description" ? MAX_DESCRIPTION : 500} characters.`;
+		}
+		change[key] = value;
+	}
+	return Object.keys(change).length === 0
+		? "Give at least one field to change."
+		: { input: { newsShowId, change }, items: 1 };
+}
+
+/** The named fields of each entry; anything that is not a list of objects is not the preview's shape. */
+function entries(value: unknown, fields: readonly string[]): Record<string, unknown>[] {
+	if (!Array.isArray(value)) {
+		throw new Error("unexpected preview body");
+	}
+	return value.map((item) => Object.fromEntries(fields.map((field) => [field, (item as Record<string, unknown>)[field]])));
+}
+
+function reportMovePlan(body: unknown) {
+	return pick(body, [
+		"newsShowId", "newsShowName", "wouldBeAccepted", "error", "reportIdsToMove", "reportIdsChangingOrganisation",
+		"alreadyMovedReportIds", "notFoundReportIds", "conflictReportIds"
+	]);
+}
+
+function newsShowPatchPlan(body: unknown) {
+	const plan = pick(body, ["newsShowId", "wouldBeAccepted", "error", "code", "conflictingIds", "reportsToRefresh"]);
+	plan.changes = entries((body as { changes?: unknown }).changes, ["field", "before", "after"]);
+	return plan;
+}
+
+function kindTransferPlan(body: unknown) {
+	return pick(body, [
+		"podcastId", "podcastName", "targetKind", "wouldBeAccepted", "error", "code", "episodeCount",
+		"resumesEarlierTransfer"
+	]);
+}
+
+function playableMovePlan(body: unknown) {
+	const plan = pick(body, [
+		"wouldBeAccepted", "error", "targetId", "targetName", "createsTarget", "addedServices",
+		"addedYouTubeAlternates", "addedSubjects", "retryable", "redirectKey", "redirectTarget"
+	]);
+	const decision = (body as { identityDecision?: Record<string, unknown> }).identityDecision;
+	if (decision) {
+		// A candidate's `key` is named after the argument that takes it: the redactor blanks any property called `key`.
+		const candidates = entries(decision.candidates, ["key", "title", "year", "kind", "source", "tmdbId", "tvdbId", "pageUrl"])
+			.map(({ key, ...candidate }) => ({ selectedIdentityKey: key, ...candidate }));
+		plan.identityDecision = { target: decision.target, query: decision.query, candidates };
+	}
+	return plan;
 }
 
 export type McpWriteToolContext = McpDryRunContext & {
@@ -295,7 +466,56 @@ export function callMcpWriteTool(name: string, args: unknown, context: McpWriteT
 	const knownTerm = (language: unknown, literal: unknown) =>
 		`${getEndpoint(Endpoint.titleCasingRules, env)}/${encodeURIComponent(String(language))}` +
 		`/known-terms/${encodeURIComponent(String(literal))}`;
+	const at = (endpoint: Endpoint, path: string) => new URL(`${getEndpoint(endpoint, env)}/${path}`);
 	const tools: Record<string, McpDryRunTool> = {
+		newsreport_move: {
+			name: "newsreport_move",
+			declaredArgs: { newsShowId: REPORT_MOVE_ARGS.newsShowId, reportIds: { isId: true } },
+			parse: parseReportMove,
+			preview: ({ newsShowId, reportIds }) =>
+				post(at(Endpoint.newsShow, `${newsShowId}/reports/move/preview`), { reportIds }),
+			serialise: reportMovePlan
+		},
+		newsshow_patch: {
+			name: "newsshow_patch",
+			declaredArgs: NEWS_SHOW_PATCH_ARGS,
+			parse: parseNewsShowPatch,
+			preview: ({ newsShowId, change }) => post(at(Endpoint.newsShow, `${newsShowId}/preview`), change),
+			serialise: newsShowPatchPlan
+		},
+		podcast_kind_transfer: {
+			name: "podcast_kind_transfer",
+			declaredArgs: KIND_ARGS,
+			parse: (args) => parseFields(args, KIND_ARGS, ["podcastId"], ["podcastId", "targetKind"]),
+			preview: ({ podcastId, targetKind }) =>
+				post(at(Endpoint.podcast, `${podcastId}/kind/preview`), { targetKind }),
+			serialise: kindTransferPlan
+		},
+		episode_attach_youtube_alternate: {
+			name: "episode_attach_youtube_alternate",
+			declaredArgs: ALTERNATE_ARGS,
+			parse: (args) => parseFields(args, ALTERNATE_ARGS,
+				["podcastId", "episodeId", "targetId"], ["podcastId", "episodeId", "targetKind", "targetId"]),
+			preview: ({ podcastId, episodeId, ...body }) =>
+				post(at(Endpoint.episode, `${podcastId}/${episodeId}/youtube-alternate/preview`), body),
+			serialise: playableMovePlan
+		},
+		episode_move_to_film: {
+			name: "episode_move_to_film",
+			declaredArgs: EPISODE_FILM_ARGS,
+			parse: (args) => parseFields(args, EPISODE_FILM_ARGS,
+				["podcastId", "episodeId", "filmId"], ["podcastId", "episodeId"]),
+			preview: ({ podcastId, episodeId, ...body }) =>
+				post(at(Endpoint.episode, `${podcastId}/${episodeId}/film/preview`), body),
+			serialise: playableMovePlan
+		},
+		newsreport_move_to_film: {
+			name: "newsreport_move_to_film",
+			declaredArgs: REPORT_FILM_ARGS,
+			parse: (args) => parseFields(args, REPORT_FILM_ARGS, ["reportId", "filmId"], ["reportId"]),
+			preview: ({ reportId, ...body }) => post(at(Endpoint.newsReport, `${reportId}/film/preview`), body),
+			serialise: playableMovePlan
+		},
 		elimination_term_add: {
 			name: "elimination_term_add",
 			declaredArgs: TERM_ARGS,
