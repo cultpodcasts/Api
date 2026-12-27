@@ -233,7 +233,7 @@ export async function startMcpAudit(db: D1Database, entry: McpAuditStart): Promi
 export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAuditFinish): Promise<void> {
 	await db
 		.prepare(
-			'UPDATE "mcp_audit" SET status = ?, http_status = ?, plan_hash = ?, result_summary = ?, deleted_records = ?, duration_ms = ? ' +
+			'UPDATE "mcp_audit" SET status = ?, http_status = ?, plan_hash = ?, result_summary = ?, deleted_records = COALESCE(?, deleted_records), duration_ms = ? ' +
 			"WHERE id = ? AND status = 'started'"
 		)
 		.bind(
@@ -246,6 +246,61 @@ export async function finishMcpAudit(db: D1Database, id: string, outcome: McpAud
 			id
 		)
 		.run();
+}
+
+/**
+ * Saves the copy of what a change is about to replace or delete, on the call's `started` row, and confirms it was
+ * written. Called before the change: it throws when the copy is not stored, and the caller must then change nothing.
+ * The copy is kept as given in `deleted_records`; `summary` (ids only) is what `audit_recent` shows.
+ */
+export async function saveMcpAuditCopy(db: D1Database, id: string, copy: unknown, summary: unknown): Promise<void> {
+	const result = await db
+		.prepare('UPDATE "mcp_audit" SET deleted_records = ?, result_summary = ? WHERE id = ? AND status = \'started\'')
+		.bind(JSON.stringify(copy), bounded(redact(summary), MAX_SUMMARY_CHARS), id)
+		.run();
+	if (result.meta?.changes !== 1) {
+		throw new Error("mcp audit: the copy was not saved");
+	}
+}
+
+/** An earlier apply of this tool by this client under `batchId` that was not refused, if any. */
+export async function findMcpApply(
+	db: D1Database,
+	tool: string,
+	clientId: string,
+	batchId: string,
+	exceptId: string
+): Promise<{ id: string; status: string; plan_hash: string | null; result_summary: string | null } | null> {
+	return db
+		.prepare(
+			'SELECT id, status, plan_hash, result_summary FROM "mcp_audit" WHERE mode = \'apply\' AND status <> \'refused\' ' +
+			"AND tool = ? AND client_id = ? AND batch_id = ? AND id <> ? ORDER BY ts LIMIT 1"
+		)
+		.bind(tool, clientId, batchId, exceptId)
+		.first();
+}
+
+/**
+ * Applies since `since` that reached, or may still reach, a write (refused ones did not), for one tool or one client,
+ * not counting row `exceptId`.
+ */
+export async function countMcpApplies(
+	db: D1Database,
+	by: "tool" | "client_id",
+	value: string,
+	since: Date,
+	exceptId: string
+): Promise<number> {
+	const row = await db
+		.prepare(
+			`SELECT COUNT(*) AS n FROM "mcp_audit" WHERE mode = 'apply' AND status <> 'refused' AND ${by} = ? AND ts > ? AND id <> ?`
+		)
+		.bind(value, since.toISOString(), exceptId)
+		.first<{ n: number }>();
+	if (!row) {
+		throw new Error("mcp audit: the applies could not be counted");
+	}
+	return row.n;
 }
 
 /** Deletes expired read and dry-run rows, and records that it did (an `apply` row, so it is kept). */

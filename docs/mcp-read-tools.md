@@ -64,9 +64,27 @@ Azure's refusal.
 
 ## Trial runs of write tools (Api#412)
 
-`newsreport_clear` (`reportIds` 1 to 100, `reason`, `requestedBy`, `apply` only `false`) says what
+`newsreport_clear` (`reportIds` 1 to 100, `reason`, `requestedBy`, `apply`) says what
 `POST newsshow/reports/clear` would do. It asks Azure's look-only `POST newsshow/reports/clear/preview` with the
-caller's token (RPP#2135) and changes nothing; there is no apply path.
+caller's token (RPP#2135) and changes nothing.
+
+### Applying `newsreport_clear` (Api#526)
+
+It is the only tool that can apply; the others refuse `apply`. `apply: true` needs all of:
+
+- an M2M token with `read:mcp` and `write:mcp` (one write client, provisioned only by Jon);
+- the Worker secret `mcpWriteProof`, set only by Jon (`npx wrangler secret put mcpWriteProof`; never by an agent);
+- `approvedBy`, and the `planHash` of the trial run that was reviewed (a changed plan is refused);
+- a `batchId`: sent again after success it answers the recorded outcome (`replayed: true`) without calling Azure;
+  after anything else but a refusal, or for another plan, it is refused;
+- the audit log bound (below).
+
+The Worker plans again, saves each report's current show in the audit row and confirms it was stored, then calls
+`POST newsshow/reports/clear` with the caller's token, `x-mcp-write-proof` and `x-mcp-audit-id`. Azure does not accept
+`write:mcp` on that route yet (RPP companion), so until it does an apply answers `refused` with 403. At most 1 apply a
+minute per tool and 60 an hour per client. The result is `applied`, `refused`, `failed` (verify: it may be partly made)
+or `nothing-to-do`, with ids only. To undo, a person moves each report back to its saved show
+(`POST newsshow/{id}/reports/move`; `newsreport_move` can only trial it); `audit_recent` shows the list.
 
 - M2M `read:mcp` only: a person's sign-in is refused.
 - It needs the audit log: `503` until `mcpAuditDB` is bound (below).

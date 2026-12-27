@@ -35,7 +35,7 @@ export async function handleMcpPayload(
 		serverInfo: McpServerInfo;
 		dispatch: McpReadToolDispatch;
 		audit?: McpToolAudit;
-		/** Runs a write tool's trial run; it keeps its own audit record. */
+		/** Runs a write tool (a trial run, or an apply where it has one); it keeps its own audit record. */
 		write: (name: string, args: unknown) => Promise<McpToolResult>;
 	}
 ): Promise<McpReply | null> {
