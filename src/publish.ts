@@ -1,22 +1,19 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
-import { proxyToAzure } from "./proxyToAzure";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 
 async function proxyEpisodePublish(c: Auth0ActionContext, pathSuffix: string): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "curate",
 		endpoint: Endpoint.episodePublish,
 		method: "POST",
 		pathSuffix,
-		body,
 		successStatuses: [200],
 		passthroughOtherStatuses: true,
 		logName: "secure-episode-endpoint"
-	});
+	}, "post, tweet, blueskyPost", { requireBody: true });
 }
 
 /** Guid-only publish: podcast episodes, plus catalogue fallback until clients use kind publish routes (api-infra EpisodePublish). */

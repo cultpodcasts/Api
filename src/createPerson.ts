@@ -1,19 +1,16 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
-import { proxyToAzure } from "./proxyToAzure";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 
 export async function createPerson(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "curate",
 		endpoint: Endpoint.person,
 		method: "POST",
-		body,
 		successStatuses: [202],
 		forwardStatuses: [409, 400],
 		logName: "secure-person-endpoint"
-	});
+	}, "name, ...", { requireBody: true });
 }

@@ -1,7 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
-import { proxyToAzure } from "./proxyToAzure";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 
 async function proxyKindPublish(
 	c: Auth0ActionContext,
@@ -10,17 +10,15 @@ async function proxyKindPublish(
 ): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "GET", "OPTIONS"] });
 	const id = c.req.param("id");
-	const data: unknown = await c.req.json();
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "curate",
 		endpoint,
 		method: "POST",
 		pathSuffix: `/${encodeURIComponent(id)}/publish`,
-		body: JSON.stringify(data),
 		successStatuses: [200],
 		passthroughOtherStatuses: true,
 		logName
-	});
+	}, "post, tweet, blueskyPost", { requireBody: true });
 }
 
 /** Kind publish: Film / News / TV (api-infra `FilmPublish` / `NewsReportPublish` / `TvShowEpisodePublish`). */
