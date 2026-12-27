@@ -83,8 +83,8 @@ The Worker plans again, saves each report's current show in the audit row and co
 `POST newsshow/reports/clear` with the caller's token, `x-mcp-write-proof` and `x-mcp-audit-id`. Azure does not accept
 `write:mcp` on that route yet (RPP companion), so until it does an apply answers `refused` with 403. At most 1 apply a
 minute per tool and 60 an hour per client. The result is `applied`, `refused`, `failed` (verify: it may be partly made)
-or `nothing-to-do`, with ids only. To undo, move each report back to its saved show with `newsreport_move`'s route
-(`POST newsshow/{id}/reports/move`); `audit_recent` shows the list.
+or `nothing-to-do`, with ids only. To undo, a person moves each report back to its saved show
+(`POST newsshow/{id}/reports/move`; `newsreport_move` can only trial it); `audit_recent` shows the list.
 
 - M2M `read:mcp` only: a person's sign-in is refused.
 - It needs the audit log: `503` until `mcpAuditDB` is bound (below).

@@ -117,6 +117,7 @@ describe("newsreport_clear apply (Api#526)", () => {
 		expect(JSON.parse(savedAtWrite!)).toEqual(before);
 		const [[url, init]] = writes(fetchMock);
 		expect(new URL(String(url)).pathname).toBe("/api/newsshow/reports/clear");
+		expect(init?.redirect).toBe("manual");
 		expect(JSON.parse(String(init?.body))).toEqual({ reportIds: [REPORT] });
 		const row = audit.rows().at(-1)!;
 		expect(init?.headers).toMatchObject({ Authorization: "Bearer m2m", "x-mcp-write-proof": PROOF, "x-mcp-audit-id": row.id });
@@ -215,6 +216,19 @@ describe("newsreport_clear apply (Api#526)", () => {
 		const again = await call(input, audit.db);
 
 		expect(again.body).toMatchObject({ status: "applied", replayed: true, originalAuditId: first.body.auditId, outcome: first.body.outcome });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("answers a repeated batchId that had nothing to clear as nothing-to-do, not applied", async () => {
+		const audit = auditDb();
+		const fetchMock = stubAzure({ preview: { ...preview, reports: [] } });
+		const input = await approved(audit.db);
+		await call(input, audit.db);
+		fetchMock.mockClear();
+
+		const again = await call(input, audit.db);
+
+		expect(again.body).toMatchObject({ status: "nothing-to-do", replayed: true });
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 

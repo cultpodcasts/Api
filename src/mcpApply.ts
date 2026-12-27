@@ -75,7 +75,8 @@ export async function replayApply(
 		return { content: [{ type: "text", text: `HTTP 409: ${message}` }], isError: true };
 	}
 	const recorded = JSON.parse(earlier.result_summary ?? "{}") as { outcome?: unknown };
-	return reply({ ...run, plan: undefined }, "applied", false, {
+	// A success without an outcome is a call that had nothing to change.
+	return reply({ ...run, plan: undefined }, recorded.outcome === undefined ? "nothing-to-do" : "applied", false, {
 		replayed: true, originalAuditId: earlier.id, outcome: recorded.outcome
 	});
 }
