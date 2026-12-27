@@ -99,6 +99,11 @@ export type Env = {
 	apiDB: D1Database;
 	/** MCP audit log, `cultpodcasts-mcp-audit` (cultpodcasts/Api#412). Not bound until the database exists. */
 	mcpAuditDB?: D1Database;
+	/**
+	 * Secret proving to Azure that a `write:mcp` change came through this Worker (cultpodcasts/Api#412 D1). Only Jon
+	 * creates and sets it; while it is unset no write tool applies anything.
+	 */
+	mcpWriteProof?: string;
 	/** One data point per `/search` request, read by the D1 outage monitor (Api #503). */
 	Analytics: AnalyticsEngineDataset;
 	/**
