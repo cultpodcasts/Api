@@ -252,10 +252,67 @@ export function orderBy(orderby: string | undefined, relevance: string | null): 
 
 export type SearchStatement = { sql: string; binds: unknown[] };
 
+/** D1 allows at most 5 SELECTs in one compound statement. */
+export const D1_MAX_COMPOUND_SELECTS = 5;
+
+/** Rows are `{ part, value, count }`; part 0 is the total, part n is `facets[n - 1]`. */
+export type AggregateStatement = SearchStatement & { parts: number[] };
+
+/** Column of `search_docs` behind each facet; `podcastName` is the old name of `seriesName`. */
+const facetColumn = (field: string) =>
+	field === "contentKind" ? "kind" : field === "newsShowId" ? "news_show_id" : field === "lang" ? "lang" : "series_name";
+
+/**
+ * A text search's count and facets over one read of its matches (Api #525). Run separately, each one
+ * repeats the full-text match and the row reads, and a long title-like search matches most of the index.
+ */
+function aggregateStatements(
+	withCtes: string[],
+	from: string,
+	whereSql: string,
+	binds: unknown[],
+	count: boolean,
+	facets: { field: string; count: number }[]
+): AggregateStatement[] {
+	const columns = [...new Set(facets.filter((f) => f.field !== "subjects").map((f) => facetColumn(f.field)))]; // pragma: allowlist secret
+	const hits = `hits AS MATERIALIZED (SELECT ${["d.rowid AS hit", ...columns.map((c) => `d.${c}`)].join(", ")} FROM ${from} ${whereSql})`;
+	const withSql = `WITH ${[...withCtes, hits].join(", ")} `;
+	const selects = facets.map((f, i) => {
+		const part = i + 1;
+		let body: string;
+		if (f.field === "subjects") { // pragma: allowlist secret
+			// CROSS JOIN keeps the matches as the outer loop.
+			body = `s.subject AS value, COUNT(*) AS count FROM hits CROSS JOIN doc_subjects s ON s.rowid_ref = hits.hit GROUP BY 2`; // pragma: allowlist secret
+		} else {
+			const column = facetColumn(f.field);
+			const value = column === "lang" ? "COALESCE(lang, 'en')" : column;
+			const notNull = column === "lang" || column === "kind" ? "" : ` WHERE ${column} IS NOT NULL`;
+			body = `${value} AS value, COUNT(*) AS count FROM hits${notNull} GROUP BY 2`;
+		}
+		return { part, sql: `SELECT * FROM (SELECT ${part} AS part, ${body} ORDER BY count DESC, value ASC LIMIT ${f.count})` };
+	});
+	if (count) selects.unshift({ part: 0, sql: "SELECT 0 AS part, NULL AS value, COUNT(*) AS count FROM hits" });
+	const statements: AggregateStatement[] = [];
+	for (let i = 0; i < selects.length; i += D1_MAX_COMPOUND_SELECTS) {
+		const chunk = selects.slice(i, i + D1_MAX_COMPOUND_SELECTS);
+		statements.push({
+			sql: `${withSql}${chunk.map((s) => s.sql).join(" UNION ALL ")} ORDER BY part, count DESC, value ASC`,
+			binds,
+			parts: chunk.map((s) => s.part)
+		});
+	}
+	return statements;
+}
+
 export type PreparedSearch = {
 	page: SearchStatement;
 	count: SearchStatement | null;
 	facets: { field: string; statement: SearchStatement }[];
+	/**
+	 * A text search's count and facets as one statement per {@link D1_MAX_COMPOUND_SELECTS} of them, run
+	 * instead of `count` and `facets` (Api #525). Null for a browse, or when there is only one to run.
+	 */
+	aggregates: AggregateStatement[] | null;
 	/** True when the page is ordered by relevance (`rankingSql`), false for a browse. */
 	scored: boolean;
 };
@@ -365,7 +422,18 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 						})();
 		return { field: f.field, statement: { sql: `${withSql}${facetSql}`, binds: [...withBinds, ...whereBinds] } };
 	});
-	return { page, count, facets, scored: match !== null };
+	const aggregates =
+		match && facetSpecs.length + (count ? 1 : 0) > 1
+			? aggregateStatements(
+					subjectHits.map((hit) => `${hit.alias} AS MATERIALIZED (${hit.sql})`),
+					from,
+					whereSql,
+					[...withBinds, ...whereBinds],
+					count !== null,
+					facetSpecs
+				)
+			: null;
+	return { page, count, facets, aggregates, scored: match !== null };
 }
 
 /** One complete read: what the response and its log line need. Nothing is logged until it wins. */
@@ -390,14 +458,15 @@ async function runSearch(
 ): Promise<SearchRead> {
 	const prepared = prepareSearch(req, ranking);
 	const statements = [db.prepare(prepared.page.sql).bind(...prepared.page.binds)];
-	if (prepared.count) statements.push(db.prepare(prepared.count.sql).bind(...prepared.count.binds));
-	for (const facet of prepared.facets) statements.push(db.prepare(facet.statement.sql).bind(...facet.statement.binds));
+	const aggregateSql = prepared.aggregates ?? [
+		...(prepared.count ? [prepared.count] : []),
+		...prepared.facets.map((facet) => facet.statement)
+	];
+	for (const statement of aggregateSql) statements.push(db.prepare(statement.sql).bind(...statement.binds));
 
 	const results = await trace.timed(RoundTrip.Batch, attempt, () => db.batch(statements), hedged);
 	const reads: { meta?: D1Meta }[] = [...results];
 	const docs = results[0].results as unknown as (AzureSearchDocRow & { tier: number; bm: number })[];
-	const total = prepared.count ? (results[1].results[0] as { n: number }).n : undefined;
-	const facetOffset = prepared.count ? 2 : 1;
 
 	const want = req.select
 		? new Set(
@@ -430,10 +499,7 @@ async function runSearch(
 		for (const k of want) if (k in full) out[k] = full[k];
 		return out;
 	};
-	const facets: Record<string, unknown> = {};
-	prepared.facets.forEach((f, idx) => {
-		facets[f.field] = results[facetOffset + idx].results;
-	});
+	const { total, facets } = readAggregates(prepared, results.slice(1));
 	const body = toAzureSearchEnvelope(
 		docs.map((d) =>
 			project(toAzureSearchDocument(d, prepared.scored ? relevanceScore(d.tier, d.bm) : 1, subjectsByDoc.get(d.rowid) ?? []))
@@ -444,6 +510,24 @@ async function runSearch(
 		}
 	);
 	return { body, reads, attempt, hedged };
+}
+
+/** Count and facet buckets from the statements after the page, in either shape. */
+function readAggregates(prepared: PreparedSearch, results: D1Result[]) {
+	const facets: Record<string, unknown> = {};
+	if (!prepared.aggregates) {
+		const total = prepared.count ? (results[0].results[0] as { n: number }).n : undefined;
+		prepared.facets.forEach((f, i) => {
+			facets[f.field] = results[(prepared.count ? 1 : 0) + i].results;
+		});
+		return { total, facets };
+	}
+	const rows = results.flatMap((r) => r.results as { part: number; value: unknown; count: number }[]);
+	prepared.facets.forEach((f, i) => {
+		facets[f.field] = rows.filter((row) => row.part === i + 1).map(({ value, count }) => ({ value, count }));
+	});
+	const total = prepared.count ? rows.find((row) => row.part === 0)!.count : undefined;
+	return { total, facets };
 }
 
 /** Logs and answers from the read that won. */
