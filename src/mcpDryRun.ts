@@ -1,16 +1,18 @@
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { hasPermission } from "./hasPermission";
+import { MCP_WRITE_PERMISSION, McpApply, overApplyCap, replayApply, runMcpApply } from "./mcpApply";
 import { canonicalJson, finishMcpAudit, McpAuditCaller, McpDeclaredArgs, redact, sha256Hex, startMcpAudit } from "./mcpAudit";
 import { MCP_READ_PERMISSION } from "./mcpReadAccess";
 import type { McpToolResult } from "./mcpReadTools";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
- * Framework for the write tools' trial runs (cultpodcasts/Api#412). The tools are in mcpWriteTools.ts.
+ * Framework for the write tools (cultpodcasts/Api#412). The tools are in mcpWriteTools.ts.
  *
  * - Azure works out the plan on a look-only preview route (D2); the Worker never predicts outcomes.
  * - M2M `read:mcp` only: a person's sign-in never reaches a write tool.
- * - `apply` is always refused here: there is no apply path.
+ * - `apply` is refused unless the tool declares one (mcpApply.ts). It then also needs `write:mcp`, the Worker's write
+ *   proof, `approvedBy` and the `planHash` of the trial run that was reviewed.
  * - No audit record, no run.
  */
 export type McpDryRunRequest = {
@@ -30,12 +32,16 @@ export type McpDryRunTool = {
 	preview: (input: Record<string, unknown>) => Promise<Response>;
 	/** Allow-list serialiser: builds the plan from named fields of the preview body, never the body itself. */
 	serialise: (body: unknown) => unknown;
+	/** The real change. Without it the tool only trials. */
+	apply?: McpApply;
 };
 
 export type McpDryRunContext = {
 	db: D1Database | undefined;
 	payload: Auth0JwtPayload;
 	caller: McpAuditCaller;
+	/** The secret that proves a write came through this Worker. Only Jon sets it; without it nothing is applied. */
+	writeProof?: string;
 };
 
 const MAX_TEXT = 500;
@@ -74,15 +80,23 @@ export function idList(key: string, maxItems: number): Pick<McpDryRunTool, "decl
 
 /** The request to preview, or why the arguments are refused. */
 function validate(tool: McpDryRunTool, args: Record<string, unknown>): McpDryRunRequest | string {
-	if (args.apply !== undefined && args.apply !== false) {
+	const applying = args.apply === true && tool.apply !== undefined;
+	if (args.apply !== undefined && args.apply !== false && !applying) {
 		return "apply is not enabled: only trial runs are available.";
 	}
+	const common = ["apply", "reason", "requestedBy", ...(tool.apply ? ["approvedBy", "planHash", "batchId"] : [])];
 	const unknown = Object.keys(args).find((key) =>
-		!["apply", "reason", "requestedBy"].includes(key) && !Object.prototype.hasOwnProperty.call(tool.declaredArgs, key));
+		!common.includes(key) && !Object.prototype.hasOwnProperty.call(tool.declaredArgs, key));
 	if (unknown !== undefined) {
 		return `Unknown argument: ${unknown}`;
 	}
-	for (const key of ["reason", "requestedBy"]) {
+	if (applying && !/^[0-9a-f]{64}$/.test(String(args.planHash))) {
+		return "planHash must be the planHash of the trial run being applied.";
+	}
+	if (applying && !/^[\w.:-]{1,64}$/.test(typeof args.batchId === "string" ? args.batchId : "")) {
+		return "batchId must be 1 to 64 letters, digits or . : _ - naming this batch.";
+	}
+	for (const key of ["reason", "requestedBy", ...(applying ? ["approvedBy"] : [])]) {
 		if (!text(args[key])) {
 			return `${key} must be a string of 1 to ${MAX_TEXT} characters.`;
 		}
@@ -109,9 +123,15 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 			tool: tool.name,
 			mode: args.apply === true ? "apply" : "dry-run",
 			args,
-			declaredArgs: { apply: {}, reason: {}, requestedBy: {}, ...tool.declaredArgs },
+			declaredArgs: {
+				apply: {}, reason: {}, requestedBy: {},
+				...(tool.apply ? { approvedBy: {}, planHash: { type: "string" }, batchId: { type: "string" } } : {}),
+				...tool.declaredArgs
+			},
 			reason: text(args.reason),
-			requestedBy: text(args.requestedBy)
+			requestedBy: text(args.requestedBy),
+			approvedBy: tool.apply ? text(args.approvedBy) : undefined,
+			batchId: tool.apply && /^[\w.:-]{1,64}$/.test(text(args.batchId) ?? "") ? text(args.batchId) : undefined
 		});
 	} catch (error) {
 		console.error("mcp audit: could not record the call", error);
@@ -130,6 +150,36 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 		await finish({ status: "refused", resultSummary: { message: request.replace(/^(Unknown argument):.*/s, "$1") } });
 		return errorResult(request);
 	}
+	const apply = args.apply === true ? tool.apply : undefined;
+	if (apply) {
+		if (!hasPermission(payload, MCP_WRITE_PERMISSION)) {
+			await finish({ status: "refused", resultSummary: { message: "no write permission" } });
+			return errorResult(`HTTP 403: apply needs ${MCP_WRITE_PERMISSION} as well as ${MCP_READ_PERMISSION}`);
+		}
+		if (!context.writeProof) {
+			await finish({ status: "refused", resultSummary: { message: "apply is not configured" } });
+			return errorResult("HTTP 503: apply is not configured, so nothing was changed");
+		}
+		let over: string | undefined;
+		try {
+			const replayed = await replayApply(
+				{ db, auditId, tool: tool.name, clientId: caller.clientId, planHash: String(args.planHash), finish },
+				String(args.batchId)
+			);
+			if (replayed) {
+				return replayed;
+			}
+			over = await overApplyCap(db, tool.name, caller.clientId, auditId);
+		} catch (error) {
+			console.error("mcp audit: could not check the earlier applies", error);
+			await finish({ status: "error" });
+			return errorResult("HTTP 503: the audit log is unavailable, so nothing was changed");
+		}
+		if (over) {
+			await finish({ status: "refused", httpStatus: 429, resultSummary: { message: over } });
+			return errorResult(`HTTP 429: ${over}`);
+		}
+	}
 	let plan: unknown;
 	let httpStatus: number | undefined;
 	try {
@@ -147,6 +197,13 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 		return errorResult("HTTP 502: the preview failed");
 	}
 	const planHash = await sha256Hex(canonicalJson({ tool: tool.name, ...request.input, plan }));
+	if (apply) {
+		if (planHash !== args.planHash) {
+			await finish({ status: "refused", planHash, resultSummary: { message: "stale plan" } });
+			return errorResult("HTTP 409: the plan has changed since that trial run; run it again and review it");
+		}
+		return runMcpApply(apply, { db, auditId, tool: tool.name, clientId: caller.clientId, planHash, plan, finish });
+	}
 	const counts = { items: request.items };
 	await finish({ status: "ok", httpStatus, planHash, resultSummary: counts });
 	return {
