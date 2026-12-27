@@ -2113,6 +2113,34 @@ export const signedOutSubmissionPromoteOutcomeSchema = z.object({
 	message: z.string().optional()
 });
 
+/**
+ * POST /signed-out-submissions/{id}/promote/preview (website#880): Azure's StagedSubmissionPromotePreviewResponse
+ * (RPP #2174), passed through. Hand-written until the contracts package that exports it is adopted.
+ */
+export const signedOutSubmissionPromotePreviewSchema = z.object({
+	outcome: z.enum(["NewItem", "AlreadyInCatalogue", "AlreadyAwaitingReview", "Rejected", "Unknown"]),
+	readable: z.boolean().describe("False when the link's details could not be read; `message` says so."),
+	title: z.string().optional(),
+	publisher: z.string().optional().describe("Podcast, show, channel or publisher name."),
+	thumbnail: z.string().url().optional(),
+	contentKind: z.enum(["Episode", "TvShowEpisode", "Film", "NewsReport"]).optional(),
+	existing: z.object({
+		id: z.string().uuid().optional(),
+		title: z.string().optional(),
+		parentName: z.string().optional()
+	}).optional().describe("The stored item holding the link."),
+	submitWouldAddLink: z.boolean().describe("A direct submit would add the link to `existing`; a promote never does."),
+	parent: z.object({
+		mode: z.enum(["Existing", "New", "Ambiguous"]),
+		kind: z.enum(["Podcast", "TvShow", "NewsOrganisation", "NewsShow"]),
+		id: z.string().uuid().optional(),
+		name: z.string().optional()
+	}).optional().describe("Where a new item would be filed."),
+	stagedSubmissionId: z.string().uuid().optional(),
+	needsAnswers: z.array(z.string()).describe("Asked at commit: `language`, `identity`."),
+	message: z.string().optional()
+});
+
 /** GET /mcp-audit/recent (Api#412): the newest audit rows. No IP address, Auth0 subject or deleted-record copies. */
 export const mcpAuditRecentResponseSchema = z.object({
 	calls: z.array(z.object({

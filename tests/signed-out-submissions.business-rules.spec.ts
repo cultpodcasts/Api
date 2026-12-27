@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	getSignedOutSubmissions,
 	postSignedOutSubmissionDismiss,
-	postSignedOutSubmissionPromote
+	postSignedOutSubmissionPromote,
+	postSignedOutSubmissionPromotePreview
 } from "../src/signedOutSubmissions";
+import { signedOutSubmissionPromotePreviewSchema } from "../src/openapiSchemas";
 import { signedOutLinkKey } from "../src/signedOutLinkKey";
 import { appWithAuthPayload, appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
 
@@ -438,6 +440,72 @@ describe("one row per link (cultpodcasts/website#880)", () => {
 		["not a url", "not a url either"]
 	])("Business rule: %s and %s are different links", (a, b) => {
 		expect(signedOutLinkKey(a)).not.toBe(signedOutLinkKey(b));
+	});
+});
+
+describe("previewing a signed-out submission (website#880)", () => {
+	const route = "/signed-out-submissions/:id/promote/preview";
+	const found = {
+		outcome: "NewItem", readable: true, title: "T", publisher: "P", thumbnail: "https://img.example/a.jpg",
+		contentKind: "Episode", submitWouldAddLink: false, parent: { mode: "New", kind: "Podcast", name: "P" }, needsAnswers: ["language"]
+	};
+
+	function preview(db: D1Database, id: string | number, permissions: string[] = ["curate"]) {
+		const app = appWithPermissions(route, "post", postSignedOutSubmissionPromotePreview, permissions);
+		return app.request(`/signed-out-submissions/${id}/promote/preview`, { method: "POST", headers: authJsonHeaders }, testEnv({ apiDB: db }));
+	}
+
+	it("sends only the row's url to the look-only route, passes the answer through and writes nothing", async () => {
+		const queue = queueDb({ failUpdates: true });
+		const id = queue.add(url);
+		const before = queue.row(id);
+		const fetchMock = stubAzure(200, found);
+
+		const response = await preview(queue.d1, id);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("cache-control")).toBe("no-store");
+		expect(await response.json()).toEqual(found);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(String(target)).toBe(`${azurePromoteUrl}/preview`);
+		expect(JSON.parse(init!.body as string)).toEqual({ url });
+		expect(JSON.stringify(init)).not.toMatch(/203\.0\.113\.9|test-agent/);
+		expect(queue.row(id)).toEqual(before);
+	});
+
+	it.each([400, 404])("forwards a %i", async (status) => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(status, { message: "why" });
+
+		expect((await preview(queue.d1, id)).status).toBe(status);
+	});
+
+	it("answers 500 to an upstream failure without its body", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		stubAzure(500, { secret: "stack" });
+
+		const response = await preview(queue.d1, id);
+
+		expect(response.status).toBe(500);
+		expect(await response.text()).not.toContain("stack");
+	});
+
+	it("needs curate, a known row and a numeric id, and calls Azure for none of the refusals", async () => {
+		const queue = queueDb();
+		const id = queue.add(url);
+		const fetchMock = stubAzure(200, found);
+
+		expect((await preview(queue.d1, id, ["submit"])).status).toBe(403);
+		expect((await preview(queue.d1, 999)).status).toBe(404);
+		expect((await preview(queue.d1, "abc")).status).toBe(400);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("documents the RPP response shape", () => {
+		expect(signedOutSubmissionPromotePreviewSchema.parse(found)).toEqual(found);
 	});
 });
 
