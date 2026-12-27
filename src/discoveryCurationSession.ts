@@ -55,6 +55,15 @@ export async function getDiscoveryCurationSession(c: Auth0ActionContext): Promis
 	}
 }
 
+/** The permission is judged before the body: a caller without it gets 401 / 403 whatever they sent. */
+function deniedBeforeBody(c: Auth0ActionContext, route: string): Response | null {
+	const logCollector = new LogCollector();
+	logCollector.collectRequest(c);
+	logCollector.add({ route });
+	AddResponseHeaders(c, { methods: ["GET", "POST", "OPTIONS"] });
+	return requireCurate(c, logCollector);
+}
+
 async function postToSession(
 	c: Auth0ActionContext,
 	path: string,
@@ -99,6 +108,10 @@ async function postToSession(
 }
 
 export async function postDiscoverySessionVote(c: Auth0ActionContext): Promise<Response> {
+	const denied = deniedBeforeBody(c, "vote");
+	if (denied) {
+		return denied;
+	}
 	let body: { resultId?: string; selected?: boolean };
 	try {
 		body = await c.req.json();
@@ -112,6 +125,10 @@ export async function postDiscoverySessionVote(c: Auth0ActionContext): Promise<R
 }
 
 export async function postDiscoverySessionSyncDocuments(c: Auth0ActionContext): Promise<Response> {
+	const denied = deniedBeforeBody(c, "sync");
+	if (denied) {
+		return denied;
+	}
 	let body: { documentIds?: string[] };
 	try {
 		body = await c.req.json();
@@ -125,6 +142,10 @@ export async function postDiscoverySessionSyncDocuments(c: Auth0ActionContext): 
 }
 
 export async function postDiscoverySessionInclude(c: Auth0ActionContext): Promise<Response> {
+	const denied = deniedBeforeBody(c, "include");
+	if (denied) {
+		return denied;
+	}
 	let body: { documentIds?: string[] | "all" };
 	try {
 		body = await c.req.json();
@@ -140,6 +161,10 @@ export async function postDiscoverySessionInclude(c: Auth0ActionContext): Promis
 }
 
 export async function postDiscoverySessionClearVotes(c: Auth0ActionContext): Promise<Response> {
+	const denied = deniedBeforeBody(c, "clear");
+	if (denied) {
+		return denied;
+	}
 	let body: { resultIds?: string[] };
 	try {
 		body = await c.req.json();
