@@ -263,6 +263,23 @@ export async function saveMcpAuditCopy(db: D1Database, id: string, copy: unknown
 	}
 }
 
+/** An earlier apply of this tool by this client under `batchId` that was not refused, if any. */
+export async function findMcpApply(
+	db: D1Database,
+	tool: string,
+	clientId: string,
+	batchId: string,
+	exceptId: string
+): Promise<{ id: string; status: string; plan_hash: string | null; result_summary: string | null } | null> {
+	return db
+		.prepare(
+			'SELECT id, status, plan_hash, result_summary FROM "mcp_audit" WHERE mode = \'apply\' AND status <> \'refused\' ' +
+			"AND tool = ? AND client_id = ? AND batch_id = ? AND id <> ? ORDER BY ts LIMIT 1"
+		)
+		.bind(tool, clientId, batchId, exceptId)
+		.first();
+}
+
 /**
  * Applies since `since` that reached, or may still reach, a write (refused ones did not), for one tool or one client,
  * not counting row `exceptId`.

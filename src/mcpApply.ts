@@ -1,4 +1,4 @@
-import { countMcpApplies, McpAuditFinish, saveMcpAuditCopy } from "./mcpAudit";
+import { countMcpApplies, findMcpApply, McpAuditFinish, saveMcpAuditCopy } from "./mcpAudit";
 import type { McpToolResult } from "./mcpReadTools";
 
 /**
@@ -55,14 +55,39 @@ function reply(run: McpApplyRun, status: string, isError: boolean, extra: Record
 	return { content: [{ type: "text", text: JSON.stringify(body) }], isError };
 }
 
+/**
+ * A `batchId` changes something once. Sent again it answers what was recorded and calls nothing; a batch that did not
+ * clearly succeed, or was for another plan, is refused so that it is looked at first. Undefined for a new `batchId`.
+ */
+export async function replayApply(
+	run: Omit<McpApplyRun, "plan">,
+	batchId: string
+): Promise<McpToolResult | undefined> {
+	const earlier = await findMcpApply(run.db, run.tool, run.clientId, batchId, run.auditId);
+	if (!earlier) {
+		return undefined;
+	}
+	const message = earlier.status !== "ok"
+		? `this batchId was already used and ended "${earlier.status}"; check audit ${earlier.id} before a new batch`
+		: earlier.plan_hash !== run.planHash ? "this batchId was already used for another plan" : undefined;
+	await run.finish({ status: "refused", planHash: run.planHash, resultSummary: { replayOf: earlier.id } });
+	if (message) {
+		return { content: [{ type: "text", text: `HTTP 409: ${message}` }], isError: true };
+	}
+	const recorded = JSON.parse(earlier.result_summary ?? "{}") as { outcome?: unknown };
+	return reply({ ...run, plan: undefined }, "applied", false, {
+		replayed: true, originalAuditId: earlier.id, outcome: recorded.outcome
+	});
+}
+
 /** Why the call may not apply now (D9), or undefined. */
 export async function overApplyCap(db: D1Database, tool: string, clientId: string, auditId: string): Promise<string | undefined> {
 	const now = Date.now();
 	if (await countMcpApplies(db, "tool", tool, new Date(now - 60_000), auditId) >= MCP_APPLIES_PER_TOOL_PER_MINUTE) {
-		return `at most ${MCP_APPLIES_PER_TOOL_PER_MINUTE} apply of this tool per minute`;
+		return `at most ${MCP_APPLIES_PER_TOOL_PER_MINUTE} apply of this tool per minute; retry after 60 seconds`;
 	}
 	if (await countMcpApplies(db, "client_id", clientId, new Date(now - 3_600_000), auditId) >= MCP_APPLIES_PER_CLIENT_PER_HOUR) {
-		return `at most ${MCP_APPLIES_PER_CLIENT_PER_HOUR} applies per hour`;
+		return `at most ${MCP_APPLIES_PER_CLIENT_PER_HOUR} applies per hour; retry after 3600 seconds`;
 	}
 	return undefined;
 }

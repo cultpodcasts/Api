@@ -1,6 +1,6 @@
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { hasPermission } from "./hasPermission";
-import { MCP_WRITE_PERMISSION, McpApply, overApplyCap, runMcpApply } from "./mcpApply";
+import { MCP_WRITE_PERMISSION, McpApply, overApplyCap, replayApply, runMcpApply } from "./mcpApply";
 import { canonicalJson, finishMcpAudit, McpAuditCaller, McpDeclaredArgs, redact, sha256Hex, startMcpAudit } from "./mcpAudit";
 import { MCP_READ_PERMISSION } from "./mcpReadAccess";
 import type { McpToolResult } from "./mcpReadTools";
@@ -84,7 +84,7 @@ function validate(tool: McpDryRunTool, args: Record<string, unknown>): McpDryRun
 	if (args.apply !== undefined && args.apply !== false && !applying) {
 		return "apply is not enabled: only trial runs are available.";
 	}
-	const common = ["apply", "reason", "requestedBy", ...(tool.apply ? ["approvedBy", "planHash"] : [])];
+	const common = ["apply", "reason", "requestedBy", ...(tool.apply ? ["approvedBy", "planHash", "batchId"] : [])];
 	const unknown = Object.keys(args).find((key) =>
 		!common.includes(key) && !Object.prototype.hasOwnProperty.call(tool.declaredArgs, key));
 	if (unknown !== undefined) {
@@ -92,6 +92,9 @@ function validate(tool: McpDryRunTool, args: Record<string, unknown>): McpDryRun
 	}
 	if (applying && !/^[0-9a-f]{64}$/.test(String(args.planHash))) {
 		return "planHash must be the planHash of the trial run being applied.";
+	}
+	if (applying && !/^[\w.:-]{1,64}$/.test(typeof args.batchId === "string" ? args.batchId : "")) {
+		return "batchId must be 1 to 64 letters, digits or . : _ - naming this batch.";
 	}
 	for (const key of ["reason", "requestedBy", ...(applying ? ["approvedBy"] : [])]) {
 		if (!text(args[key])) {
@@ -122,12 +125,13 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 			args,
 			declaredArgs: {
 				apply: {}, reason: {}, requestedBy: {},
-				...(tool.apply ? { approvedBy: {}, planHash: { type: "string" } } : {}),
+				...(tool.apply ? { approvedBy: {}, planHash: { type: "string" }, batchId: { type: "string" } } : {}),
 				...tool.declaredArgs
 			},
 			reason: text(args.reason),
 			requestedBy: text(args.requestedBy),
-			approvedBy: tool.apply ? text(args.approvedBy) : undefined
+			approvedBy: tool.apply ? text(args.approvedBy) : undefined,
+			batchId: tool.apply && /^[\w.:-]{1,64}$/.test(text(args.batchId) ?? "") ? text(args.batchId) : undefined
 		});
 	} catch (error) {
 		console.error("mcp audit: could not record the call", error);
@@ -158,9 +162,16 @@ export async function runMcpDryRun(tool: McpDryRunTool, rawArgs: unknown, contex
 		}
 		let over: string | undefined;
 		try {
+			const replayed = await replayApply(
+				{ db, auditId, tool: tool.name, clientId: caller.clientId, planHash: String(args.planHash), finish },
+				String(args.batchId)
+			);
+			if (replayed) {
+				return replayed;
+			}
 			over = await overApplyCap(db, tool.name, caller.clientId, auditId);
 		} catch (error) {
-			console.error("mcp audit: could not count the applies", error);
+			console.error("mcp audit: could not check the earlier applies", error);
 			await finish({ status: "error" });
 			return errorResult("HTTP 503: the audit log is unavailable, so nothing was changed");
 		}

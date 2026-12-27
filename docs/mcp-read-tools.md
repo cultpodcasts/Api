@@ -75,6 +75,8 @@ It is the only tool that can apply; the others refuse `apply`. `apply: true` nee
 - an M2M token with `read:mcp` and `write:mcp` (one write client, provisioned only by Jon);
 - the Worker secret `mcpWriteProof`, set only by Jon (`npx wrangler secret put mcpWriteProof`; never by an agent);
 - `approvedBy`, and the `planHash` of the trial run that was reviewed (a changed plan is refused);
+- a `batchId`: sent again after success it answers the recorded outcome (`replayed: true`) without calling Azure;
+  after anything else but a refusal, or for another plan, it is refused;
 - the audit log bound (below).
 
 The Worker plans again, saves each report's current show in the audit row and confirms it was stored, then calls
