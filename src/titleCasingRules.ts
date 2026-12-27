@@ -1,6 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 import { proxyToAzure } from "./proxyToAzure";
 
 const adminMethods = ["GET", "POST", "PUT", "DELETE", "OPTIONS"] as const;
@@ -26,19 +27,16 @@ export async function postTitleCasingRulesLowerCaseTerm(c: Auth0ActionContext): 
 	const language = c.req.param("language");
 	AddResponseHeaders(c, { methods: [...adminMethods], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.titleCasingRules,
 		method: "POST",
 		pathSuffix: `/${encodeURIComponent(language)}/lower-case-terms`,
-		body,
 		successStatuses: [200, 202],
 		emptyAcknowledgement: true,
 		passthroughOtherStatuses: true,
 		logName: "title-casing-rules-post-lower-case-term"
-	});
+	}, "term, ...", { requireBody: true });
 }
 
 export async function deleteTitleCasingRulesLowerCaseTerm(c: Auth0ActionContext): Promise<Response> {
@@ -63,19 +61,16 @@ export async function putTitleCasingRulesKnownTerm(c: Auth0ActionContext): Promi
 	const literal = c.req.param("literal");
 	AddResponseHeaders(c, { methods: [...adminMethods], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.titleCasingRules,
 		method: "PUT",
 		pathSuffix: `/${encodeURIComponent(language)}/known-terms/${encodeURIComponent(literal)}`,
-		body,
 		successStatuses: [200, 202],
 		emptyAcknowledgement: true,
 		passthroughOtherStatuses: true,
 		logName: "title-casing-rules-put-known-term"
-	});
+	}, "term, ...", { requireBody: true });
 }
 
 export async function deleteTitleCasingRulesKnownTerm(c: Auth0ActionContext): Promise<Response> {
@@ -99,19 +94,16 @@ export async function postTitleCasingRulesIgnoredSubject(c: Auth0ActionContext):
 	const language = c.req.param("language");
 	AddResponseHeaders(c, { methods: [...adminMethods], omitCacheControlHeader: true });
 	c.header("Cache-Control", "no-store");
-	const data: unknown = await c.req.json();
-	const body = JSON.stringify(data);
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.titleCasingRules,
 		method: "POST",
 		pathSuffix: `/${encodeURIComponent(language)}/ignored-subjects`,
-		body,
 		successStatuses: [200, 202],
 		emptyAcknowledgement: true,
 		passthroughOtherStatuses: true,
 		logName: "title-casing-rules-post-ignored-subject"
-	});
+	}, "term, ...", { requireBody: true });
 }
 
 export async function deleteTitleCasingRulesIgnoredSubject(c: Auth0ActionContext): Promise<Response> {

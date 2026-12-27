@@ -1,6 +1,7 @@
 import { AddResponseHeaders } from "./AddResponseHeaders";
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Endpoint } from "./Endpoint";
+import { proxyJsonCommandToAzure } from "./proxyJsonCommandToAzure";
 import { proxyToAzure } from "./proxyToAzure";
 
 /** RPP DiscoverySubmissionsController ViewRoles. */
@@ -43,17 +44,15 @@ export async function getDiscoverySubmission(c: Auth0ActionContext): Promise<Res
 
 export async function putDiscoverySubmissionReview(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["PUT", "OPTIONS"] });
-	const body = JSON.stringify(await c.req.json());
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: discoverySupervisePermissions,
 		endpoint: Endpoint.discoverySubmissions,
 		method: "PUT",
 		pathSuffix: idSuffix(c, "review"),
-		body,
 		successStatuses: [202],
 		forwardStatuses,
 		logName
-	});
+	}, "see the API schema", { requireBody: true });
 }
 
 /**
@@ -91,17 +90,15 @@ async function postSubmissionCommand(
 	action: "apply" | "retry" | "release"
 ): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
-	const body = JSON.stringify(await c.req.json());
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: discoverySupervisePermissions,
 		endpoint: Endpoint.discoverySubmissions,
 		method: "POST",
 		pathSuffix: idSuffix(c, action),
-		body,
 		successStatuses: commandSuccessStatuses[action],
 		forwardStatuses,
 		logName
-	});
+	}, "see the API schema", { requireBody: true });
 }
 
 export const postDiscoverySubmissionApply = (c: Auth0ActionContext) => postSubmissionCommand(c, "apply");
@@ -111,31 +108,27 @@ export const postDiscoverySubmissionRelease = (c: Auth0ActionContext) => postSub
 /** Admin only: manually set a submission's status (audited as a StateChanged history entry). */
 export async function postDiscoverySubmissionState(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
-	const body = JSON.stringify(await c.req.json());
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.discoverySubmissions,
 		method: "POST",
 		pathSuffix: idSuffix(c, "state"),
-		body,
 		successStatuses: [200],
 		forwardStatuses,
 		logName
-	});
+	}, "see the API schema", { requireBody: true });
 }
 
 /** Admin only: release a report stuck in PendingSupervisor with no live submission. */
 export async function postDiscoveryReportRelease(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
-	const body = JSON.stringify(await c.req.json());
-	return proxyToAzure(c, {
+	return proxyJsonCommandToAzure(c, {
 		permission: "admin",
 		endpoint: Endpoint.discoveryReports,
 		method: "POST",
 		pathSuffix: `/${encodeURIComponent(c.req.param("id") ?? "")}/release`,
-		body,
 		successStatuses: [200],
 		forwardStatuses,
 		logName: "secure-discovery-reports-endpoint"
-	});
+	}, "see the API schema", { requireBody: true });
 }
