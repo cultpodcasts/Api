@@ -8,6 +8,7 @@ import {
 	UndoEpisodeAttachRoute,
 	BanDiscoveryChannelRoute,
 	DismissDiscoveryIdentityHoldRoute,
+	GetDiscoveryFilmCandidatesRoute,
 	GetDiscoveryIdentityHoldsRoute,
 	ResolveDiscoveryIdentityHoldRoute,
 	CatalogueIdentityLookupRoute,
@@ -320,6 +321,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/discovery-curation/holds/:id/resolve", ResolveDiscoveryIdentityHoldRoute);
 	add("post", "/discovery-curation/holds/:id/dismiss", DismissDiscoveryIdentityHoldRoute);
 	add("post", "/discovery-curation/:resultId/ban", BanDiscoveryChannelRoute);
+	add("get", "/discovery-curation/:resultId/film-candidates", GetDiscoveryFilmCandidatesRoute);
 	add("get", "/discovery-curation/session", GetDiscoveryCurationSessionRoute);
 	add("post", "/discovery-curation/session/vote", PostDiscoverySessionVoteRoute);
 	add("post", "/discovery-curation/session/sync-documents", PostDiscoverySessionSyncDocumentsRoute);

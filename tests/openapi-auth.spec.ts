@@ -407,6 +407,7 @@ const curatePaths = [
 	"post /discovery-curation/holds/{id}/resolve",
 	"post /discovery-curation/holds/{id}/dismiss",
 	"post /discovery-curation/{resultId}/ban",
+	"get /discovery-curation/{resultId}/film-candidates",
 	"get /discovery-curation/session",
 	"post /discovery-curation/session/vote",
 	"post /discovery-curation/session/sync-documents",
