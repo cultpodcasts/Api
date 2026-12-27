@@ -71,7 +71,8 @@ const SECRET_TEXT: readonly RegExp[] = [
 /** Argument names whose values are ids or fixed words. Any other string is free text and is not stored. */
 const PLAIN_ARGS = new Set([
 	"id", "ids", "episodeId", "podcastId", "reportIds", "newsShowId", "newsOrganisationId", "spotifyId", "appleId", "podcastAppleId",
-	"youtubeId", "kind", "service", "order", "lang", "releaseFrom", "releaseBefore", "batchId", "planHash"
+	"youtubeId", "kind", "service", "order", "lang", "releaseFrom", "releaseBefore", "batchId", "planHash", "targetId",
+	"targetKind", "filmId", "reportId"
 ]);
 
 export function redactText(text: string): string {

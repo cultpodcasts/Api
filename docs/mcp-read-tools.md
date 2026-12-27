@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eleven read tools below and seven [trial-run tools](#trial-runs-of-write-tools-api412) |
+| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -85,6 +85,28 @@ shape. Both are trial runs only.
 There is no tool to create a news organisation: the move creates one (`createOrganisation`). The move plan holds the
 episode's title, release, removed and ignored values only, not a full copy of the record, so it is no basis for an
 undo. An apply path needs a full copy saved before the episode is deleted.
+
+### Move and edit trial runs (Api#412)
+
+The same callers, audit and result shape, through the look-only previews of RPP#2173. There is no apply path.
+
+| Tool | Arguments (besides `reason`, `requestedBy`, `apply`) | Azure preview route |
+|------|------------------------------------------------------|---------------------|
+| `newsreport_move` | `newsShowId`, `reportIds` (1 to 100) | `POST newsshow/{id}/reports/move/preview` |
+| `newsshow_patch` | `newsShowId` and at least one listed field | `POST newsshow/{id}/preview` |
+| `podcast_kind_transfer` | `podcastId`, `targetKind` | `POST podcast/{id}/kind/preview` |
+| `episode_attach_youtube_alternate` | `podcastId`, `episodeId`, `targetKind`, `targetId` | `POST episode/{p}/{e}/youtube-alternate/preview` |
+| `episode_move_to_film` | `podcastId`, `episodeId`, `filmId`, `title`, `identityDecision`, `selectedIdentityKey` | `POST episode/{p}/{e}/film/preview` |
+| `newsreport_move_to_film` | `reportId`, the same film choices | `POST newsreport/{id}/film/preview` |
+
+- `newsshow_patch` takes `publisher`, `description`, `language`, `searchTerms`, `titleRegex`, `descriptionRegex`,
+  `episodeMatchRegex`, `episodeIncludeTitleRegex`, `youTubeChannelId`, `youTubePlaylistId`, `spotifyId`,
+  `ignoreAllEpisodes` and `additionalYouTubeChannels`, sent as given (an empty string clears). Removal, social
+  handles and term lists are not offered.
+- The film, news show edit and kind previews can spend external quota (identity or playlist lookups).
+- A preview does not predict the "being indexed" refusal.
+- When a film preview needs an identity choice, each candidate's key is returned as `selectedIdentityKey`, the argument
+  that takes it.
 
 ### Term-list trial runs (Api#420)
 
