@@ -25,7 +25,7 @@ The `api` project in Workers Builds runs `npm run deploy:production`
 ([`scripts/deploy-production.mjs`](../scripts/deploy-production.mjs)):
 
 1. `wrangler d1 migrations apply cultpodcasts-api --remote`
-2. `wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`, only once `wrangler.jsonc` binds `mcpAuditDB`
+2. `wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`, for the `mcpAuditDB` binding of `wrangler.jsonc`
    ([mcp-read-tools.md](mcp-read-tools.md#audit-log-api412))
 3. `wrangler deploy`, only if the steps before succeeded. A failed migration stops the deploy.
 

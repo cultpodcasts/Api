@@ -1,7 +1,7 @@
 /**
  * MCP audit log (cultpodcasts/Api#412). One row per tool call, written before the downstream call (`started`) and
  * finished after it, so a crash part-way stays visible. The database is `mcpAuditDB`
- * (migrations-mcp-audit/); until it is bound, read tools run unrecorded and write tools refuse.
+ * (migrations-mcp-audit/); where it is not bound (api-preview), read tools run unrecorded and write tools refuse.
  *
  * Retention (D5): apply and refused rows are kept for ever, other rows 400 days. A read or dry-run row refused by the
  * rate limit (429) counts as an other row. `purgeMcpAudit` holds the only DELETE.
