@@ -5,6 +5,7 @@ import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { Context, Next } from "hono";
 import { LogCollector } from "./LogCollector";
 import { isMcpAudiencePath, mcpAudience } from "./mcpReadAccess";
+import { isSupervisedDiscoveryRequest, isSupervisedMcpPerson, MCP_SUPERVISED_PERMISSIONS } from "./mcpSupervisedSignIn";
 
 /**
  * Query-string `access_token` is only for the discovery curation WebSocket upgrade
@@ -47,7 +48,10 @@ export const Auth0Middleware = createMiddleware<AppContext>(async (c: Context<Ap
 	if (token) {
 		// A person's MCP-audience token (Api#416) is accepted ONLY on the MCP read paths; every other route validates the
 		// Api audience alone, so an MCP token (which carries admin as a mirrored permission) cannot reach them.
-		const mcpAud = isMcpAudiencePath(c.req.path) ? mcpAudience(c.env) : "";
+		// A supervised curator's sign-in (Api#547) is also taken on the discovery routes, but only for the calls the
+		// discovery tools make inside this Worker.
+		const toolCall = isSupervisedDiscoveryRequest(c.req.raw, c.req.path);
+		const mcpAud = toolCall || isMcpAudiencePath(c.req.path) ? mcpAudience(c.env) : "";
 		// parseJwt takes one audience, so the MCP audience is a second attempt, made only when the Api audience did not match.
 		let result = await parseJwt(token, c.env.auth0Issuer, c.env.auth0Audience);
 		let viaMcpAudience = false;
@@ -58,11 +62,15 @@ export const Auth0Middleware = createMiddleware<AppContext>(async (c: Context<Ap
 		if (result.valid) {
 			const claims = result.payload as Auth0JwtPayload;
 			// An MCP-audience token must not satisfy any other route's permission check: hide its permissions/scope from
-			// everything but the MCP read gate (mcpReadRefusal reads mcpPermissions).
+			// everything but the MCP gates, which read mcpPermissions (the supervised tool calls below are the one exception).
 			const payload: Auth0JwtPayload = viaMcpAudience
 				? { ...claims, mcpAudienceToken: true, mcpPermissions: Array.isArray(claims.permissions) ? claims.permissions : [], permissions: [], scope: "" }
 				: claims;
-			c.set("auth0", (_payload) => payload);
+			// For such a tool call, a supervised sign-in carries the two curating permissions and nothing else.
+			const effective = viaMcpAudience && toolCall && isSupervisedMcpPerson(payload)
+				? { ...payload, permissions: [...MCP_SUPERVISED_PERMISSIONS] }
+				: payload;
+			c.set("auth0", (_payload) => effective);
 		} else {
 			logCollector.emitError({ event: "auth0.jwt_invalid", outcome: "unauthorised" });
 		}

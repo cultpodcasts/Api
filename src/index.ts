@@ -29,7 +29,8 @@ import { mcpOriginAllowed } from './mcpOrigin';
 import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
-import { callMcpDiscoveryTool } from './mcpDiscoveryTools';
+import { callMcpDiscoveryTool, isMcpDiscoveryToolName } from './mcpDiscoveryTools';
+import { isSupervisedMcpPerson, markMcpDiscoveryRequest } from './mcpSupervisedSignIn';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -330,6 +331,7 @@ app.get('/docs/forbidden', (c) => {
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 
 // Read-only MCP tools (cultpodcasts/Api#359). The read:mcp M2M client or a person with use:mcp may call it (mcpReadAccess.ts).
+// A supervised curator's sign-in may call it for the discovery tools alone (mcpSupervisedSignIn.ts, Api#547).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
 // RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.
@@ -350,7 +352,8 @@ mcpApp.use('/', Auth0Middleware);
 mcpApp.get('/', (c) => c.body(null, 405, { Allow: 'POST' }));
 mcpApp.post('/', async (c) => {
 	const payload = c.var.auth0("payload");
-	const refusal = mcpReadRefusal(payload);
+	const supervised = isSupervisedMcpPerson(payload);
+	const refusal = supervised ? null : mcpReadRefusal(payload);
 	if (refusal) {
 		const headers: Record<string, string> = refusal.status === 401
 			? { 'WWW-Authenticate': mcpWwwAuthenticate(c.req.url, mcpAudience(c.env), !!c.req.header('Authorization')) }
@@ -389,17 +392,18 @@ mcpApp.post('/', async (c) => {
 	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
+		...(supervised ? { offers: isMcpDiscoveryToolName } : {}),
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
 		}),
 		discovery: (name, args) => callMcpDiscoveryTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller,
-			dispatch: async (path, json) => app.fetch(new Request(new URL(path, c.req.url), {
+			dispatch: async (path, json) => app.fetch(markMcpDiscoveryRequest(new Request(new URL(path, c.req.url), {
 				method: json === undefined ? 'GET' : 'POST',
 				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
 				body: json === undefined ? undefined : JSON.stringify(json)
-			}), c.env)
+			})), c.env)
 		}),
 		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
 			method: 'GET',

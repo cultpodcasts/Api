@@ -144,10 +144,15 @@ removed). The audit log keeps the length of a term, not its text.
 
 ## Discovery curation tools (Api#538)
 
-For supervised curators: the token must carry `curate` and `curate:supervised` (and `read:mcp` to use `/mcp`). A
-plain curator is refused. **M2M tokens only.** A person's MCP sign-in is for the MCP audience, which the discovery
-routes and Azure do not accept, so a person cannot use these yet. No Auth0 client holds these three permissions until
-Jon grants them.
+For supervised curators: the token must carry `curate` and `curate:supervised`. A plain curator is refused. Two kinds
+of caller:
+
+- **A supervised curator's own sign-in** (Api#547): an MCP-audience token with `use:mcp`, `curate` and
+  `curate:supervised`, and **no** `admin`. It reaches these three tools and nothing else
+  ([mcp-connector-signin.md](mcp-connector-signin.md#supervised-curator-sign-in-api547)).
+- **An M2M client** holding `read:mcp` as well (to use `/mcp`).
+
+An `admin` sign-in is refused by these three, as before.
 
 | Tool | What it does |
 |------|--------------|
@@ -160,7 +165,7 @@ page of `discovery_room` needs the first page's `reportIds` and is refused once 
 submit rejects every card of the reports it names. `discovery_submit` answers a command outcome, never the submission;
 it is recorded in the audit log (ids, not notes) and does not run when it cannot be. There are no review, apply or
 merge tools. The backend is RedditPodcastPoster#2215 (`docs/discovery-curation-api.md` there), which must be deployed
-before these are.
+before these are; for a person's sign-in, RedditPodcastPoster#2224 must be deployed too.
 
 A `discovery_submit` call may be up to 256 KiB; every other call keeps the 64 KiB cap.
 

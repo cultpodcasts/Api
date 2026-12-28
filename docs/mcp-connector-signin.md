@@ -36,9 +36,9 @@ himself, instead of the read tools being reachable only with an M2M client secre
   is handed to routes with `permissions` and `scope` **emptied** (its claims move to `mcpPermissions`, `mcpAudienceToken: true`),
   so no admin/curate check on any route, present or future under those prefixes, can be satisfied by it; only `mcpReadRefusal`
   reads `mcpPermissions`. On a miss the Worker makes a second `parseJwt` (a second JWKS lookup, cached) only on those paths.
-- **The single widening point**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). To let curators
-  connect, add `"curate"` there **and** add a `curate` scope and role permission on the MCP resource server in the
-  Terraform module `auth0-mcp-read` (see the comment on `auth0_resource_server_scope.mcp_admin`). A test pins the set.
+- **Who may use the read tools**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). Do not add
+  `"curate"` to it as it stands: a [supervised curator](#supervised-curator-sign-in-api547) holds `curate`, so would get
+  every read tool and read route instead of the three discovery tools only. A test pins the set.
 
 Two `/mcp` protections from Api#364 ([mcp-read-tools.md](mcp-read-tools.md)) apply to a person too:
 
@@ -171,7 +171,7 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 - **Drop the M2M `read:mcp` client** (`auth0_client.mcp_read`, credentials, grant, role `MCP Reader`, the `read:mcp` path in
   `mcpReadRefusal`) once the connector has worked for a while. Separate step with its own plan-guard approval.
 - Retire the legacy `use:mcp` scope and role permission on the **Api** at the same time.
-- Widen to curators via `MCP_PERSON_ALLOWED_ROLES` (see above).
+- Widening the read tools to curators needs supervised curators decided first (see `MCP_PERSON_ALLOWED_ROLES` above).
 
 ## Reviewer findings carried over (PR #418)
 
@@ -182,3 +182,88 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
   `/.well-known/openid-configuration` `issuer` (pinned by a test).
 - The earlier open item "metadata `resource`" is resolved: `resource` is now the MCP URI (`<origin>/mcp`), matching RFC 9728
   s3.3 for the path-suffixed document and the URL a user enters in Claude. The bare well-known path serves the same document.
+
+## Supervised curator sign-in (Api#547)
+
+A supervised curator signs in as a person, **without** `admin`, and gets the three
+[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538) only. Backend: RedditPodcastPoster#2224, which
+**deploys first**.
+
+- `/mcp` lets in an MCP-audience token with `use:mcp`, `curate` and `curate:supervised` and no `admin`. It lists and
+  runs only the three tools; any other name is "Unknown tool".
+- The discovery routes take that token only for the calls those tools make inside the Worker, with no permission beyond
+  `curate` and `curate:supervised`. Sent from outside, it is refused there like everywhere else.
+- Tests: `tests/mcp-supervised-signin.business-rules.spec.ts`.
+
+### Auth0 setup (Jon; per tenant)
+
+The permissions, the user grant and the callback list of the connector are managed by Terraform
+(`infra/terraform/modules/auth0-mcp-read`), and the next apply undoes a dashboard edit to the grant or the callbacks.
+So make the change there, in a PR of its own: **opening one applies it to the staging tenant**, and production applies
+on approval.
+
+```hcl
+resource "auth0_resource_server_scope" "mcp_curate" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = "curate"
+  description                = "Supervised curation on MCP (Api#547)"
+  depends_on                 = [auth0_resource_server_scope.mcp_admin]
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_resource_server_scope" "mcp_curate_supervised" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = "curate:supervised"
+  description                = "Submissions are held for a supervisor (Api#547)"
+  depends_on                 = [auth0_resource_server_scope.mcp_curate]
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_role" "mcp_supervised_curator" {
+  name        = "MCP Supervised Curator"
+  description = "use:mcp, curate, curate:supervised on the MCP API (Api#547). Never with admin."
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_role_permission" "mcp_supervised_curator" {
+  for_each = toset([
+    auth0_resource_server_scope.mcp_use_mcp.scope,
+    auth0_resource_server_scope.mcp_curate.scope,
+    auth0_resource_server_scope.mcp_curate_supervised.scope,
+  ])
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  permission                 = each.value
+  lifecycle { prevent_destroy = true }
+}
+```
+
+and change:
+
+- `auth0_client_grant.mcp_connector`: add `auth0_resource_server_scope.mcp_curate.scope` and
+  `auth0_resource_server_scope.mcp_curate_supervised.scope` to `scopes`.
+- `var.mcp_connector_callbacks`: add the Grok agent's exact redirect URL. It is shown only on its first connect
+  attempt (Auth0 reports the mismatch with the URL).
+
+The HCL is not applied or planned: treat it as a draft.
+
+### What can be tested where
+
+**A supervised sign-in's discovery tools work only in production.** Azure accepts only `<its Api audience>/mcp`
+(`https://api.cultpodcasts.com/mcp`), and there are only production Functions. `api-preview` has its own MCP audience
+(`https://api-preview.cultpodcasts.com/mcp`), so Azure refuses a preview sign-in and the three tools answer "refused"
+there.
+
+On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists the three tools only, and that any
+other tool is unknown. That needs the same two permissions on the preview-host MCP API and in a preview role.
+
+Then, by hand:
+
+1. Give the agent's account the role **MCP Supervised Curator**. It must **not** hold **MCP Connector** (that carries
+   `admin`) or any admin role.
+2. In the agent: URL `https://api.cultpodcasts.com/mcp`, the `mcp-connector` client id, no secret, scopes
+   `use:mcp curate curate:supervised offline_access`. The published metadata still suggests `use:mcp admin`, so the
+   scopes must be set in the agent; whether Grok allows that is **UNVERIFIED**.
+3. Sign in as the agent's account, again about monthly.
+
+The agent shares the connector client, so it shares that client's `/mcp` rate limit.

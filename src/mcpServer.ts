@@ -36,6 +36,8 @@ export async function handleMcpPayload(
 		serverInfo: McpServerInfo;
 		dispatch: McpReadToolDispatch;
 		audit?: McpToolAudit;
+		/** Which tools this caller is offered. All of them when absent. */
+		offers?: (name: string) => boolean;
 		/** Runs a write tool (a trial run, or an apply where it has one); it keeps its own audit record. */
 		write: (name: string, args: unknown) => Promise<McpToolResult>;
 		/** Runs a discovery curation tool (mcpDiscoveryTools.ts), which keeps its own audit record. */
@@ -72,10 +74,13 @@ export async function handleMcpPayload(
 		case "ping":
 			return rpcResult(id, {});
 		case "tools/list":
-			return rpcResult(id, { tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS] });
+			return rpcResult(id, {
+				tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS].filter((tool) => deps.offers?.(tool.name) ?? true)
+			});
 		case "tools/call": {
 			const name = params.name;
-			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name) || isMcpDiscoveryToolName(name))) {
+			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name) || isMcpDiscoveryToolName(name)) ||
+				deps.offers?.(name) === false) {
 				return rpcError(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${String(name)}`);
 			}
 			const args = params.arguments ?? {};
