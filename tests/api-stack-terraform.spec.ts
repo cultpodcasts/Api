@@ -42,6 +42,8 @@ describe("API Terraform stack: the MCP audit database (#559)", () => {
 		expect(apply.indexOf("plan-guard.mjs")).toBeLessThan(apply.indexOf('"$TF_DIR" apply'));
 		expect(job("approval_gate")).toContain("required_reviewers");
 		expect(job("approval_gate")).toContain("environments/cloudflare-api-production");
+		expect(job("approval_gate")).toMatch(/if ! reviewers=\$\(gh api [\s\S]*?2>\/dev\/null\); then\s+reviewers=0\s+fi/);
+		expect(job("approval_gate")).not.toContain("|| echo 0");
 	});
 
 	it("shares no apply environment or apply token with the search stacks", () => {

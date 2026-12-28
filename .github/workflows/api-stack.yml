@@ -133,8 +133,10 @@ jobs:
             echo "::error title=API stack::TF_API_APPLY_CLOUDFLARE_API_TOKEN is visible outside the cloudflare-api-production environment. Delete the repo/org secret and create it on that environment only."
             exit 1
           fi
-          reviewers=$(gh api "repos/$REPO/environments/cloudflare-api-production" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)
+          if ! reviewers=$(gh api "repos/$REPO/environments/cloudflare-api-production" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null); then
+            reviewers=0
+          fi
           if [ "${reviewers:-0}" -lt 1 ]; then
             echo "::error title=API stack::Environment cloudflare-api-production is missing or has no required reviewers."
             exit 1
