@@ -138,8 +138,10 @@ any of them can get a token with both roles. Only `api` and `indexer` are given 
 The binding is on production `api` only.
 
 Run this once, after block 1 has been run at some time before. It adds the role, keeping the two already there, and
-gives it to the Functions' identity. Then restart the Function apps (or wait for their cached token to expire) so
-they get a token that carries it.
+gives it to the Functions' identity.
+
+**Assign the role at least a day before switching Azure over.** A managed identity token can stay cached for up to
+24 hours, even across a restart of the Function apps, so until then calls may still carry a token without the role.
 
 ```powershell
 . {

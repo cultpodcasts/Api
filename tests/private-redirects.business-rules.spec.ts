@@ -262,6 +262,7 @@ describe("what the endpoint does", () => {
 		["not JSON", "nonsense"],
 		["without redirects", {}],
 		["an empty list", { redirects: [] }],
+		["naming one key twice", { redirects: [{ key: "k", value: "a" }, { key: "k", value: "b" }] }],
 		["too many", { redirects: Array.from({ length: MAX_REDIRECT_WRITES + 1 }, (_, i) => ({ key: `k${i}`, value: "v" })) }],
 		["carrying an extra field", { redirects: [{ key: "k", value: "v", expiration: 1 }] }],
 		["an empty key", one("")],

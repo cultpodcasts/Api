@@ -39,6 +39,7 @@ export const redirectWriteSchema = z.strictObject({
 		)
 		.min(1)
 		.max(MAX_REDIRECT_WRITES)
+		.refine((redirects) => new Set(redirects.map((r) => r.key)).size === redirects.length, "a key twice")
 });
 
 export async function privateRedirects(c: Context<{ Bindings: Env }>): Promise<Response> {
