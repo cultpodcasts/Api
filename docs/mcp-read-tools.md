@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412) |
+| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), and the three [discovery tools](#discovery-curation-tools-api538) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -142,6 +142,28 @@ An elimination-term plan lists only the entries that would be `added` and `remov
 plan has the entry `before` and `after`. The add preview does not cover `applyRetroactively` (marking stored items
 removed). The audit log keeps the length of a term, not its text.
 
+## Discovery curation tools (Api#538)
+
+For supervised curators: the token must carry `curate` and `curate:supervised` (and `read:mcp` to use `/mcp`). A
+plain curator is refused. **M2M tokens only.** A person's MCP sign-in is for the MCP audience, which the discovery
+routes and Azure do not accept, so a person cannot use these yet. No Auth0 client holds these three permissions until
+Jon grants them.
+
+| Tool | What it does |
+|------|--------------|
+| `discovery_room` | Open cards, hidden ones included, a page at a time (`compact` for up to 200), with `reportIds`, `newerReportIds` and other curators' ticks (their role only) |
+| `discovery_submissions` | The caller's own held submissions, or one with the cards accepted or written about |
+| `discovery_submit` | A curation, or an empty round (`emptyRound`), held for a supervisor. `idempotencyKey` is required and always sent |
+
+Each calls the Worker's own `/discovery-curation` and `/discovery-submissions` routes with the caller's token. A later
+page of `discovery_room` needs the first page's `reportIds` and is refused once the open reports have changed, because a
+submit rejects every card of the reports it names. `discovery_submit` answers a command outcome, never the submission;
+it is recorded in the audit log (ids, not notes) and does not run when it cannot be. There are no review, apply or
+merge tools. The backend is RedditPodcastPoster#2215 (`docs/discovery-curation-api.md` there), which must be deployed
+before these are.
+
+A `discovery_submit` call may be up to 256 KiB; every other call keeps the 64 KiB cap.
+
 ## `search_docs` (Api#442)
 
 There is no SQL argument. The search Worker (`workers/search/src/query-docs.ts`) holds the allow-lists, builds
@@ -199,7 +221,7 @@ production `api` (the same schedule as the hero-curation prune). It does nothing
 ## Endpoint limits
 
 - `GET /mcp` answers `405` with `Allow: POST`; no SSE stream is offered.
-- A body larger than 64 KiB is refused with `413` before it is parsed, whether or not `Content-Length` declares it.
+- A body larger than 64 KiB (256 KiB for `discovery_submit`) is refused with `413`, whether or not `Content-Length` declares it.
 - A tool call with an argument the tool does not declare is refused.
 - A request to `/mcp` that carries an `Origin` header is refused with `403`, on every method and before the
   token is read (Api#364; the spec requires servers to validate `Origin`). The callers are non-browser
