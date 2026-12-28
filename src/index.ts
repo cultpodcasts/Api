@@ -28,11 +28,14 @@ import { mcpOriginAllowed } from './mcpOrigin';
 import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
+import { callMcpDiscoveryTool } from './mcpDiscoveryTools';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
 const MCP_PATH = '/mcp';
 const MCP_MAX_BODY_BYTES = 64 * 1024;
+/** A discovery_submit carries a note for each of many cards (Api#538); every other call keeps the smaller cap. */
+const MCP_MAX_SUBMIT_BODY_BYTES = 256 * 1024;
 const app = new Hono<{ Bindings: Env }>();
 const OPENAPI_AUTH_COOKIE = 'openapi_access_token';
 const OPENAPI_AUTH_STATE_COOKIE = 'openapi_auth_state';
@@ -356,17 +359,21 @@ mcpApp.post('/', async (c) => {
 	// Reject an oversized body before parsing it (the read tools take a few short strings): first by the declared
 	// length, then by counting the bytes as they are read.
 	const declaredLength = Number(c.req.header('Content-Length') ?? '0');
-	if (Number.isFinite(declaredLength) && declaredLength > MCP_MAX_BODY_BYTES) {
+	if (Number.isFinite(declaredLength) && declaredLength > MCP_MAX_SUBMIT_BODY_BYTES) {
 		return c.json({ error: 'Request body too large' }, 413);
 	}
 	const authorization = c.req.header('Authorization') ?? '';
 	let body: unknown;
 	try {
-		const text = await readCappedText(c.req.raw, MCP_MAX_BODY_BYTES);
+		const text = await readCappedText(c.req.raw, MCP_MAX_SUBMIT_BODY_BYTES);
 		if (text === undefined) {
 			return c.json({ error: 'Request body too large' }, 413);
 		}
 		body = JSON.parse(text);
+		if (new TextEncoder().encode(text).byteLength > MCP_MAX_BODY_BYTES &&
+			(body as { params?: { name?: unknown } } | null)?.params?.name !== 'discovery_submit') {
+			return c.json({ error: 'Request body too large' }, 413);
+		}
 	} catch {
 		return c.json({ jsonrpc: '2.0', id: null, error: { code: JSON_RPC_ERRORS.parse, message: 'Parse error' } }, 400);
 	}
@@ -381,6 +388,14 @@ mcpApp.post('/', async (c) => {
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
+		}),
+		discovery: (name, args) => callMcpDiscoveryTool(name, args, {
+			db: c.env.mcpAuditDB, payload: payload!, caller,
+			dispatch: async (path, json) => app.fetch(new Request(new URL(path, c.req.url), {
+				method: json === undefined ? 'GET' : 'POST',
+				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+				body: json === undefined ? undefined : JSON.stringify(json)
+			}), c.env)
 		}),
 		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
 			method: 'GET',
