@@ -67,7 +67,8 @@ const SUBJECT_SUGGESTION = {
 const SUBMIT_ARGS = {
 	reportIds: {
 		...STRINGS,
-		description: "The reportIds that discovery_room returned for the cards you reviewed. Every other card in them is rejected when a supervisor applies."
+		description: "The reports whose cards you reviewed (discovery_room gives each card's reportId): at most 50 from a person's sign-in. " +
+			"Every other card in them is rejected when a supervisor applies."
 	},
 	resultIds: { ...STRINGS, description: "The cards to accept. Empty only with emptyRound." },
 	emptyRound: { type: "boolean", description: "true to close the round accepting nothing." },
@@ -89,7 +90,8 @@ export const MCP_DISCOVERY_TOOLS = [
 		description:
 			"The open Discovery cards, hidden ones included, a page at a time (read only). Returns reportIds (pass them to " +
 			"discovery_submit), newerReportIds (reports that arrived after the web room started), cards and, per card, " +
-			"other curators' ticks. " + NEEDS,
+			"other curators' ticks. reports counts the cards of each report and cardsOfReports reads all of them, so " +
+			"a submit can name only reports you have read in full. " + NEEDS,
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -100,7 +102,8 @@ export const MCP_DISCOVERY_TOOLS = [
 				},
 				compact: { type: "boolean", description: "Titles, urls, subjects and podcast only; no descriptions." },
 				includeHidden: { type: "boolean", description: "Default true." },
-				reportIds: { ...STRINGS, description: "Required with offset: the reportIds of the first page." }
+				reportIds: { ...STRINGS, description: "Required with offset: the reportIds of the first page." },
+				cardsOfReports: { ...STRINGS, description: "Only the cards of these reports; total and offset then count within them." }
 			},
 			required: [],
 			additionalProperties: false
@@ -167,7 +170,7 @@ const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 const pick = (source: unknown, fields: readonly string[]): Json =>
 	Object.fromEntries(fields.filter((f) => object(source)[f] !== undefined).map((f) => [f, object(source)[f]]));
 
-const COMPACT_CARD = ["id", "showName", "episodeName", "released", "duration", "urls", "subjects", "acceptProbability", "autoHidden"];
+const COMPACT_CARD = ["id", "reportId", "showName", "episodeName", "released", "duration", "urls", "subjects", "acceptProbability", "autoHidden"];
 
 function compactCard(card: unknown): Json {
 	const podcasts = array(object(card).matchingPodcasts)
@@ -184,6 +187,12 @@ function guids(value: unknown): string[] | undefined {
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
 	return a.length === b.length && [...a].sort().join() === [...b].sort().join();
+}
+
+/** The report a card belongs to, when the backend says. */
+function reportOf(card: unknown): string | undefined {
+	const id = object(card).reportId;
+	return typeof id === "string" ? id.toLowerCase() : undefined;
 }
 
 function integer(value: unknown, fallback: number, min: number, max: number): number | undefined {
@@ -220,6 +229,11 @@ async function room(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outcome
 		return { result: refusal("With offset, give the reportIds of the first page.") };
 	}
 
+	const wanted = args.cardsOfReports === undefined ? undefined : guids(args.cardsOfReports);
+	if (args.cardsOfReports !== undefined && !wanted?.length) {
+		return { result: refusal("cardsOfReports must be a non-empty list of ids.") };
+	}
+
 	const [curation, session] = await Promise.all([
 		getJson(dispatch, `/discovery-curation?includeHidden=${args.includeHidden === false ? "false" : "true"}`),
 		getJson(dispatch, "/discovery-curation/session")
@@ -235,7 +249,15 @@ async function room(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outcome
 		};
 	}
 
-	const all = array(curation.body.results);
+	const open = array(curation.body.results);
+	const byReport = open.every((card) => reportOf(card) !== undefined);
+	if (wanted && !byReport) {
+		return { result: refusal("The backend does not yet say which report a card belongs to, so cardsOfReports cannot be used.") };
+	}
+	if (wanted?.some((id) => !reportIds.includes(id))) {
+		return { result: refusal("cardsOfReports names a report that is not open. Read again from offset 0."), httpStatus: 409 };
+	}
+	const all = wanted ? open.filter((card) => wanted.includes(reportOf(card)!)) : open;
 	const page = all.slice(offset, offset + limit);
 	const votes = object(session.body?.votesByResultId);
 	const cards = page.map((item) => {
@@ -245,6 +267,7 @@ async function room(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outcome
 	});
 	const body = {
 		reportIds,
+		...(byReport ? { reports: reportIds.map((reportId) => ({ reportId, cards: open.filter((card) => reportOf(card) === reportId).length })) } : {}),
 		// Null when the web room could not be read, so "none" is not mistaken for "not known".
 		newerReportIds: session.body ? array(session.body.pendingDocumentIds) : null,
 		ticksKnown: !!session.body,
@@ -386,7 +409,7 @@ const RUNNERS: Record<string, { mode: McpAuditMode; run: (args: Json, dispatch: 
 function declaredArgs(name: string): McpDeclaredArgs {
 	const properties = MCP_DISCOVERY_TOOLS.find((tool) => tool.name === name)!.inputSchema.properties as Record<string, { type: string }>;
 	return Object.fromEntries(Object.entries(properties).map(([key, { type }]) =>
-		[key, key === "reportIds" || key === "resultIds" ? { isId: true } : { type }]));
+		[key, ["reportIds", "resultIds", "cardsOfReports"].includes(key) ? { isId: true } : { type }]));
 }
 
 export async function callMcpDiscoveryTool(name: string, rawArgs: unknown, context: McpDiscoveryContext): Promise<McpToolResult> {
