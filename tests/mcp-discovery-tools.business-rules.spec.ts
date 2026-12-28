@@ -180,6 +180,48 @@ describe("discovery_room", () => {
 	});
 });
 
+describe("discovery_room, by report (Api#554)", () => {
+	const OTHER_REPORT = "1a000000-0000-4000-8000-000000000003";
+	const byReport = {
+		...curation,
+		ids: [REPORT, OTHER_REPORT],
+		results: [
+			{ ...card(FIRST, "One"), reportId: REPORT },
+			{ ...card(SECOND, "Two"), reportId: OTHER_REPORT }
+		]
+	};
+
+	it("gives each card its report, compact or not, and counts the cards of every open report", async () => {
+		const { json } = await call("discovery_room", { compact: true }, { reply: byReport });
+
+		expect(json().cards.map((c: any) => c.reportId)).toEqual([REPORT, OTHER_REPORT]);
+		expect(json().reports).toEqual([{ reportId: REPORT, cards: 1 }, { reportId: OTHER_REPORT, cards: 1 }]);
+	});
+
+	it("reads only the cards of the reports asked for, while reportIds still lists every open report", async () => {
+		const { json } = await call("discovery_room", { cardsOfReports: [OTHER_REPORT] }, { reply: byReport });
+
+		expect(json()).toMatchObject({ reportIds: [REPORT, OTHER_REPORT], total: 1, nextOffset: null });
+		expect(json().cards.map((c: any) => c.id)).toEqual([SECOND]);
+	});
+
+	it("refuses a report that is not open", async () => {
+		const { result, text } = await call("discovery_room", { cardsOfReports: [NEW_REPORT] }, { reply: byReport });
+
+		expect(result.isError).toBe(true);
+		expect(text).toContain("not open");
+	});
+
+	it("says so, and returns no cards, while the backend does not give a card's report", async () => {
+		expect((await call("discovery_room", {})).json().reports).toBeUndefined();
+
+		const { result, text } = await call("discovery_room", { cardsOfReports: [REPORT] });
+
+		expect(result.isError).toBe(true);
+		expect(text).toContain("does not yet say");
+	});
+});
+
 describe("discovery_submit", () => {
 	it("always sends the idempotency key with the notes, and answers a command outcome", async () => {
 		const { result, json, sent } = await call("discovery_submit", submit, held);

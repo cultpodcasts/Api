@@ -156,7 +156,7 @@ An `admin` sign-in is refused by these three, as before.
 
 | Tool | What it does |
 |------|--------------|
-| `discovery_room` | Open cards, hidden ones included, a page at a time (`compact` for up to 200), with `reportIds`, `newerReportIds` and other curators' ticks (their role only) |
+| `discovery_room` | Open cards, hidden ones included, a page at a time (`compact` for up to 200), with `reportIds`, `newerReportIds` and other curators' ticks (their role only). Each card's `reportId`, the card count of each report (`reports`) and `cardsOfReports` (only those reports' cards) are there once the backend sends `reportId` |
 | `discovery_submissions` | The caller's own held submissions, or one with the cards accepted or written about |
 | `discovery_submit` | A curation, or an empty round (`emptyRound`), held for a supervisor. `idempotencyKey` is required and always sent |
 
@@ -164,7 +164,12 @@ Each calls the Worker's own `/discovery-curation` and `/discovery-submissions` r
 page of `discovery_room` needs the first page's `reportIds` and is refused once the open reports have changed, because a
 submit rejects every card of the reports it names. `discovery_submit` answers a command outcome, never the submission;
 it is recorded in the audit log (ids, not notes) and does not run when it cannot be. There are no review, apply or
-merge tools. The backend is RedditPodcastPoster#2215 (`docs/discovery-curation-api.md` there), which must be deployed
+merge tools.
+
+A submit from a person's sign-in takes at most 50 reports (RedditPodcastPoster#2241). To stay within that without
+rejecting unread cards, pick reports from `reports`, read all their cards with `cardsOfReports`, and submit those ids
+(Api#554). This needs `reportId` on each card from `GET DiscoveryCuration`; until the backend sends it, `reports` is
+left out and `cardsOfReports` is refused. The backend is RedditPodcastPoster#2215 (`docs/discovery-curation-api.md` there), which must be deployed
 before these are; for a person's sign-in, RedditPodcastPoster#2224 must be deployed too.
 
 A `discovery_submit` call may be up to 256 KiB; every other call keeps the 64 KiB cap.
