@@ -20,8 +20,9 @@ import {
 } from "./d1-hedge";
 import { D1ReadRetryError, DEFAULT_D1_READ_RETRY, isRetryableD1ReadError, withD1ReadRetry, type D1ReadRetryPolicy } from "./d1-read-retry";
 import type { SearchEnv } from "./env";
-import { badRequest, d1Unavailable, SearchRequestError } from "./errors";
+import { badRequest, d1Unavailable, SearchRequestError, SERVICE_UNAVAILABLE, D1_OVERLOAD_RETRY_AFTER_SECONDS } from "./errors";
 import { json } from "./health";
+import { isLongSearch, SEARCH_BUSY_HEADER, takeLongSearchSlot } from "./long-search-gate";
 import {
 	coloOf,
 	logArrival,
@@ -128,6 +129,23 @@ async function docsSearchTraced(
 		logSlowIfNeeded(trace, RequestOutcome.BadRequest, { status: 400 });
 		return badRequest(e, { ...logCtx, durationMs: Date.now() - started });
 	}
+	// A long search takes one of the shared slots before any D1 read, and gives it back when done (Api #525).
+	const long = isLongSearch(unwrapAzurePhraseBoost(req.search, req.queryType), req.searchMode);
+	let slot;
+	if (long) {
+		const waitStarted = Date.now();
+		slot = await takeLongSearchSlot(env.LONG_SEARCH_GATE, requestId);
+		console.info("search: long search slot", { requestId, waitMs: Date.now() - waitStarted, busy: slot.busy });
+		if (slot.busy) {
+			logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503 });
+			return json(SERVICE_UNAVAILABLE, 503, {
+				[SEARCH_BUSY_HEADER]: "1",
+				"retry-after": D1_OVERLOAD_RETRY_AFTER_SECONDS
+			});
+		}
+		// The wait does not use up the overload retry budget.
+		started = Date.now();
+	}
 	// The budget clock stops both reads once one has answered; an overload stops the hedge.
 	let answered = false;
 	let sawOverload = false;
@@ -156,7 +174,10 @@ async function docsSearchTraced(
 			{
 				primary: async () => (await withD1ReadRetry((attempt) => attemptRead(attempt, false), started, retry)).value,
 				hedge: () => attemptRead(1, true),
-				blocked: () => (request.signal?.aborted ? HedgeSkip.CallerAborted : sawOverload ? HedgeSkip.Overload : undefined),
+				blocked: () =>
+					request.signal?.aborted ? HedgeSkip.CallerAborted
+						: sawOverload ? HedgeSkip.Overload
+							: long ? HedgeSkip.LongSearch : undefined,
 				onHedge: () => console.info(HEDGE_LOG, hedgeLine()),
 				onSkip: (reason) => console.info(HEDGE_SKIPPED_LOG, { ...hedgeLine(), reason }),
 				onBothFailed: () => (bothFailed = true)
@@ -179,6 +200,8 @@ async function docsSearchTraced(
 		const response = d1Unavailable(cause, { ...logCtx, durationMs, attempts, retryCount: attempts - 1, ...trace.fields(), ...hedged });
 		if (bothFailed) response.headers.set(HEDGE_HEADER, HedgeOutcome.BothFailed);
 		return response;
+	} finally {
+		await slot?.release();
 	}
 }
 
