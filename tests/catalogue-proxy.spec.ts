@@ -17,6 +17,7 @@ import { serviceIdConflictSchema, staleAdditionalYouTubeConflictSchema, tvShowEp
 import { getTvShow } from "../src/getTvShow";
 import { getTvShowEpisode } from "../src/getTvShowEpisode";
 import { updateFilm } from "../src/updateFilm";
+import { updatePodcast } from "../src/updatePodcast";
 import { updateTvShow } from "../src/updateTvShow";
 import { updateTvShowEpisode } from "../src/updateTvShowEpisode";
 import { appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
@@ -349,6 +350,21 @@ describe("catalogue Azure proxies", () => {
 		expect(await resp.json()).toEqual(conflict);
 		const [, init] = fetchMock.mock.calls[0] as unknown as [URL | string, RequestInit];
 		expect(JSON.parse(String(init.body))).toEqual(payload);
+	});
+
+	it.each([
+		["/film/:id", `/film/${id}`, updateFilm],
+		["/tvshow/:id", `/tvshow/${id}`, updateTvShow],
+		["/podcast/:id", `/podcast/${id}`, updatePodcast]
+	] as const)("PATCH %s judges the permission before a body that is not JSON, without calling Azure", async (route, requestPath, handler) => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		for (const [permissions, status] of [[["submit"], 403], [["curate"], 400]] as const) {
+			const resp = await appFor(route, "patch", handler, [...permissions]).request(
+				requestPath, { method: "PATCH", headers: authJsonHeaders, body: "{not json" }, catalogueEnv());
+			expect(resp.status).toBe(status);
+		}
+		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
 	it("PATCH /film/:id forwards expectedTrailerIds and the stale-trailer 409 body", async () => {
