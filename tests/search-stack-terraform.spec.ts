@@ -134,6 +134,23 @@ describe("plan guard", () => {
 	});
 });
 
+describe("Terraform config: the MCP audit database (Api#559)", () => {
+	it("is one deletion-protected D1 database in the production stack only, with its id as an output", () => {
+		expect(productionTf.match(/resource "cloudflare_d1_database"/g)).toHaveLength(1);
+		expect(productionTf).toMatch(/resource "cloudflare_d1_database" "mcp_audit"\s*\{[\s\S]*?name\s*=\s*"cultpodcasts-mcp-audit"/);
+		expect(productionTf).toMatch(/prevent_destroy\s*=\s*true/);
+		expect(productionTf).toMatch(/ignore_changes\s*=\s*\[primary_location_hint\]/);
+		expect(productionTf).toMatch(/output "mcp_audit_database_id"\s*\{\s*value\s*=\s*cloudflare_d1_database\.mcp_audit\.id/);
+		expect(previewTf).not.toMatch(/mcp/i);
+	});
+
+	it("the plan guard refuses to create it without the manual flag", () => {
+		const created = plan({ address: "cloudflare_d1_database.mcp_audit", actions: ["create"] });
+		expect(findForbiddenChanges(created)).toHaveLength(1);
+		expect(findForbiddenChanges(created, { allowD1Create: true })).toEqual([]);
+	});
+});
+
 describe("Terraform config: one module, two stacks", () => {
 	it("the module declares one D1 database and one Worker shell, both deletion-protected", () => {
 		expect(moduleTf.match(/resource "cloudflare_d1_database"/g)).toHaveLength(1);

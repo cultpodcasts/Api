@@ -17,3 +17,8 @@ output "worker_name" {
 output "account_id" {
   value = var.cloudflare_account_id
 }
+
+# For the mcpAuditDB binding in wrangler.jsonc (cultpodcasts/Api#559). Not a secret.
+output "mcp_audit_database_id" {
+  value = cloudflare_d1_database.mcp_audit.id
+}

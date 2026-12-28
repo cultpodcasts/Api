@@ -225,6 +225,15 @@ New databases get new ids. Jon chose **option 3** on
 **Allow GitHub Actions to create and approve pull requests**. Without it the job still pushes the
 branch and warns with a compare link to open the PR by hand; the deploy is unaffected.
 
+## MCP audit database (Api#559)
+
+`search/production` also declares `cloudflare_d1_database.mcp_audit` (`cultpodcasts-mcp-audit`), the audit log of the
+production `api` Worker, so the same guard and approval protect it. Its first apply is a D1 create: after the merge, run
+the workflow on `main` with **`allow_d1_create`** ticked, check that the plan creates that one database and nothing
+else, and approve. The push run of the merge fails at the guard until then. The id is the `mcp_audit_database_id` output,
+committed by hand in the `mcpAuditDB` binding of `wrangler.jsonc` (see
+[../../docs/mcp-read-tools.md](../../docs/mcp-read-tools.md)); the id sync does not cover it.
+
 ## Database ids into `wrangler.search.jsonc`
 
 Ids are not secrets. With access to the workspaces:
