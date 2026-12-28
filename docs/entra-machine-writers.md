@@ -10,6 +10,7 @@ machine-to-machine token. No secret is created anywhere. Auth0 tokens keep worki
 |-------|----------------|
 | `POST /search/admin/docs`, `GET /search/admin/docs/inventory`, `GET /search/admin/rebuild`, `POST /search/admin/rebuild/{action}` | `SearchIndex.Write` |
 | `GET /hero-curation/episodes`, `POST /hero-curation/episodes` | `HeroCuration.Write` |
+| `GET /private/redirects`, `PUT /private/redirects` | `Redirects.ReadWrite` (no other credential) |
 
 The token must be signed by the tenant and have `iss` = `https://login.microsoftonline.com/{tenantId}/v2.0`,
 `aud` = the app registration's client id, `tid` = the tenant id, `azp` = the managed identity's client id, and the
@@ -126,6 +127,67 @@ any of them can get a token with both roles. Only `api` and `indexer` are given 
     }
 
     'Block 1 finished. Now run block 2.'
+}
+```
+
+### The redirects role (RPP #2193)
+
+`/private/redirects` reads and writes the website's redirects. It takes only an Entra token with
+`Redirects.ReadWrite`: no Auth0 token works, and a call carrying `Origin` is refused. `GET` returns
+`{"redirects":[{"key","value"}]}`, all of them or an error. `PUT` takes the same shape, up to 500, and answers 202.
+The binding is on production `api` only.
+
+Run this once, after block 1 has been run at some time before. It adds the role, keeping the two already there, and
+gives it to the Functions' identity. Then restart the Function apps (or wait for their cached token to expire) so
+they get a token that carries it.
+
+```powershell
+. {
+    function Assert-Az([string]$Step, $Value = 'no output expected') {
+        if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace("$Value")) { throw "Stopped: $Step failed. Nothing after it ran." }
+    }
+    $account = az account show -o json | ConvertFrom-Json
+    Assert-Az 'az account show' $account.tenantId
+    "tenant = $($account.tenantId) - $($account.tenantDefaultDomain)"
+    $identity = az identity show -g AutomatedInfra -n user-assigned-identity-data-owner -o json | ConvertFrom-Json
+    Assert-Az 'az identity show' $identity.principalId
+    if ((Read-Host 'Add Redirects.ReadWrite here? (yes/no)') -ne 'yes') { throw 'Stopped by you.' }
+    $work = New-Item -ItemType Directory -Force (Join-Path ([IO.Path]::GetTempPath()) 'cultpodcasts-entra')
+
+    $json = az ad app list --filter "displayName eq 'cultpodcasts-api-worker'" -o json
+    Assert-Az 'az ad app list' $json
+    $apps = @($json | ConvertFrom-Json)
+    if ($apps.Count -ne 1) { throw 'Stopped: there is not exactly one cultpodcasts-api-worker registration.' }
+    $app = $apps[0]
+
+    $role = @($app.appRoles | Where-Object { $_.value -eq 'Redirects.ReadWrite' })
+    if ($role.Count -eq 0) {
+        $roles = @($app.appRoles | Select-Object id, value, displayName, description, allowedMemberTypes, isEnabled)
+        $role = @([pscustomobject]@{ id = [guid]::NewGuid().ToString(); value = 'Redirects.ReadWrite'
+            displayName = 'Redirects.ReadWrite'; description = 'Read and write website redirects through the api Worker'
+            allowedMemberTypes = @('Application'); isEnabled = $true })
+        $rolesFile = Join-Path $work 'app-roles.json'
+        ConvertTo-Json -Depth 4 -InputObject @($roles + $role) | Set-Content -Path $rolesFile -Encoding utf8NoBOM -ErrorAction Stop
+        az ad app update --id $app.appId --app-roles "@$rolesFile"
+        Assert-Az 'az ad app update'
+    }
+    $roleId = $role[0].id
+
+    $resourceSpId = az ad sp list --filter "appId eq '$($app.appId)'" --query '[].id' -o tsv
+    Assert-Az 'az ad sp list' $resourceSpId
+    $assignedUrl = "https://graph.microsoft.com/v1.0/servicePrincipals/$resourceSpId/appRoleAssignedTo"
+    $json = az rest --method GET --url $assignedUrl -o json
+    Assert-Az 'reading role assignments' $json
+    $assigned = @(($json | ConvertFrom-Json).value | Where-Object { $_.principalId -eq $identity.principalId })
+    if ($assigned.appRoleId -notcontains $roleId) {
+        $bodyFile = Join-Path $work 'assignment.json'
+        @{ principalId = $identity.principalId; resourceId = $resourceSpId; appRoleId = $roleId } |
+            ConvertTo-Json | Set-Content -Path $bodyFile -Encoding utf8NoBOM -ErrorAction Stop
+        $assignment = az rest --method POST --url $assignedUrl --headers 'Content-Type=application/json' `
+            --body "@$bodyFile" --query id -o tsv
+        Assert-Az 'assigning the role (a new role can take a minute to be found: paste again)' $assignment
+    }
+    'Redirects.ReadWrite is assigned.'
 }
 ```
 
