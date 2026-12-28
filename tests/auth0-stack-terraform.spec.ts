@@ -355,6 +355,8 @@ describe("Auth0 stack workflow", () => {
 		expect(r).toMatch(/TF_TOKEN_APP_TERRAFORM_IO is missing/);
 		expect(r).toContain('gh api "repos/$REPO/environments/cloudflare-preview"');
 		expect(r).toMatch(/required_reviewers[\s\S]*fail=1/);
+		expect(r).toMatch(/if ! reviewers=\$\(gh api [\s\S]*?2>\/dev\/null\); then\s+reviewers=0\s+fi/);
+		expect(r).not.toContain("|| echo 0");
 		expect(job("preview")).toContain("needs: [validate, readiness]");
 		expect(job("apply")).toContain("needs: [validate, readiness]");
 	});
