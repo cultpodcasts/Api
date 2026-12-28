@@ -41,7 +41,7 @@ export const SEARCH_PRIMARY_TIMEOUT_MS = 3000;
  */
 export const SEARCH_PRIMARY_LONG_TIMEOUT_MS = 20_000;
 /** Same number as `LONG_SEARCH_MIN_TERMS` in workers/search/src/long-search-gate.ts (pinned by a test). */
-export const SEARCH_LONG_MIN_WORDS = 4;
+export const SEARCH_LONG_MIN_WORDS = 3;
 /** Set by the search Worker on a long search that waited out its turn. */
 export const SEARCH_BUSY_HEADER = "x-search-busy";
 

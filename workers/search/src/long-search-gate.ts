@@ -11,11 +11,11 @@ import { toMatch, type SearchMode } from "./query";
  */
 
 /**
- * From this many searched words (stopwords are not counted) a search is long. Four, because on real D1 with 90,000
- * synthetic documents seven 4-word searches at once all failed (Api #525). One to three words are not limited.
- * The api Worker keeps the same number (searchEngine.ts).
+ * From this many searched words (stopwords are not counted) a search is long, and takes its turn. Three (Jon, 28 Dec
+ * 2026: "Limit 3-word too"): on real D1 with 90,000 synthetic documents seven 3-word searches at once all timed out
+ * (Api #525). One and two words are not limited. The api Worker keeps the same number (searchEngine.ts).
  */
-export const LONG_SEARCH_MIN_TERMS = 4;
+export const LONG_SEARCH_MIN_TERMS = 3;
 /** Long searches that may read at once. A short search then queues behind at most this many of them. */
 export const LONG_SEARCH_CONCURRENCY = 2;
 export const LONG_SEARCH_MAX_WAIT_MS = 15_000;

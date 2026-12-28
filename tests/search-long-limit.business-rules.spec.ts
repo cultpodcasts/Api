@@ -43,9 +43,10 @@ afterEach(() => {
 
 describe("which searches are long", () => {
 	it.each([
-		["one two three", false],
-		["one two three four", true],
-		["the life of the leader in a camp", false],
+		["one two", false],
+		["one two three", true],
+		["the life of the leader in a camp", true],
+		["the life of the leader", false],
 		["", false]
 	])("%j: %s", (text, long) => {
 		expect(isLongSearch(text, "any")).toBe(long);

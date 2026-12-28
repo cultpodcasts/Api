@@ -621,7 +621,7 @@ session and the first answer wins ([`docs/search-hedged-d1-read.md`](../../docs/
 
 ### Long searches take turns (Api #525)
 
-A search of 4 or more words (stopwords not counted) takes one of 2 slots before it reads D1, and no more than 4 such
+A search of 3 or more words (stopwords not counted) takes one of 2 slots before it reads D1, and no more than 4 such
 searches start in any 10 s (D1 refuses work past a budget per 10 s, however the searches are spaced). The slots are held by
 one Durable Object (`LongSearchGate`), so the limit covers every copy of this Worker. A held-back search waits its
 turn for up to 15 s, then answers 503 with `x-search-busy`. It keeps every word, ranking is unchanged, and it is not
