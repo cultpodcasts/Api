@@ -247,6 +247,52 @@ describe("discovery_submit", () => {
 		});
 	});
 
+	it("answers each card's outcome when the picks were staged, without an error's text", async () => {
+		const reply = {
+			message: "Success",
+			errorsOccurred: true,
+			results: [
+				{ discoveryItemId: FIRST, message: "Staged", stagedSubmissionId: SUBMISSION, podcastId: null, error: null },
+				{ discoveryItemId: REPORT, message: "NeedsCurator", error: "The podcast is removed." },
+				{ discoveryItemId: SUBMISSION, message: "Error", error: "SomeException: internal detail" }
+			]
+		};
+
+		const { result, json, text, audit } = await call("discovery_submit", submit, { status: 200, reply });
+
+		expect(result.isError).toBe(false);
+		expect(json()).toEqual({
+			status: "staged",
+			counts: { reports: 1, accepted: 1, notes: 1, subjectSuggestions: 1 },
+			errorsOccurred: true,
+			results: [
+				{ resultId: FIRST, outcome: "Staged", stagedSubmissionId: SUBMISSION },
+				{ resultId: REPORT, outcome: "NeedsCurator", reason: "The podcast is removed." },
+				{ resultId: SUBMISSION, outcome: "Error" }
+			]
+		});
+		expect(text).not.toContain("internal detail");
+		expect(JSON.stringify(audit)).toContain("stagedSubmissionIds");
+	});
+
+	it("is an error when no picked card could be staged", async () => {
+		const reply = { errorsOccurred: true, results: [{ discoveryItemId: FIRST, message: "Error" }] };
+
+		const { result, json } = await call("discovery_submit", submit, { status: 200, reply });
+
+		expect(result.isError).toBe(true);
+		expect(json().status).toBe("staged");
+	});
+
+	it("does not take another 200 answer for a staged one", async () => {
+		const reply = { errorsOccurred: false, results: [{ discoveryItemId: FIRST, message: "Success" }] };
+
+		const { result, json } = await call("discovery_submit", submit, { status: 200, reply });
+
+		expect(result.isError).toBe(true);
+		expect(json().status).toBe("unknown");
+	});
+
 	it("closes an empty round only when asked to, still with a key", async () => {
 		const bare = { reportIds: [REPORT], resultIds: [], idempotencyKey: "empty-1" };
 		expect((await call("discovery_submit", bare, held)).sent).toEqual([]);
