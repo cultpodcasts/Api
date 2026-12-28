@@ -2056,10 +2056,10 @@ export const SubmitDiscoveryRoute = createOpenApiRoute(submitDiscovery, {
     schema: {
         tags: [OpenApiTags.Discovery],
         summary: "Submit discovery curation",
-        description: "Requires `curate`. A caller whose token also has `curate:supervised` has the submit held for a supervisor: Azure returns 202 with `{submissionId, status: \"Pending\"}` and applies nothing. Supervised curators keep `curate` (the Worker gates on it). Held submissions are reviewed and applied via `/discovery-submissions`.",
+        description: "Requires `curate`. A caller whose token also has `curate:supervised` has the submit held for a supervisor: Azure returns 202 with `{submissionId, status: \"Pending\"}` and applies nothing. With `submitStaging:Enabled` on, that caller instead gets 200: each picked card is staged (`results[].message` is `Staged`, `AlreadyStaged`, `NeedsCurator` or `Error`, with `stagedSubmissionId`) and nothing is added to the catalogue. Supervised curators keep `curate` (the Worker gates on it). Held submissions are reviewed and applied via `/discovery-submissions`.",
         request: { body: jsonBody(discoverySubmitRequestSchema) },
         responses: {
-            200: { description: "Discovery curation applied", ...contentJson(discoverySubmitResponseSchema) },
+            200: { description: "Discovery curation applied, or a supervised curator's picks staged", ...contentJson(discoverySubmitResponseSchema) },
             202: { description: "Held for supervisor review (curate:supervised caller)", ...contentJson(discoverySubmissionHeldResponseSchema) },
             400: { description: "Bad request. Supervised hold path lists `resultIds` not in the named reports.", ...contentJson(z.union([discoverySubmitBadRequestSchema, errorSchema])) },
             409: { description: "Either a requested report is awaiting supervisor review or otherwise not curatable, and `documentIds` lists them (normal and supervised paths); or the submit result with `conflict: \"KindTargetConflict\"`.", ...contentJson(z.union([discoverySubmitResponseSchema.extend({ conflict: z.literal("KindTargetConflict") }), discoverySubmitConflictSchema])) },

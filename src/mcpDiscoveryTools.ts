@@ -9,9 +9,10 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
  * Discovery curation tools for supervised curators (cultpodcasts/Api#538, backend RPP #2215).
  *
  * Every tool calls the Worker's own discovery routes with the caller's token, so the route's permission check and the
- * Azure backend's apply as they do for the web page. A submit is always held for a supervisor: the caller must hold
- * `curate:supervised`, and `idempotencyKey` is always sent, which the backend refuses from anyone else. There are no
- * review, apply or merge tools.
+ * Azure backend's apply as they do for the web page. A submit is never applied: the caller must hold
+ * `curate:supervised`, and `idempotencyKey` is always sent, which the backend refuses from anyone else. It is held for
+ * a supervisor (202), or, with staged submissions on, its picks are staged (200, RPP #2253). There are no review,
+ * apply, create or merge tools.
  *
  * Callers: a machine (M2M) client, or a supervised curator's own MCP sign-in (mcpSupervisedSignIn.ts, Api#547),
  * which the routes and Azure take for these three tools' calls only. No other person's sign-in.
@@ -68,16 +69,16 @@ const SUBMIT_ARGS = {
 	reportIds: {
 		...STRINGS,
 		description: "The reports whose cards you reviewed (discovery_room gives each card's reportId): at most 50 from a person's sign-in. " +
-			"Every other card in them is rejected when a supervisor applies."
+			"A held submission rejects every other card in them when a supervisor applies; a staged one leaves them open."
 	},
 	resultIds: { ...STRINGS, description: "The cards to accept. Empty only with emptyRound." },
-	emptyRound: { type: "boolean", description: "true to close the round accepting nothing." },
+	emptyRound: { type: "boolean", description: "true to close the round accepting nothing. With staged submissions on, nothing is staged and the cards stay open." },
 	idempotencyKey: {
 		type: "string",
 		description: "1 to 100 characters naming this submission. Send the same key again to retry: it returns the submission already made."
 	},
 	submissionNote: { type: "string", description: "At most 2000 characters." },
-	items: { type: "array", items: SUBMITTER_ITEM, description: "Your notes per card (at most 200, one per card)." },
+	items: { type: "array", items: SUBMITTER_ITEM, description: "Your notes per card (at most 200, one per card). With staged submissions on, only for cards in resultIds." },
 	subjectSuggestions: {
 		type: "array", items: SUBJECT_SUGGESTION,
 		description: "Canonical subjects a card should have (at most 15 a card, 100 in all). Advisory only."
@@ -113,7 +114,8 @@ export const MCP_DISCOVERY_TOOLS = [
 		name: "discovery_submissions",
 		description:
 			"Your own held Discovery submissions (read only), to check for repeats and see what a supervisor did. With id, " +
-			"one submission: its cards you accepted or wrote about (allResults for every card). " + NEEDS,
+			"one submission: its cards you accepted or wrote about (allResults for every card). Picks that were staged are " +
+			"not listed here. " + NEEDS,
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -131,8 +133,11 @@ export const MCP_DISCOVERY_TOOLS = [
 	{
 		name: "discovery_submit",
 		description:
-			"Submits your curation for a supervisor to review, or closes an empty round. Nothing is added to the catalogue " +
-			"until a supervisor applies it. The answer is the outcome (status, submissionId, counts), not the submission. " + NEEDS,
+			"Submits your curation for a supervisor, or closes an empty round. Nothing is added to the catalogue by this. " +
+			"The answer is the outcome, not the submission: status held (submissionId) when a supervisor will apply it, or " +
+			"staged when staged submissions are on: each card's outcome is Staged or AlreadyStaged (stagedSubmissionId), " +
+			"NeedsCurator (reason; the card stays open) or Error (send again with the same idempotencyKey). Notes and " +
+			"subject suggestions are then only for cards in resultIds, and a submissionNote needs at least one. " + NEEDS,
 		inputSchema: {
 			type: "object",
 			properties: SUBMIT_ARGS,
@@ -170,7 +175,7 @@ const array = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
 const pick = (source: unknown, fields: readonly string[]): Json =>
 	Object.fromEntries(fields.filter((f) => object(source)[f] !== undefined).map((f) => [f, object(source)[f]]));
 
-const COMPACT_CARD = ["id", "reportId", "showName", "episodeName", "released", "duration", "urls", "subjects", "acceptProbability", "autoHidden"];
+const COMPACT_CARD = ["id", "reportId", "showName", "episodeName", "released", "duration", "urls", "subjects", "acceptProbability", "autoHidden", "needsCurator"];
 
 function compactCard(card: unknown): Json {
 	const podcasts = array(object(card).matchingPodcasts)
@@ -346,6 +351,29 @@ function submitBody(args: Json): Json | string {
 	};
 }
 
+const STAGE_OUTCOMES = ["Staged", "AlreadyStaged", "NeedsCurator", "Error"];
+
+/**
+ * The per-card outcomes of a staged submit (RPP #2253), or undefined when the reply is not one. An Error's text is
+ * left out, as it can carry internal detail.
+ */
+function stagedResults(reply: Json): Json[] | undefined {
+	if (typeof reply.errorsOccurred !== "boolean" || !Array.isArray(reply.results) ||
+		!reply.results.every((item) => typeof object(item).discoveryItemId === "string" &&
+			STAGE_OUTCOMES.includes(String(object(item).message)))) {
+		return undefined;
+	}
+	return reply.results.map((item) => {
+		const { discoveryItemId, message, stagedSubmissionId, error } = object(item);
+		return {
+			resultId: discoveryItemId,
+			outcome: message,
+			...(typeof stagedSubmissionId === "string" ? { stagedSubmissionId } : {}),
+			...(message === "NeedsCurator" && typeof error === "string" ? { reason: error.slice(0, MAX_MESSAGE) } : {})
+		};
+	});
+}
+
 async function submit(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outcome> {
 	const body = submitBody(args);
 	if (typeof body === "string") {
@@ -370,6 +398,22 @@ async function submit(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outco
 		summary.submissionId = reply.submissionId;
 		return { result: answer({ status: "held", submissionId: reply.submissionId, counts }), httpStatus, summary };
 	}
+	const staged = httpStatus === 200 ? stagedResults(reply) : undefined;
+	if (staged) {
+		for (const outcome of STAGE_OUTCOMES) {
+			summary[outcome] = staged.filter((item) => item.outcome === outcome).length;
+		}
+		const ids = staged.flatMap((item) => (item.stagedSubmissionId ? [item.stagedSubmissionId] : []));
+		if (ids.length) {
+			summary.stagedSubmissionIds = ids.join(",");
+		}
+		const failedAll = staged.length > 0 && staged.every((item) => item.outcome === "Error");
+		return {
+			result: answer({ status: "staged", counts, errorsOccurred: reply.errorsOccurred, results: staged }, failedAll),
+			httpStatus,
+			summary
+		};
+	}
 	// The backend's own answers to a bad or clashing submit: named fields only.
 	if (httpStatus === 400 || httpStatus === 409) {
 		const errors = typeof reply.message === "string" ? [reply.message.slice(0, MAX_MESSAGE)] : [];
@@ -387,7 +431,7 @@ async function submit(args: Json, dispatch: McpDiscoveryDispatch): Promise<Outco
 	if (httpStatus === 401 || httpStatus === 403) {
 		return { result: answer({ status: "refused", counts, errors: [`HTTP ${httpStatus}`] }, true), httpStatus, summary };
 	}
-	// Anything else, a 200 included, means it may or may not have been held.
+	// Anything else, a 200 of another shape included, means it may or may not have been taken.
 	return {
 		result: answer({
 			status: "unknown",

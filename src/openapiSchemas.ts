@@ -544,6 +544,7 @@ const discoveryCurationItemSchema = z.object({
 	matchingPodcasts: z.array(discoveryMatchingPodcastSchema).optional().nullable(),
 	acceptProbability: z.number().optional().nullable(),
 	autoHidden: z.boolean(),
+	needsCurator: z.boolean().optional().describe("A supervised submitter picked the card but it was not staged; omitted otherwise."),
 	containsSyntheticMedia: z.boolean().optional().nullable(),
 	guests: z.array(z.string()).optional().nullable(),
 	subjectSuggestions: z.array(discoverySubjectSuggestionSchema).optional().nullable().describe(
@@ -1304,7 +1305,9 @@ export const discoverySubmitResponseSchema = z.object({
 		podcastId: z.string().uuid().optional().nullable(),
 		episodeId: z.string().uuid().optional().nullable(),
 		message: z.string(),
-		error: z.string().nullable().optional().describe("Why the item failed (exception type and message). null on success.")
+		error: z.string().nullable().optional().describe("Why the item failed (exception type and message), or needs a curator. null on success."),
+		contentKind: z.string().optional().describe("NewsReport or TvShowEpisode; omitted for podcasts."),
+		stagedSubmissionId: z.string().uuid().optional().describe("The staged submission for this item (Staged or AlreadyStaged).")
 	})),
 	searchIndexerState: searchIndexerStateSchema.optional(),
 	conflict: z.literal("KindTargetConflict").optional()
