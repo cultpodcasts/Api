@@ -29,6 +29,12 @@
     }
   ],
   "kv_namespaces": [
+    // The website Worker's redirects, written here for the Azure Functions (RPP #2193, src/privateRedirects.ts).
+    // Production only: api-preview deliberately has no binding, so it cannot write the live redirects.
+    {
+      "binding": "redirects",
+      "id": "19eea88f0cb14548bcab925238a68cc4"
+    },
     {
       "binding": "shortner",
       "id": "663cd5c74988404dafbf67e1e06b21e8"
