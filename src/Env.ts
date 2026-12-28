@@ -101,7 +101,7 @@ export type Env = {
 	Content: R2Bucket;
 	Data: R2Bucket;
 	apiDB: D1Database;
-	/** MCP audit log, `cultpodcasts-mcp-audit` (cultpodcasts/Api#412). Not bound until the database exists. */
+	/** MCP audit log, `cultpodcasts-mcp-audit` (cultpodcasts/Api#412). Bound on production `api` only. */
 	mcpAuditDB?: D1Database;
 	/**
 	 * Secret proving to Azure that a `write:mcp` change came through this Worker (cultpodcasts/Api#412 D1). Only Jon

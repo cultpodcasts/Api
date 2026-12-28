@@ -203,8 +203,8 @@ partial index on `youtube_alternates`). The curate-gated Azure proxies are not u
 
 ## Audit log (Api#412)
 
-Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), **once that
-database is bound**. Until then read tools run unrecorded. An audit failure never fails a read. Calls refused before the
+Every `tools/call` of a listed tool is recorded in D1 `cultpodcasts-mcp-audit` (`migrations-mcp-audit/`), bound as
+`mcpAuditDB` on production `api` only. Where it is not bound, read tools run unrecorded and write tools refuse. An audit failure never fails a read. Calls refused before the
 tool is reached (token, origin, rate limit on `/mcp`) are not recorded. Free-text arguments are stored as their length.
 A value is stored as sent only when it matches the argument's declared type (and its allowed values or range);
 otherwise its type and length are stored. Argument names the tool does not declare are stored as `<unknown:n>`
@@ -217,29 +217,21 @@ original `count`).
 A preview answering 401, 403 or 429 is recorded `refused` (401 and 403 are then kept; 429 follows the rate-limit rule
 above); any other failure is recorded `error`.
 
-### Turning the log on (Api#559)
+### The database and its binding (Api#559)
 
 The database is created by Terraform, in the API's own stack ([`infra/terraform-api`](../infra/terraform-api/README.md),
-separate from search). The Worker binds it, and `npm run deploy:production` applies
-`migrations-mcp-audit/` before `wrangler deploy` whenever `mcpAuditDB` is in the top-level `d1_databases`.
+separate from search). `wrangler.jsonc` binds it in the top-level `d1_databases`, and `npm run deploy:production`
+applies `migrations-mcp-audit/` before `wrangler deploy`.
 
-In this order, so that no merge breaks a deploy:
-
-1. This deploy step and these docs (nothing changes while `mcpAuditDB` is not bound).
-2. The Terraform stack. After the merge, Jon runs `api-stack.yml` on `main` with `allow_d1_create` ticked and
-   approves it; nothing applies on merge. The new id is the `mcp_audit_database_id` output in the apply log.
-3. The binding in `wrangler.jsonc`, top-level `d1_databases` only:
-   `{ "binding": "mcpAuditDB", "database_name": "cultpodcasts-mcp-audit", "database_id": "<id>", "migrations_dir": "migrations-mcp-audit" }`
-
-Before step 3 is merged, the `api` Workers Build must run `npm run deploy:production` with a token that has D1 Edit
+The `api` Workers Build must run `npm run deploy:production` with a token that has D1 Edit
 ([owner setup](d1-api-migrations.md#one-off-owner-setup)). With plain `wrangler deploy` the tables are not created and
-write tools keep refusing.
+write tools keep refusing; with a token lacking D1 Edit the deploy stops at the migration.
 
 **`api-preview` binds no audit database.** It shares the production backend, so its write tools stay off and a trial
 there never writes to the production log or starts a second one. Its read tools run unrecorded.
 
 The 400-day purge runs from the Worker's scheduled handler, on the 6-hourly cron that `wrangler.jsonc` declares for
-production `api` (the same schedule as the hero-curation prune). It does nothing until `mcpAuditDB` is bound.
+production `api` (the same schedule as the hero-curation prune).
 
 ## Endpoint limits
 

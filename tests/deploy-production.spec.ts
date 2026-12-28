@@ -31,6 +31,19 @@ describe("Production deploy applies D1 migrations (#490)", () => {
 		expect(run(productionBuild, [0, 1], [], bound)).toEqual({ status: 1, calls: [apply, applyAudit] });
 	});
 
+	it("migrates and then deploys with the committed wrangler.jsonc, which binds the audit database (#559)", () => {
+		const config = readWranglerConfig(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+		expect((config.d1_databases as { binding: string }[]).find((d) => d.binding === "mcpAuditDB")).toEqual({
+			binding: "mcpAuditDB",
+			database_name: "cultpodcasts-mcp-audit",
+			database_id: "8fdf53a2-ce9d-4a56-b77e-6b18b7432565",
+			migrations_dir: "migrations-mcp-audit"
+		});
+		const calls: string[][] = [];
+		expect(deployProduction(productionBuild, [], (command: string[]) => (calls.push(command), 0), () => {})).toBe(0);
+		expect(calls).toEqual([apply, applyAudit, ["deploy"]]);
+	});
+
 	it("reads the committed wrangler.jsonc, whose named environments never add the audit database", () => {
 		const config = readWranglerConfig(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
 		expect(databasesToMigrate(config)[0]).toBe("cultpodcasts-api");
