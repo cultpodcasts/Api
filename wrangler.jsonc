@@ -201,9 +201,9 @@
         // SP-4.1 (Api #230): the served engine on api-preview. Default azure (option B, Jon,
         // 18 Dec 2026), so publishing this code changes nothing. Set "d1" deliberately when the
         // preview soak starts; Workers Builds then republishes the shared api-preview host.
-        "searchPrimaryEngine": "d1",
+        "searchPrimaryEngine": "azure",
         // 24 Nov 2026: api-preview may use the production index; preview index stays available.
-        "searchD1Index": "preview",
+        "searchD1Index": "production",
         "searchShadowEnabled": "false",
         "searchShadowSampleRate": "0.01",
         "searchShadowTopN": "10",
