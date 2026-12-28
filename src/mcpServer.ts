@@ -2,6 +2,7 @@ import { callMcpReadTool, isMcpReadToolName, MCP_PROTOCOL_VERSION, MCP_READ_TOOL
 import type { McpToolAudit } from "./mcpAuditedReadTool";
 import type { McpToolResult } from "./mcpReadTools";
 import { isMcpWriteToolName, MCP_WRITE_TOOLS } from "./mcpWriteTools";
+import { isMcpDiscoveryToolName, MCP_DISCOVERY_TOOLS } from "./mcpDiscoveryTools";
 
 /**
  * Minimal MCP server over JSON-RPC 2.0 (Streamable HTTP, single JSON responses, no SSE).
@@ -37,6 +38,8 @@ export async function handleMcpPayload(
 		audit?: McpToolAudit;
 		/** Runs a write tool (a trial run, or an apply where it has one); it keeps its own audit record. */
 		write: (name: string, args: unknown) => Promise<McpToolResult>;
+		/** Runs a discovery curation tool (mcpDiscoveryTools.ts), which keeps its own audit record. */
+		discovery: (name: string, args: unknown) => Promise<McpToolResult>;
 	}
 ): Promise<McpReply | null> {
 	if (Array.isArray(payload)) {
@@ -69,15 +72,18 @@ export async function handleMcpPayload(
 		case "ping":
 			return rpcResult(id, {});
 		case "tools/list":
-			return rpcResult(id, { tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS] });
+			return rpcResult(id, { tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS] });
 		case "tools/call": {
 			const name = params.name;
-			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name))) {
+			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name) || isMcpDiscoveryToolName(name))) {
 				return rpcError(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${String(name)}`);
 			}
 			const args = params.arguments ?? {};
 			if (isMcpWriteToolName(name)) {
 				return rpcResult(id, await deps.write(name, args));
+			}
+			if (isMcpDiscoveryToolName(name)) {
+				return rpcResult(id, await deps.discovery(name, args));
 			}
 			const run = (dispatch: McpReadToolDispatch) => callMcpReadTool(name, args, dispatch);
 			const result = deps.audit ? await deps.audit(name, args, deps.dispatch, run) : await run(deps.dispatch);
