@@ -60,7 +60,7 @@ interface Atom {
 type Op = "AND" | "OR";
 
 export type MatchResult =
-	| { kind: "match"; expr: string }
+	| { kind: "match"; expr: string; /** Searched words and phrases, stopwords not counted. */ terms: number }
 	| { kind: "browse" } // no query text: unfiltered browse
 	| { kind: "none" }; // query text present but nothing searchable (e.g. all stopwords)
 
@@ -191,6 +191,6 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 			throw new SearchRequestError(`search mixes operators too often (at most ${MAX_OPERATOR_CHANGES} changes)`);
 		}
 	}
-	if (group.length) return { kind: "match", expr: close() };
+	if (group.length) return { kind: "match", expr: close(), terms: live.length };
 	return sawText ? { kind: "none" } : { kind: "browse" };
 }

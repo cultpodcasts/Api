@@ -619,6 +619,17 @@ binds `SEARCH_PREVIEW`. The search Worker uses 400 for unsupported facet/filter 
 A read that is slow rather than failed is hedged inside this Worker: after 1000 ms a second read starts on its own
 session and the first answer wins ([`docs/search-hedged-d1-read.md`](../../docs/search-hedged-d1-read.md), RPP #1863).
 
+### Long searches take turns (Api #525)
+
+A search of 5 or more words (stopwords not counted) takes one of 2 slots before it reads D1. The slots are held by
+one Durable Object (`LongSearchGate`), so the limit covers every copy of this Worker. A held-back search waits its
+turn for up to 15 s, then answers 503 with `x-search-busy`. It keeps every word, ranking is unchanged, and it is not
+hedged (a second read would run outside the limit). A slot not given back is taken back after 10 s. If the object
+cannot be reached the search runs without a slot (`search: long search gate unavailable`).
+
+The api Worker's D1 primary call gives such a search 20 s instead of 3 s and does not send it again. The website sets
+no timeout of its own on `/search`. The shadow sampler's timeouts are unchanged.
+
 1. **api Worker (primary).** `src/rewriteLegacyPodcastNameInSearchRequest.ts` rewrites
    `podcastName` to `seriesName` in `filter`, `orderby`, `select` and `facets` before the body
    goes anywhere. Azure and the D1 shadow query (and, after the switch, the D1 engine) get the same
