@@ -25,7 +25,9 @@ The `api` project in Workers Builds runs `npm run deploy:production`
 ([`scripts/deploy-production.mjs`](../scripts/deploy-production.mjs)):
 
 1. `wrangler d1 migrations apply cultpodcasts-api --remote`
-2. `wrangler deploy`, only if step 1 succeeded. A failed migration stops the deploy.
+2. `wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`, only once `wrangler.jsonc` binds `mcpAuditDB`
+   ([mcp-read-tools.md](mcp-read-tools.md#audit-log-api412))
+3. `wrangler deploy`, only if the steps before succeeded. A failed migration stops the deploy.
 
 It refuses, applying and deploying nothing, unless it is a Workers Build (`WORKERS_CI=1`) of branch `main` for the
 `api` Worker, with no arguments and no `CLOUDFLARE_ENV`. Only the `api` project is configured to run it:

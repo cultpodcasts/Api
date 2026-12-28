@@ -2,24 +2,43 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain ESM script without type declarations
-import { deployProduction, refusal } from "../scripts/deploy-production.mjs";
+import { databasesToMigrate, deployProduction, readWranglerConfig, refusal } from "../scripts/deploy-production.mjs";
 
 const root = join(__dirname, "..");
 const productionBuild = { WORKERS_CI: "1", WORKERS_CI_BRANCH: "main", WRANGLER_CI_OVERRIDE_NAME: "api" };
 const apply = ["d1", "migrations", "apply", "cultpodcasts-api", "--remote"];
 
-const run = (env: Record<string, string>, statuses: number[] = [], args: string[] = []) => {
+const unbound = { d1_databases: [{ binding: "apiDB", database_name: "cultpodcasts-api" }] };
+const bound = { d1_databases: [...unbound.d1_databases, { binding: "mcpAuditDB", database_name: "cultpodcasts-mcp-audit" }] };
+const applyAudit = ["d1", "migrations", "apply", "cultpodcasts-mcp-audit", "--remote"];
+
+const run = (env: Record<string, string>, statuses: number[] = [], args: string[] = [], config: object = unbound) => {
 	const calls: string[][] = [];
 	const status = deployProduction(env, args, (command: string[]) => {
 		calls.push(command);
 		return statuses[calls.length - 1] ?? 0;
-	}, () => {});
+	}, () => {}, config);
 	return { status, calls };
 };
 
 describe("Production deploy applies D1 migrations (#490)", () => {
 	it("applies pending migrations before deploying the Worker", () => {
 		expect(run(productionBuild)).toEqual({ status: 0, calls: [apply, ["deploy"]] });
+	});
+
+	it("also applies the audit migrations before deploying, once mcpAuditDB is bound", () => {
+		expect(run(productionBuild, [], [], bound)).toEqual({ status: 0, calls: [apply, applyAudit, ["deploy"]] });
+		expect(run(productionBuild, [0, 1], [], bound)).toEqual({ status: 1, calls: [apply, applyAudit] });
+	});
+
+	it("reads the committed wrangler.jsonc, whose named environments never add the audit database", () => {
+		const config = readWranglerConfig(readFileSync(join(root, "wrangler.jsonc"), "utf8"));
+		expect(databasesToMigrate(config)[0]).toBe("cultpodcasts-api");
+		for (const env of Object.values(config.env as Record<string, { d1_databases?: { binding: string }[] }>)) {
+			expect(env.d1_databases?.map((d) => d.binding) ?? []).not.toContain("mcpAuditDB");
+		}
+		expect(databasesToMigrate(readWranglerConfig('{ // note\n "d1_databases": [ { "binding": "mcpAuditDB", "database_name": "a//b", }, ], }')))
+			.toEqual(["cultpodcasts-api", "a//b"]);
 	});
 
 	it("does not deploy when a migration fails", () => {
@@ -50,9 +69,11 @@ describe("Production deploy applies D1 migrations (#490)", () => {
 	});
 
 	it("keeps migrations additive, so the running Worker keeps working", () => {
-		for (const file of readdirSync(join(root, "migrations"))) {
-			const sql = readFileSync(join(root, "migrations", file), "utf8").replace(/--.*$/gm, "");
-			expect(sql, file).not.toMatch(/\b(DROP|RENAME|DELETE\s+FROM|TRUNCATE)\b/i);
+		for (const dir of ["migrations", "migrations-mcp-audit"]) {
+			for (const file of readdirSync(join(root, dir))) {
+				const sql = readFileSync(join(root, dir, file), "utf8").replace(/--.*$/gm, "");
+				expect(sql, file).not.toMatch(/\b(DROP|RENAME|DELETE\s+FROM|TRUNCATE)\b/i);
+			}
 		}
 	});
 });
