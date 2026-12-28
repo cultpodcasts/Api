@@ -53,6 +53,17 @@ Process environment variables with the same key names override file values if se
 - `BROWSER` — Cloudflare Browser Rendering binding (`wrangler.jsonc` `browser.binding`)
 - `StreamMeta` — KV namespace for prepare meta cache (`stream-meta:v2:<url>`)
 
+## Restricted networks
+
+`RESTRICTED_NETWORK_ASNS`: comma-separated network numbers, compared with `request.cf.asn`. A caller on a listed network
+is served `/mcp`, `/.well-known/oauth-protected-resource` and `/.well-known/oauth-protected-resource/mcp` alone; other
+`oauth-*` and `openid-configuration` probes get 404 and everything else 403, each logged as a warning
+(`src/restrictedNetworks.ts`). Unset or empty: no change. Optional on `api` and `api-preview`.
+
+Set it on the Worker as type **Secret** (a plain variable is wiped by the next deploy; a secret is kept), or with
+`npx wrangler secret put RESTRICTED_NETWORK_ASNS --env=` (production) and `--env preview`. The upload scripts skip it
+when it is empty. Never commit a value.
+
 ## Entra machine writers
 
 `entraTenantId`, `entraAudience`, `entraWriterClientId`: all three or Entra tokens are not accepted. Optional on every

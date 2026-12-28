@@ -84,11 +84,12 @@ try {
         'entraAudience'
         'entraWriterClientId'
         'entraConsoleClientId'
+        'RESTRICTED_NETWORK_ASNS'
     )
 
     # Not uploaded when empty or absent, so a run never blanks values set directly
     # (docs/entra-machine-writers.md).
-    $skipWhenEmpty = @('entraTenantId', 'entraAudience', 'entraWriterClientId', 'entraConsoleClientId')
+    $skipWhenEmpty = @('entraTenantId', 'entraAudience', 'entraWriterClientId', 'entraConsoleClientId', 'RESTRICTED_NETWORK_ASNS')
 
     $mustBeNonEmpty = @(
         'apihost', 'apikey', 'auth0Audience', 'auth0Issuer',

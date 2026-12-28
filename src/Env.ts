@@ -36,6 +36,8 @@ export type Env = {
 	/** Optional audience of a person's MCP token (Api#416); default `<auth0Audience>/mcp` (mcpAudience in mcpReadAccess.ts). */
 	auth0McpAudience?: string;
 	auth0ClientId: string;
+	/** Worker secret: comma-separated network numbers served the MCP route alone (restrictedNetworks.ts). */
+	RESTRICTED_NETWORK_ASNS?: string;
 	/**
 	 * Worker secrets for Microsoft Entra app tokens on the machine writer routes
 	 * (cultpodcasts/RedditPodcastPoster#1918, docs/entra-machine-writers.md). Entra acceptance is off
