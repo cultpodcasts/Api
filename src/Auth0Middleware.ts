@@ -62,7 +62,7 @@ export const Auth0Middleware = createMiddleware<AppContext>(async (c: Context<Ap
 		if (result.valid) {
 			const claims = result.payload as Auth0JwtPayload;
 			// An MCP-audience token must not satisfy any other route's permission check: hide its permissions/scope from
-			// everything but the MCP read gate (mcpReadRefusal reads mcpPermissions).
+			// everything but the MCP gates, which read mcpPermissions (the supervised tool calls below are the one exception).
 			const payload: Auth0JwtPayload = viaMcpAudience
 				? { ...claims, mcpAudienceToken: true, mcpPermissions: Array.isArray(claims.permissions) ? claims.permissions : [], permissions: [], scope: "" }
 				: claims;

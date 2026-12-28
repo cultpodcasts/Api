@@ -3,7 +3,8 @@ import { hasPermission } from "./hasPermission";
 import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
- * The read-only MCP tools' caller gate (cultpodcasts/Api#359, #416). Two paths:
+ * The read-only MCP tools' caller gate (cultpodcasts/Api#359, #416). A supervised curator's sign-in does not pass
+ * it: `/mcp` lets that one in for the discovery tools alone (mcpSupervisedSignIn.ts, Api#547). Two paths here:
  *  - an M2M client holding this scope (unchanged; a later, separate step drops it once the connector has worked a while);
  *  - a PERSON's token, which needs ALL of: the MCP audience (marked by Auth0Middleware), `use:mcp` and one of the API roles in
  *    `MCP_PERSON_ALLOWED_ROLES`. An ordinary API token (audience = the Api) is refused even when it carries
@@ -15,10 +16,10 @@ export const MCP_READ_PERMISSION = "read:mcp";
 export const MCP_USE_PERMISSION = "use:mcp";
 
 /**
- * THE single widening point for who may connect as a person (Jon, 19 Dec 2026: admin to start, curate later).
+ * Which API roles let a person use the READ tools and routes (Jon, 19 Dec 2026: admin to start, curate later).
  * The token must carry at least one of these API roles (as a permission, the way `admin` / `curate` are checked
- * everywhere else) IN ADDITION to `use:mcp`. To let curators connect: add "curate" here and add the `curate`
- * permission to the Terraform role `MCP Connector` (module auth0-mcp-read). Nothing else changes.
+ * everywhere else) IN ADDITION to `use:mcp`. Do NOT add "curate" without deciding it for supervised curators too:
+ * their sign-in holds `curate`, so they would get every read tool and read route, not just the discovery tools.
  */
 export const MCP_PERSON_ALLOWED_ROLES: readonly string[] = ["admin"];
 

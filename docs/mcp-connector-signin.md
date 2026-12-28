@@ -36,9 +36,9 @@ himself, instead of the read tools being reachable only with an M2M client secre
   is handed to routes with `permissions` and `scope` **emptied** (its claims move to `mcpPermissions`, `mcpAudienceToken: true`),
   so no admin/curate check on any route, present or future under those prefixes, can be satisfied by it; only `mcpReadRefusal`
   reads `mcpPermissions`. On a miss the Worker makes a second `parseJwt` (a second JWKS lookup, cached) only on those paths.
-- **The single widening point**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). To let curators
-  connect, add `"curate"` there **and** add a `curate` scope and role permission on the MCP resource server in the
-  Terraform module `auth0-mcp-read` (see the comment on `auth0_resource_server_scope.mcp_admin`). A test pins the set.
+- **Who may use the read tools**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). Do not add
+  `"curate"` to it as it stands: a [supervised curator](#supervised-curator-sign-in-api547) holds `curate`, so would get
+  every read tool and read route instead of the three discovery tools only. A test pins the set.
 
 Two `/mcp` protections from Api#364 ([mcp-read-tools.md](mcp-read-tools.md)) apply to a person too:
 
@@ -171,7 +171,7 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 - **Drop the M2M `read:mcp` client** (`auth0_client.mcp_read`, credentials, grant, role `MCP Reader`, the `read:mcp` path in
   `mcpReadRefusal`) once the connector has worked for a while. Separate step with its own plan-guard approval.
 - Retire the legacy `use:mcp` scope and role permission on the **Api** at the same time.
-- Widen to curators via `MCP_PERSON_ALLOWED_ROLES` (see above).
+- Widening the read tools to curators needs supervised curators decided first (see `MCP_PERSON_ALLOWED_ROLES` above).
 
 ## Reviewer findings carried over (PR #418)
 
@@ -245,8 +245,17 @@ and change:
 - `var.mcp_connector_callbacks`: add the Grok agent's exact redirect URL. It is shown only on its first connect
   attempt (Auth0 reports the mismatch with the URL).
 
-The HCL is not applied or planned: treat it as a draft. A test on `api-preview` needs the same two permissions on the
-preview-host MCP API and in its role.
+The HCL is not applied or planned: treat it as a draft.
+
+### What can be tested where
+
+**A supervised sign-in's discovery tools work only in production.** Azure accepts only `<its Api audience>/mcp`
+(`https://api.cultpodcasts.com/mcp`), and there are only production Functions. `api-preview` has its own MCP audience
+(`https://api-preview.cultpodcasts.com/mcp`), so Azure refuses a preview sign-in and the three tools answer "refused"
+there.
+
+On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists the three tools only, and that any
+other tool is unknown. That needs the same two permissions on the preview-host MCP API and in a preview role.
 
 Then, by hand:
 
