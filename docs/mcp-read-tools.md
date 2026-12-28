@@ -219,16 +219,15 @@ above); any other failure is recorded `error`.
 
 ### Turning the log on (Api#559)
 
-The database is created by Terraform, in the search production stack (`infra/terraform/search/production`, so the
-plan guard protects it like the search database). The Worker binds it, and `npm run deploy:production` applies
+The database is created by Terraform, in the API's own stack ([`infra/terraform-api`](../infra/terraform-api/README.md),
+separate from search). The Worker binds it, and `npm run deploy:production` applies
 `migrations-mcp-audit/` before `wrangler deploy` whenever `mcpAuditDB` is in the top-level `d1_databases`.
 
 In this order, so that no merge breaks a deploy:
 
 1. This deploy step and these docs (nothing changes while `mcpAuditDB` is not bound).
-2. The Terraform resource. After the merge, Jon runs `search-stack.yml` on `main` with `allow_d1_create` ticked and
-   approves it. The push run of that merge fails at the plan guard, which is expected. The new id is the
-   `mcp_audit_database_id` output in the apply log.
+2. The Terraform stack. After the merge, Jon runs `api-stack.yml` on `main` with `allow_d1_create` ticked and
+   approves it; nothing applies on merge. The new id is the `mcp_audit_database_id` output in the apply log.
 3. The binding in `wrangler.jsonc`, top-level `d1_databases` only:
    `{ "binding": "mcpAuditDB", "database_name": "cultpodcasts-mcp-audit", "database_id": "<id>", "migrations_dir": "migrations-mcp-audit" }`
 

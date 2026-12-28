@@ -1,0 +1,189 @@
+# The API's own Terraform stack (infra/terraform-api/README.md, cultpodcasts/Api#559). Separate from search-stack.yml.
+#
+#   PR (same-repo)   production plan + guard with the read token. Never applies.
+#   push to main     nothing: this workflow has no push trigger.
+#   manual on main   plan + guard, then behind the cloudflare-api-production approval: re-plan + guard + apply.
+#                    allow_d1_create lets the guard CREATE a D1 database (first apply, or a deliberate rebuild).
+#
+# There is no destroy path.
+name: API stack (Terraform)
+
+on:
+  pull_request:
+    paths:
+      - "infra/terraform-api/**"
+      - ".github/workflows/api-stack.yml"
+      - "!**/*.md"
+  workflow_dispatch:
+    inputs:
+      allow_d1_create:
+        description: "Allow the plan to CREATE the production D1 database (first apply or a deliberate rebuild only)."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.14.8"
+  TF_DIR: infra/terraform-api/production
+  TF_IN_AUTOMATION: "true"
+  TF_INPUT: "false"
+  NODE_VERSION: "22"
+  PLAN_GUARD_FLAGS: ${{ (github.event_name == 'workflow_dispatch' && inputs.allow_d1_create) && '--allow-d1-create' || '' }}
+
+jobs:
+  validate:
+    name: fmt + validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff infra/terraform-api
+
+      - name: terraform init (no backend) + validate
+        run: |
+          terraform -chdir="$TF_DIR" init -backend=false
+          terraform -chdir="$TF_DIR" validate
+
+  plan:
+    name: plan + guard
+    needs: [validate]
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    concurrency:
+      group: api-stack-plan-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_PLAN_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: HCP workspace exists with Execution Mode Local
+        run: node infra/terraform/scripts/hcp-workspace-check.mjs "$TF_DIR/versions.tf"
+
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -lock-timeout=5m
+
+      - name: terraform plan
+        run: terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=tfplan
+
+      - name: Plan guard (no destroy / replace; no unexpected D1 create)
+        run: |
+          terraform -chdir="$TF_DIR" show -json tfplan > "$RUNNER_TEMP/plan.json"
+          node infra/terraform/scripts/plan-guard.mjs "$RUNNER_TEMP/plan.json" $PLAN_GUARD_FLAGS
+
+      - name: Plan summary
+        if: always()
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          {
+            echo "<!-- terraform-api-plan -->"
+            echo "### Terraform plan: API stack for \`${HEAD_SHA}\` (PRs never apply)"
+            echo '```'
+            terraform -chdir="$TF_DIR" show -no-color tfplan 2>/dev/null | tail -c 60000 || echo "(no plan)"
+            echo '```'
+          } > "$RUNNER_TEMP/plan.md"
+          cat "$RUNNER_TEMP/plan.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Post plan to PR
+        if: always() && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: node infra/terraform/scripts/sticky-plan-comment.mjs "$PR" "$RUNNER_TEMP/plan.md" "<!-- terraform-api-plan -->"
+
+  # A job naming a missing environment would CREATE it, unprotected, so check first and fail loudly.
+  approval_gate:
+    name: approval gate exists
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: cloudflare-api-production must require approval (and hold the only copy of the apply token)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TOKEN_OUTSIDE_ENVIRONMENT: ${{ secrets.TF_API_APPLY_CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$TOKEN_OUTSIDE_ENVIRONMENT" ]; then
+            echo "::error title=API stack::TF_API_APPLY_CLOUDFLARE_API_TOKEN is visible outside the cloudflare-api-production environment. Delete the repo/org secret and create it on that environment only."
+            exit 1
+          fi
+          if ! reviewers=$(gh api "repos/$REPO/environments/cloudflare-api-production" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null); then
+            reviewers=0
+          fi
+          if [ "${reviewers:-0}" -lt 1 ]; then
+            echo "::error title=API stack::Environment cloudflare-api-production is missing or has no required reviewers."
+            exit 1
+          fi
+
+  apply:
+    name: "production: apply (approval required)"
+    needs: [validate, plan, approval_gate]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: cloudflare-api-production
+    concurrency:
+      group: api-stack-production
+      cancel-in-progress: false
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_API_APPLY_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Apply token present in the environment
+        run: |
+          if [ -z "$TF_VAR_cloudflare_api_token" ]; then
+            echo "::error title=API stack::TF_API_APPLY_CLOUDFLARE_API_TOKEN is not set as an environment secret on cloudflare-api-production."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: terraform init
+        run: terraform -chdir="$TF_DIR" init -lock-timeout=5m
+
+      - name: terraform plan
+        run: terraform -chdir="$TF_DIR" plan -lock-timeout=5m -out=tfplan
+
+      - name: Plan guard (no destroy / replace; no unexpected D1 create)
+        run: |
+          terraform -chdir="$TF_DIR" show -json tfplan > "$RUNNER_TEMP/plan.json"
+          node infra/terraform/scripts/plan-guard.mjs "$RUNNER_TEMP/plan.json" $PLAN_GUARD_FLAGS
+
+      - name: terraform apply (guarded saved plan only)
+        run: terraform -chdir="$TF_DIR" apply -lock-timeout=5m -input=false tfplan
