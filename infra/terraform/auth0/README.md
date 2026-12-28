@@ -167,6 +167,7 @@ Agents never create these, never call the Management API and never see the value
    | `read:roles`, `create:roles`, `update:roles`, `delete:roles` | the Search Indexer role and its permission |
    | `read:clients`, `create:clients`, `update:clients`, `delete:clients`, `read:client_keys` | the writer app and its secret |
    | `read:client_grants`, `create:client_grants`, `update:client_grants`, `delete:client_grants` | the writer's grant |
+   | `read:actions`, `update:actions`, `create:actions` | the `User-Roles` post-login action (`create:actions` is what deploying needs) |
 
    Nothing else (no users, no tenant settings). The `delete:*` scopes are only used by a reviewed
    `removed`/retire change; CI's guard never plans a delete.
@@ -185,6 +186,25 @@ Agents never create these, never call the Management API and never see the value
    `api_identifier` default in `preview/variables.tf`.
 
 `TF_TOKEN_APP_TERRAFORM_IO` and both environments already exist for the search stack.
+
+## Post-login action `User-Roles` (Api#549)
+
+[`modules/user-roles-action`](modules/user-roles-action) manages the action that already exists in each tenant; each
+root imports it by id (`user_roles_action.tf`). It is never created, the trigger binding is not managed, and
+`prevent_destroy` stops a replace. The plan guard does not list actions, and the management apps are not given
+`delete:actions`. Until this module is on `main`, a plan from a branch without it shows the action being destroyed in
+staging: rebase that branch.
+
+- Claims: `https://api.cultpodcasts.com/roles` on the ID and access tokens (as before), and
+  `https://api.cultpodcasts.com/supervisors` on the access token when `app_metadata.supervisorIds` is a non-empty
+  list of strings. It does not look at the audience, so both apply to MCP sign-ins too.
+- Runtime: Node 22, which Auth0 recommends (Node 18 is deprecated). Trigger: post-login v3.
+- The management app needs `read:actions`, `update:actions` and `create:actions` (Auth0 requires `create:actions`
+  to deploy) **before** the first plan with this module. Without `read:actions` the plan fails at the import, so
+  nothing in the stack is applied, and every later Auth0 change waits for the scope.
+- An apply deploys at once and the bound action runs on every sign-in of that tenant. Read the plan's code diff
+  first, and check in the dashboard that the action has no secrets or npm dependencies (this configuration declares
+  none). To roll back, redeploy the previous version under Actions > Library, then revert the code here.
 
 ## Local checks (no credentials)
 

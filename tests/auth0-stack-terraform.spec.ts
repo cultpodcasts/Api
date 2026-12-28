@@ -146,9 +146,12 @@ describe("Auth0 Terraform: one module, one root per tenant", () => {
 		}
 	});
 
-	it("references the existing Api by identifier: no auth0_resource_server resource, data source or import", () => {
+	it("references the existing Api by identifier: no auth0_resource_server resource or data source, and the only import is the post-login action", () => {
 		expect(allTf).not.toMatch(/(resource|data) "auth0_resource_server"\s/);
-		expect(allTf).not.toMatch(/^\s*import\s*\{/m);
+		for (const tf of [productionTf, previewTf]) {
+			const imports = [...tf.matchAll(/^import\s*\{\s*to\s*=\s*(\S+)/gm)].map((m) => m[1]);
+			expect(imports).toEqual(["module.user_roles_action.auth0_action.user_roles"]);
+		}
 		for (const [type, name] of [
 			["auth0_resource_server_scope", "write_search_index"],
 			["auth0_role_permission", "search_indexer_write_search_index"]
@@ -222,6 +225,64 @@ describe("Auth0 Terraform: one module, one root per tenant", () => {
 			expect(lock).toContain('provider "registry.terraform.io/auth0/auth0"');
 		}
 		expect(allTf.match(/source\s*=\s*"auth0\/auth0"/g)).toHaveLength(3);
+	});
+});
+
+describe("Auth0 post-login action User-Roles (cultpodcasts/Api#549)", () => {
+	const dir = "infra/terraform/auth0/modules/user-roles-action";
+	const actionTf = readTf(dir);
+	const source = readFileSync(resolve(root, dir, "user-roles.js"), "utf8");
+	const NAMESPACE = "https://api.cultpodcasts.com";
+
+	async function login(event: unknown) {
+		const exported: { onExecutePostLogin?: (e: unknown, a: unknown) => Promise<void> } = {};
+		new Function("exports", source)(exported);
+		const idToken: Record<string, unknown> = {};
+		const accessToken: Record<string, unknown> = {};
+		await exported.onExecutePostLogin!(event, {
+			idToken: { setCustomClaim: (k: string, v: unknown) => (idToken[k] = v) },
+			accessToken: { setCustomClaim: (k: string, v: unknown) => (accessToken[k] = v) }
+		});
+		return { idToken, accessToken };
+	}
+
+	it("puts the roles on both tokens, as before, when the sign-in has authorization", async () => {
+		const out = await login({ authorization: { roles: ["Curator"] }, user: {} });
+		expect(out.idToken).toEqual({ [`${NAMESPACE}/roles`]: ["Curator"] });
+		expect(out.accessToken).toEqual({ [`${NAMESPACE}/roles`]: ["Curator"] });
+	});
+
+	it("sets nothing when there is no authorization and no supervisors", async () => {
+		expect(await login({ user: {} })).toEqual({ idToken: {}, accessToken: {} });
+	});
+
+	it("puts the supervisors on the access token only", async () => {
+		const out = await login({ user: { app_metadata: { supervisorIds: ["auth0|one", "auth0|two"] } } });
+		expect(out.accessToken).toEqual({ [`${NAMESPACE}/supervisors`]: ["auth0|one", "auth0|two"] });
+		expect(out.idToken).toEqual({});
+	});
+
+	it.each([[undefined], [[]], ["auth0|one"], [["auth0|one", 2]], [{}]])(
+		"leaves the supervisors claim off when supervisorIds is %j",
+		async (supervisorIds) => {
+			const out = await login({ user: { app_metadata: { supervisorIds } } });
+			expect(out.accessToken).toEqual({});
+		}
+	);
+
+	it("manages the existing action on post-login v3 and Node 22, never its binding, secrets or a second action", () => {
+		expect([...actionTf.matchAll(/^resource "([a-z0-9_]+)"/gm)].map((m) => m[1])).toEqual(["auth0_action"]);
+		expect(actionTf).toMatch(/name\s*=\s*"User-Roles"/);
+		expect(actionTf).toMatch(/runtime\s*=\s*"node22"/);
+		expect(actionTf).toMatch(/id\s*=\s*"post-login"\s*version\s*=\s*"v3"/);
+		expect(actionTf).toMatch(/prevent_destroy\s*=\s*true/);
+		expect(allTf + actionTf).not.toMatch(/resource "auth0_trigger_actions?"/);
+		expect(actionTf).not.toMatch(/^\s*(secrets|secrets_wo|dependencies)\b/m);
+	});
+
+	it("each tenant imports its own action id", () => {
+		expect(previewTf).toContain('id = "3f19a2b6-c47b-4b5a-a44e-c710a6412a28"');
+		expect(productionTf).toContain('id = "4721c7a5-c6f8-46b9-8ef1-8abba06f4b97"');
 	});
 });
 
