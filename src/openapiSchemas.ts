@@ -2071,6 +2071,30 @@ export const discoveryFilmCandidatesResponseSchema = filmCandidatesResponseSchem
  * Api.Dtos.PodcastMergePreviewResponse (RPP #2036 / #1921). Hand-written until the contracts package that exports it is
  * adopted.
  */
+export const podcastMergeRequestSchema = z.object({
+	sourceId: z.string().uuid().describe("The podcast to merge into the target and then remove.")
+});
+
+export const podcastMergeAcceptedResponseSchema = z.object({
+	mergeId: z.string().uuid(),
+	statusPath: z.string()
+});
+
+/** Api.Dtos.PodcastMergeStatusResponse (RPP #2180). Hand-written like the preview. */
+export const podcastMergeStatusResponseSchema = z.object({
+	mergeId: z.string().uuid(),
+	targetPodcastId: z.string().uuid(),
+	sourcePodcastId: z.string().uuid(),
+	state: z.enum(["Queued", "Running", "Completed", "Failed", "Incomplete", "Undoing", "Undone"]),
+	moved: z.number().int(),
+	merged: z.number().int(),
+	leftBehind: z.number().int(),
+	failureReason: z.string().nullish(),
+	enqueuedUtc: z.string(),
+	startedUtc: z.string().nullish(),
+	completedUtc: z.string().nullish()
+});
+
 export const podcastMergePreviewResponseSchema = z.object({
 	targetPodcastId: z.string().uuid(),
 	targetPodcastName: z.string(),
