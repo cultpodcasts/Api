@@ -168,16 +168,16 @@ function supervisorsOf(payload: Auth0JwtPayload): string[] | null {
 }
 
 /**
- * The Discovery supervisor rule, for a person only: an admin always; otherwise a supervisor (never a supervised
- * curator) who is not the submitter and, when the submitter's supervisors were named, is one of them.
+ * For a person only, and never a supervised curator: an admin; otherwise a supervisor who is not the submitter and,
+ * when the submitter's supervisors were named, is one of them.
  */
 export function canDecide(
 	payload: Auth0JwtPayload | null | undefined,
 	proposal: { submitter: string; supervisors: string[] | null }
 ): boolean {
-	if (!payload?.sub || isAuth0M2mPayload(payload)) return false;
+	if (!payload?.sub || isAuth0M2mPayload(payload) || hasPermission(payload, "curate:supervised")) return false;
 	if (hasPermission(payload, "admin")) return true;
-	return hasPermission(payload, "supervise") && !hasPermission(payload, "curate:supervised") &&
+	return hasPermission(payload, "supervise") &&
 		payload.sub !== proposal.submitter &&
 		(proposal.supervisors === null || proposal.supervisors.includes(payload.sub));
 }

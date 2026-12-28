@@ -181,6 +181,7 @@ describe("who may decide", () => {
 		const id = await held({ title: "n" });
 		expect(await approve(person("auth0|agent", ["supervise", "curate"]), id)).toBe(404);
 		expect(await approve(person("auth0|x", ["supervise", "curate", "curate:supervised"]), id)).toBe(404);
+		expect(await approve(person("auth0|x", ["admin", "curate", "curate:supervised"]), id)).toBe(404);
 		expect(await approve(person("auth0|x", ["curate"]), id)).toBe(403);
 		expect(await approve(person("client@clients", ["admin", "curate"], { gty: "client-credentials" }), id)).toBe(404);
 		expect(written).toEqual([]);
