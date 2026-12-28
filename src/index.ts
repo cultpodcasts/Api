@@ -7,6 +7,7 @@ import { Env } from './Env';
 import { Auth0JwtPayload } from './Auth0JwtPayload';
 import { hasPermission } from './hasPermission';
 import { corsOptions } from "./corsOptions";
+import { PRIVATE_REDIRECTS_PATH, privateRedirects } from "./privateRedirects";
 import { ProfileDurableObject } from './ProfileDurableObject';
 import { ProfileDurableObjectLegacy } from './ProfileDurableObjectLegacy';
 import { HeroCurationDurableObject } from './HeroCurationDurableObject';
@@ -178,6 +179,9 @@ app.use('/openapi.json', async (c, next) => {
 		// Leave original openapi.json if rewrite fails.
 	}
 });
+
+// Azure only (RPP #2193). Every method, so that every refusal is logged.
+app.all(PRIVATE_REDIRECTS_PATH, (c) => privateRedirects(c));
 
 app.get('/docs/login', (c) => {
 	const issuer = normalizeIssuer(c.env.auth0Issuer);
