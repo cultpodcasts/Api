@@ -64,3 +64,14 @@ variable "mcp_connector_callbacks" {
     error_message = "mcp_connector_callbacks must be a non-empty list of exact URLs (no wildcards)."
   }
 }
+
+variable "mcp_supervised_agent_callbacks" {
+  description = "Extra callback URLs for the agent that signs in as a supervised curator (Api#549). Copy the exact value from the agent's first connect attempt; empty until then."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for u in var.mcp_supervised_agent_callbacks : !can(regex("\\*", u))])
+    error_message = "mcp_supervised_agent_callbacks must be exact URLs (no wildcards)."
+  }
+}
