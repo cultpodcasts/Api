@@ -30,7 +30,7 @@ import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
 import { callMcpDiscoveryTool, isMcpDiscoveryToolName } from './mcpDiscoveryTools';
-import { isSupervisedMcpPerson, markMcpDiscoveryRequest } from './mcpSupervisedSignIn';
+import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpEpisodeReadRequest, MCP_SUPERVISED_READ_TOOL } from './mcpSupervisedSignIn';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -396,7 +396,7 @@ mcpApp.post('/', async (c) => {
 	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
-		...(supervised ? { offers: isMcpDiscoveryToolName } : {}),
+		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || name === MCP_SUPERVISED_READ_TOOL } : {}),
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
@@ -409,10 +409,11 @@ mcpApp.post('/', async (c) => {
 				body: json === undefined ? undefined : JSON.stringify(json)
 			})), c.env)
 		}),
-		dispatch: async (path) => app.fetch(new Request(new URL(path, c.req.url), {
-			method: 'GET',
-			headers: { Authorization: authorization }
-		}), c.env)
+		dispatch: async (path) => {
+			const read = new Request(new URL(path, c.req.url), { method: 'GET', headers: { Authorization: authorization } });
+			// A supervised sign-in is offered one read tool only, so this is that tool's call.
+			return app.fetch(supervised ? markMcpEpisodeReadRequest(read) : read, c.env);
+		}
 	});
 	if (reply === null) {
 		return c.newResponse(null, 202);

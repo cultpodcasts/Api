@@ -143,7 +143,8 @@ export const MCP_READ_TOOLS: readonly McpToolDefinition[] = [
 	{
 		name: "get_podcast_episode",
 		description:
-			"Get a podcast episode by podcast name and episode id from the search index (read only; needs read:mcp). " +
+			"Get a podcast episode by podcast name and episode id from the search index (read only; needs read:mcp, " +
+			"or a supervised curator's sign-in). " +
 			"The podcast must be given by name (the search index does not hold podcast ids).",
 		inputSchema: {
 			type: "object",

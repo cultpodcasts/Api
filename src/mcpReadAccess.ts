@@ -4,7 +4,8 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
 
 /**
  * The read-only MCP tools' caller gate (cultpodcasts/Api#359, #416). A supervised curator's sign-in does not pass
- * it: `/mcp` lets that one in for the discovery tools alone (mcpSupervisedSignIn.ts, Api#547). Two paths here:
+ * it: `/mcp` lets that one in for the discovery tools and the episode read
+ * alone (mcpSupervisedSignIn.ts, Api#547, Api#569). Two paths here:
  *  - an M2M client holding this scope (unchanged; a later, separate step drops it once the connector has worked a while);
  *  - a PERSON's token, which needs ALL of: the MCP audience (marked by Auth0Middleware), `use:mcp` and one of the API roles in
  *    `MCP_PERSON_ALLOWED_ROLES`. An ordinary API token (audience = the Api) is refused even when it carries

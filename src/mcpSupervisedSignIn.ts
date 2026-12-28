@@ -4,10 +4,10 @@ import { MCP_USE_PERMISSION } from "./mcpReadAccess";
 
 /**
  * A supervised curator's own MCP sign-in (cultpodcasts/Api#547, backend RPP #2224). It reaches the three discovery
- * tools and nothing else:
+ * tools and the episode read, get_podcast_episode (Api#569), and nothing else:
  *  - on /mcp, only those tools are listed and callable;
- *  - the discovery routes take the MCP-audience token only from the Worker's own in-process tool dispatch, never
- *    from a request that arrived from outside;
+ *  - the discovery routes and the one search document route take the sign-in only from the Worker's own in-process
+ *    tool dispatch, never from a request that arrived from outside;
  *  - every other route keeps refusing it (mcpReadRefusal still needs `admin`).
  * An `admin` sign-in is not supervised, whatever else it holds, and behaves as before.
  */
@@ -23,6 +23,22 @@ export function isSupervisedMcpPerson(payload: Auth0JwtPayload | null | undefine
 		[MCP_USE_PERMISSION, ...MCP_SUPERVISED_PERMISSIONS].every((p) => perms.includes(p));
 }
 
+/** The one read tool a supervised sign-in is offered (Api#569): answered from the search index, so no backend call. */
+export const MCP_SUPERVISED_READ_TOOL = "get_podcast_episode";
+
+/** The episode read's requests made inside this Worker, as for the discovery tools' below. */
+const episodeReads = new WeakSet<Request>();
+
+export function markMcpEpisodeReadRequest(request: Request): Request {
+	episodeReads.add(request);
+	return request;
+}
+
+/** Only that tool's own GET of one search document: not a search, a lookup or a count. */
+export function isSupervisedEpisodeReadRequest(request: Request, path: string): boolean {
+	return episodeReads.has(request) && request.method === "GET" && /^\/search\/docs\/[^/]+$/.test(path);
+}
+
 /** Requests the discovery tools made inside this Worker. Object identity: nothing sent from outside can join. */
 const toolRequests = new WeakSet<Request>();
 
@@ -31,7 +47,7 @@ export function markMcpDiscoveryRequest(request: Request): Request {
 	return request;
 }
 
-/** The only calls a supervised sign-in's token is good for: those the three tools make. */
+/** The only calls a supervised sign-in's token gets permissions for: those the three discovery tools make. */
 export function isSupervisedDiscoveryRequest(request: Request, path: string): boolean {
 	if (!toolRequests.has(request)) {
 		return false;
