@@ -141,7 +141,11 @@ Where the credentials go, once the stack has applied (same rules as the writer a
 The same module also holds the **connector sign-in** (Api#416, [docs/mcp-connector-signin.md](../../docs/mcp-connector-signin.md)):
 a new Auth0 API `Cult Podcasts MCP` (audience `https://api.cultpodcasts.com/mcp`) with `use:mcp` and a mirrored `admin`, held by the
 `MCP Connector` role (assigned to nobody), and ONE fixed public PKCE client `mcp-connector` for Claude and Cursor
-(`mcp_connector_callbacks`, some UNVERIFIED) with a user grant of exactly those two scopes. No Dynamic Client Registration.
+(`mcp_connector_callbacks`, some UNVERIFIED) with a user grant of `use:mcp`, `admin`, `curate` and `curate:supervised`. No Dynamic Client Registration.
+The `MCP Supervised Curator` role (Api#549, assigned to nobody) holds `use:mcp`, `curate` and `curate:supervised`, without
+`admin`; the two new permissions are on the MCP APIs only. The agent's callback URL goes in
+`mcp_supervised_agent_callbacks` (empty until its first connect attempt shows the exact value). The post-login action that
+adds the supervisors claim is not managed here yet: it has to be read from each tenant and imported, not recreated.
 Root outputs `mcp_connector_client_id` and `mcp_identifier` are not secrets. Written only: Jon applies.
 
 The path filters of `auth0-stack.yml` include the module; `search-stack.yml` ignores it, so an

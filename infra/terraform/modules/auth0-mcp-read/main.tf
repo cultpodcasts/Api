@@ -12,6 +12,9 @@ locals {
   permission = "read:mcp"
   # A PERSON's permission for the connector sign-in path (cultpodcasts/Api#416). Written, not applied by an agent.
   use_permission = "use:mcp"
+  # The two permissions of a supervised curator (Api#549), on the MCP APIs only.
+  curate_permission     = "curate"
+  supervised_permission = "curate:supervised"
   # The MCP audience: derived from the Api identifier exactly as the Worker does (src/mcpReadAccess.ts mcpAudience), unless overridden.
   mcp_identifier     = coalesce(var.mcp_identifier, "${trimsuffix(var.api_identifier, "/")}/mcp")
   preview_host_count = var.preview_host_mcp_identifier == null ? 0 : 1
@@ -105,8 +108,8 @@ resource "auth0_resource_server_scope" "mcp_use_mcp" {
 }
 
 # The API role, mirrored as a permission on the MCP audience (an MCP-audience token cannot carry the Api's own
-# permissions). Worker: MCP_PERSON_ALLOWED_ROLES = ["admin"]. To let curators connect later, add a `curate`
-# scope and role permission here in the same change as that constant: one place in code, one place here.
+# permissions). Worker: MCP_PERSON_ALLOWED_ROLES = ["admin"], which guards the editorial read routes: do not add
+# curate to it, or supervised curators get those routes. Their permissions are further down (Api#549).
 resource "auth0_resource_server_scope" "mcp_admin" {
   resource_server_identifier = auth0_resource_server.mcp.identifier
   scope                      = "admin"
@@ -173,7 +176,7 @@ resource "auth0_client" "mcp_connector" {
   description = "MCP connector sign-in for Claude and Cursor (public PKCE client). Terraform: cultpodcasts/Api#416"
   app_type    = "native"
   grant_types = ["authorization_code", "refresh_token"]
-  callbacks   = var.mcp_connector_callbacks
+  callbacks   = concat(var.mcp_connector_callbacks, var.mcp_supervised_agent_callbacks)
 
   # Explicitly empty so a provider default change cannot widen a public client: no logout redirects, no web origins.
   allowed_logout_urls = []
@@ -215,7 +218,12 @@ resource "auth0_client_grant" "mcp_connector" {
   client_id    = auth0_client.mcp_connector.client_id
   audience     = auth0_resource_server.mcp.identifier
   subject_type = "user"
-  scopes       = [auth0_resource_server_scope.mcp_use_mcp.scope, auth0_resource_server_scope.mcp_admin.scope]
+  scopes = [
+    auth0_resource_server_scope.mcp_use_mcp.scope,
+    auth0_resource_server_scope.mcp_admin.scope,
+    auth0_resource_server_scope.mcp_curate.scope,
+    auth0_resource_server_scope.mcp_curate_supervised.scope,
+  ]
 
   lifecycle {
     prevent_destroy = true
@@ -306,7 +314,156 @@ resource "auth0_client_grant" "mcp_connector_preview_host" {
   client_id    = auth0_client.mcp_connector.client_id
   audience     = auth0_resource_server.mcp_preview_host[0].identifier
   subject_type = "user"
-  scopes       = [auth0_resource_server_scope.preview_host_use_mcp[0].scope, auth0_resource_server_scope.preview_host_admin[0].scope]
+  scopes = [
+    auth0_resource_server_scope.preview_host_use_mcp[0].scope,
+    auth0_resource_server_scope.preview_host_admin[0].scope,
+    auth0_resource_server_scope.preview_host_curate[0].scope,
+    auth0_resource_server_scope.preview_host_curate_supervised[0].scope,
+  ]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# --- Supervised curator sign-in (cultpodcasts/Api#547, #549) ---
+# A person whose work a supervisor reviews: use:mcp, curate and curate:supervised, never admin. admin also opens the
+# editorial read routes and every admin tool, so this role does not hold it. The Worker refuses a supervised token
+# that carries admin or supervise. Assigned to nobody here: Jon assigns it.
+
+resource "auth0_resource_server_scope" "mcp_curate" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = local.curate_permission
+  description                = "A curator may use the curation MCP tools"
+
+  depends_on = [auth0_resource_server_scope.mcp_admin]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_resource_server_scope" "mcp_curate_supervised" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = local.supervised_permission
+  description                = "The curator's work is reviewed by a supervisor"
+
+  depends_on = [auth0_resource_server_scope.mcp_curate]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role" "mcp_supervised_curator" {
+  name        = "MCP Supervised Curator"
+  description = "May use the curation MCP tools, with every submission reviewed by a supervisor"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "mcp_supervised_use_mcp" {
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  permission                 = auth0_resource_server_scope.mcp_use_mcp.scope
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "mcp_supervised_curate" {
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  permission                 = auth0_resource_server_scope.mcp_curate.scope
+
+  depends_on = [auth0_role_permission.mcp_supervised_use_mcp]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "mcp_supervised_curate_supervised" {
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  permission                 = auth0_resource_server_scope.mcp_curate_supervised.scope
+
+  depends_on = [auth0_role_permission.mcp_supervised_curate]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# STAGING ONLY: the same permissions on the api-preview MCP API, held by the same role.
+
+resource "auth0_resource_server_scope" "preview_host_curate" {
+  count = local.preview_host_count
+
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  scope                      = local.curate_permission
+  description                = "A curator may use the curation MCP tools on api-preview"
+
+  depends_on = [auth0_resource_server_scope.preview_host_admin]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_resource_server_scope" "preview_host_curate_supervised" {
+  count = local.preview_host_count
+
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  scope                      = local.supervised_permission
+  description                = "The curator's work on api-preview is reviewed by a supervisor"
+
+  depends_on = [auth0_resource_server_scope.preview_host_curate]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "preview_host_supervised_use_mcp" {
+  count = local.preview_host_count
+
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  permission                 = auth0_resource_server_scope.preview_host_use_mcp[0].scope
+
+  depends_on = [auth0_role_permission.mcp_supervised_curate_supervised]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "preview_host_supervised_curate" {
+  count = local.preview_host_count
+
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  permission                 = auth0_resource_server_scope.preview_host_curate[0].scope
+
+  depends_on = [auth0_role_permission.preview_host_supervised_use_mcp]
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "auth0_role_permission" "preview_host_supervised_curate_supervised" {
+  count = local.preview_host_count
+
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp_preview_host[0].identifier
+  permission                 = auth0_resource_server_scope.preview_host_curate_supervised[0].scope
+
+  depends_on = [auth0_role_permission.preview_host_supervised_curate]
 
   lifecycle {
     prevent_destroy = true
