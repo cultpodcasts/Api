@@ -119,7 +119,7 @@ describe("POST /mcp protocol", () => {
 		expect(body.result.capabilities).toEqual({ tools: {} });
 	});
 
-	it("lists exactly the eleven read tools and the thirteen trial-run tools", async () => {
+	it("lists exactly the eleven read tools, the thirteen write tools and the three discovery tools", async () => {
 		const resp = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-read")), env(searchBinding(() => jsonResponse({}))));
 		const body = (await resp.json()) as any;
 		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual([
@@ -146,7 +146,10 @@ describe("POST /mcp protocol", () => {
 			"known_term_remove",
 			"newsreport_clear",
 			"episode_move_to_news",
-			"newsshow_create"
+			"newsshow_create",
+			"discovery_room",
+			"discovery_submissions",
+			"discovery_submit"
 		]);
 		expect(MCP_READ_TOOLS).toHaveLength(11);
 	});
@@ -173,11 +176,11 @@ describe("POST /mcp protocol", () => {
 		expect(resp.headers.get("Allow")).toBe("POST");
 	});
 
-	it("refuses a body declared larger than 64 KiB with 413 before parsing it", async () => {
+	it("refuses a body declared larger than the submit cap of 256 KiB with 413 before parsing it", async () => {
 		const search = searchBinding(() => jsonResponse({}));
 		const req = new Request("https://api.test/mcp", {
 			method: "POST",
-			headers: { "content-type": "application/json", Authorization: bearer("m2m-read"), "content-length": String(64 * 1024 + 1) },
+			headers: { "content-type": "application/json", Authorization: bearer("m2m-read"), "content-length": String(256 * 1024 + 1) },
 			body: JSON.stringify(rpc("tools/list"))
 		});
 		const resp = await worker.fetch(req, env(search));
@@ -412,7 +415,7 @@ describe("catalogue kinds, 409 contract and scope-only tokens", () => {
 		const search = searchBinding(() => jsonResponse({ id: EPISODE, kind: "Episode", podcastAppleId: null }));
 		const e = env(search);
 		const list = (await (await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-scope-only")), e)).json()) as any;
-		expect(list.result.tools).toHaveLength(24);
+		expect(list.result.tools).toHaveLength(27);
 		const route = await worker.fetch(new Request("https://api.test/search/lookup/episode/apple/ap1", { headers: { Authorization: bearer("m2m-scope-only") } }), e);
 		expect(route.status).toBe(200);
 	});
