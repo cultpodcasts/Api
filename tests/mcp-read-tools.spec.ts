@@ -119,7 +119,7 @@ describe("POST /mcp protocol", () => {
 		expect(body.result.capabilities).toEqual({ tools: {} });
 	});
 
-	it("lists exactly the eleven read tools, the thirteen write tools and the three discovery tools", async () => {
+	it("lists exactly the eleven read tools, the thirteen write tools, the three discovery tools and the three proposal tools", async () => {
 		const resp = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-read")), env(searchBinding(() => jsonResponse({}))));
 		const body = (await resp.json()) as any;
 		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual([
@@ -149,7 +149,10 @@ describe("POST /mcp protocol", () => {
 			"newsshow_create",
 			"discovery_room",
 			"discovery_submissions",
-			"discovery_submit"
+			"discovery_submit",
+			"get_episode_edit_fields",
+			"proposal_submit",
+			"proposals_list"
 		]);
 		expect(MCP_READ_TOOLS).toHaveLength(11);
 	});
@@ -415,7 +418,7 @@ describe("catalogue kinds, 409 contract and scope-only tokens", () => {
 		const search = searchBinding(() => jsonResponse({ id: EPISODE, kind: "Episode", podcastAppleId: null }));
 		const e = env(search);
 		const list = (await (await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-scope-only")), e)).json()) as any;
-		expect(list.result.tools).toHaveLength(27);
+		expect(list.result.tools).toHaveLength(30);
 		const route = await worker.fetch(new Request("https://api.test/search/lookup/episode/apple/ap1", { headers: { Authorization: bearer("m2m-scope-only") } }), e);
 		expect(route.status).toBe(200);
 	});

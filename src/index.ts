@@ -30,7 +30,8 @@ import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
 import { callMcpDiscoveryTool, isMcpDiscoveryToolName } from './mcpDiscoveryTools';
-import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpEpisodeReadRequest, MCP_SUPERVISED_READ_TOOL } from './mcpSupervisedSignIn';
+import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpProposalRequest, markMcpEpisodeReadRequest, MCP_SUPERVISED_READ_TOOL } from './mcpSupervisedSignIn';
+import { callMcpProposalTool, isMcpProposalToolName } from './mcpProposalTools';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -382,7 +383,7 @@ mcpApp.post('/', async (c) => {
 		}
 		body = JSON.parse(text);
 		if (new TextEncoder().encode(text).byteLength > MCP_MAX_BODY_BYTES &&
-			(body as { params?: { name?: unknown } } | null)?.params?.name !== 'discovery_submit') {
+			!['discovery_submit', 'proposal_submit'].includes(String((body as { params?: { name?: unknown } } | null)?.params?.name))) {
 			return c.json({ error: 'Request body too large' }, 413);
 		}
 	} catch {
@@ -396,7 +397,7 @@ mcpApp.post('/', async (c) => {
 	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
-		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || name === MCP_SUPERVISED_READ_TOOL } : {}),
+		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || isMcpProposalToolName(name) || name === MCP_SUPERVISED_READ_TOOL } : {}),
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
@@ -404,6 +405,14 @@ mcpApp.post('/', async (c) => {
 		discovery: (name, args) => callMcpDiscoveryTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller,
 			dispatch: async (path, json) => app.fetch(markMcpDiscoveryRequest(new Request(new URL(path, c.req.url), {
+				method: json === undefined ? 'GET' : 'POST',
+				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+				body: json === undefined ? undefined : JSON.stringify(json)
+			})), c.env)
+		}),
+		proposals: (name, args) => callMcpProposalTool(name, args, {
+			db: c.env.mcpAuditDB, payload: payload!, caller,
+			dispatch: async (path, json) => app.fetch(markMcpProposalRequest(new Request(new URL(path, c.req.url), {
 				method: json === undefined ? 'GET' : 'POST',
 				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
 				body: json === undefined ? undefined : JSON.stringify(json)

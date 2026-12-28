@@ -52,6 +52,7 @@ import {
 	postStagedSubmissionReturn,
 	postStagedSubmissionsCommitHighConfidence
 } from "./stagedSubmissions";
+import { getProposalEpisodeFields, getProposals, postProposalApprove, postProposalReject, postProposals } from "./proposals";
 import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote, postSignedOutSubmissionPromotePreview } from "./signedOutSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
 import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminRebuildStatus } from "./searchAdminDocs";
@@ -3423,6 +3424,164 @@ export const PostStagedSubmissionsCommitHighConfidenceRoute = createOpenApiRoute
 			200: { description: "One outcome per item", ...contentJson(stagedSubmissionBulkResponseSchema) },
 			...notFoundResponse,
 			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+// Agent proposals (cultpodcasts/Api#569).
+const proposalFieldValuesSchema = z.object({
+	title: z.string(),
+	description: z.string(),
+	subjects: z.array(z.string()),
+	searchTerms: z.string(),
+	ignored: z.boolean(),
+	removed: z.boolean()
+}).partial();
+const proposalValueSchema = z.union([z.string(), z.boolean(), z.array(z.string())]);
+const proposalSchema = z.object({
+	id: z.string(),
+	type: z.enum(["episode"]),
+	podcastId: z.string(),
+	episodeId: z.string(),
+	podcastName: z.string(),
+	episodeTitle: z.string(),
+	changes: z.array(z.object({
+		field: z.string(),
+		before: proposalValueSchema,
+		after: proposalValueSchema,
+		applied: proposalValueSchema.optional(),
+		current: proposalValueSchema.optional()
+	})),
+	removesEpisode: z.boolean(),
+	reason: z.string(),
+	submitter: z.string(),
+	status: z.enum(["pending", "applying", "applied", "rejected", "stale", "failed", "superseded"]),
+	note: z.string().optional(),
+	createdAt: z.string(),
+	decidedAt: z.string().optional(),
+	canDecide: z.boolean()
+});
+const proposalSubmitterAuth = { anyOf: ["curate:supervised"] };
+const proposalViewerAuth = { anyOf: ["admin", "supervise", "curate:supervised"] };
+const proposalDeciderAuth = { anyOf: ["admin", "supervise"] };
+const proposalIdParams = z.object({ id: z.string() });
+const proposalUnavailable = {
+	503: { description: "The proposal store is unavailable", ...contentJson(errorSchema) }
+};
+
+export const GetProposalsRoute = createOpenApiRoute(getProposals, {
+	auth: proposalViewerAuth,
+	schema: {
+		tags: [OpenApiTags.Episodes],
+		summary: "List agent proposals",
+		description:
+			"Query. An admin sees all, a supervisor those they may decide, a submitter their own. `pendingCount` counts the " +
+			"ones waiting for this caller.",
+		request: { query: z.object({ status: z.enum(["pending", "decided"]).optional() }) },
+		responses: {
+			200: { description: "Proposals", ...contentJson(z.object({ proposals: z.array(proposalSchema), pendingCount: z.number() })) },
+			400: { description: "Bad status", ...contentJson(errorSchema) },
+			...proposalUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const PostProposalsRoute = createOpenApiRoute(postProposals, {
+	auth: proposalSubmitterAuth,
+	schema: {
+		tags: [OpenApiTags.Episodes],
+		summary: "Propose episode changes",
+		description: "Command. Holds up to 20 items for a person to decide and changes nothing else. The caller also needs `curate`.",
+		request: {
+			body: contentJson(z.object({
+				idempotencyKey: z.string(),
+				items: z.array(z.object({
+					podcastId: z.string(),
+					episodeId: z.string(),
+					reason: z.string(),
+					changes: proposalFieldValuesSchema
+				}))
+			}))
+		},
+		responses: {
+			200: {
+				description: "One outcome per item",
+				...contentJson(z.object({
+					results: z.array(z.object({
+						index: z.number(),
+						status: z.enum(["held", "refused"]),
+						proposalId: z.string().optional(),
+						error: z.string().optional(),
+						superseded: z.array(z.object({ id: z.string(), fields: z.array(z.string()) })).optional()
+					}))
+				}))
+			},
+			400: { description: "Bad batch", ...contentJson(errorSchema) },
+			...proposalUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const GetProposalEpisodeFieldsRoute = createOpenApiRoute(getProposalEpisodeFields, {
+	auth: proposalSubmitterAuth,
+	schema: {
+		tags: [OpenApiTags.Episodes],
+		summary: "Get the proposable fields of an episode",
+		description: "Query. The caller also needs `curate`.",
+		request: { params: z.object({ podcastId: z.string(), episodeId: z.string() }) },
+		responses: {
+			200: {
+				description: "Fields as they are now",
+				...contentJson(proposalFieldValuesSchema.extend({ podcastId: z.string(), episodeId: z.string(), podcastName: z.string() }))
+			},
+			400: { description: "Bad id", ...contentJson(errorSchema) },
+			404: { description: "No such podcast episode", ...contentJson(errorSchema) },
+			...authResponses
+		}
+	}
+});
+
+export const PostProposalApproveRoute = createOpenApiRoute(postProposalApprove, {
+	auth: proposalDeciderAuth,
+	schema: {
+		tags: [OpenApiTags.Episodes],
+		summary: "Approve a proposal and apply it",
+		description:
+			"Command. `changes` edits proposed values first. An admin, or a supervisor named for the submitter (any " +
+			"supervisor when none are named), never their own. Applying also needs `curate`.",
+		request: { params: proposalIdParams, body: contentJson(z.object({ changes: proposalFieldValuesSchema.optional() })) },
+		responses: {
+			202: { description: "Applied" },
+			400: { description: "Bad edit", ...contentJson(errorSchema) },
+			404: { description: "Unknown, or not the caller's to decide", ...contentJson(errorSchema) },
+			409: {
+				description: "Already decided, or stale (nothing written)",
+				...contentJson(z.object({ status: z.string(), error: z.string().optional(), current: proposalFieldValuesSchema.optional() }))
+			},
+			422: { description: "The update was refused", ...contentJson(z.object({ status: z.string(), error: z.string() })) },
+			502: { description: "Read or update failed", ...contentJson(errorSchema) },
+			...proposalUnavailable,
+			...authResponses
+		}
+	}
+});
+
+export const PostProposalRejectRoute = createOpenApiRoute(postProposalReject, {
+	auth: proposalDeciderAuth,
+	schema: {
+		tags: [OpenApiTags.Episodes],
+		summary: "Reject a proposal",
+		description: "Command. Same callers as approve.",
+		request: { params: proposalIdParams, body: contentJson(z.object({ note: z.string().optional() })) },
+		responses: {
+			202: { description: "Rejected" },
+			400: { description: "Bad note", ...contentJson(errorSchema) },
+			404: { description: "Unknown, or not the caller's to decide", ...contentJson(errorSchema) },
+			409: { description: "Already decided", ...contentJson(z.object({ error: z.string(), status: z.string() })) },
+			...proposalUnavailable,
 			...authResponses
 		}
 	}

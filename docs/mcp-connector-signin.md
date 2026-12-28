@@ -183,6 +183,12 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 - The earlier open item "metadata `resource`" is resolved: `resource` is now the MCP URI (`<origin>/mcp`), matching RFC 9728
   s3.3 for the path-suffixed document and the URL a user enters in Claude. The bare well-known path serves the same document.
 
+## Proposal tools (Api#569)
+
+A supervised curator sign-in also gets `get_episode_edit_fields`, `proposal_submit` and `proposals_list`. They call
+`/proposals` inside the Worker; a proposal changes nothing until a person approves it there, and there is no approve
+tool. Tests: `tests/proposals.business-rules.spec.ts`.
+
 ## Supervised curator sign-in (Api#547)
 
 A supervised curator signs in as a person, **without** `admin`, and gets the three

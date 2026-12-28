@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), and the three [discovery tools](#discovery-curation-tools-api538) |
+| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), the three [discovery tools](#discovery-curation-tools-api538) and the three [proposal tools](mcp-connector-signin.md#proposal-tools-api569) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -148,7 +148,7 @@ For supervised curators: the token must carry `curate` and `curate:supervised`. 
 of caller:
 
 - **A supervised curator's own sign-in** (Api#547): an MCP-audience token with `use:mcp`, `curate` and
-  `curate:supervised`, and **no** `admin`. It reaches these three tools, `get_podcast_episode` (Api#569) and nothing else
+  `curate:supervised`, and **no** `admin`. It reaches these three tools, `get_podcast_episode`, the proposal tools (Api#569) and nothing else
   ([mcp-connector-signin.md](mcp-connector-signin.md#supervised-curator-sign-in-api547)).
 - **An M2M client** holding `read:mcp` as well (to use `/mcp`).
 

@@ -47,6 +47,23 @@ export function markMcpDiscoveryRequest(request: Request): Request {
 	return request;
 }
 
+/** Marks a call a proposal tool made inside this Worker. */
+export const markMcpProposalRequest = markMcpDiscoveryRequest;
+
+/** The proposal tools' calls (Api#569): submit, the caller's list and an episode's edit fields. Never approve or reject. */
+export function isSupervisedProposalRequest(request: Request, path: string): boolean {
+	if (!toolRequests.has(request)) {
+		return false;
+	}
+	if (request.method === "POST") {
+		return path === "/proposals";
+	}
+	return request.method === "GET" && (
+		path === "/proposals" ||
+		/^\/proposals\/episode-fields\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path)
+	);
+}
+
 /** The only calls a supervised sign-in's token gets permissions for: those the three discovery tools make. */
 export function isSupervisedDiscoveryRequest(request: Request, path: string): boolean {
 	if (!toolRequests.has(request)) {

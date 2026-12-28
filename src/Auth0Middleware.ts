@@ -5,7 +5,7 @@ import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { Context, Next } from "hono";
 import { LogCollector } from "./LogCollector";
 import { isMcpAudiencePath, mcpAudience } from "./mcpReadAccess";
-import { isSupervisedDiscoveryRequest, isSupervisedMcpPerson, MCP_SUPERVISED_PERMISSIONS } from "./mcpSupervisedSignIn";
+import { isSupervisedDiscoveryRequest, isSupervisedMcpPerson, isSupervisedProposalRequest, MCP_SUPERVISED_PERMISSIONS } from "./mcpSupervisedSignIn";
 
 /**
  * Query-string `access_token` is only for the discovery curation WebSocket upgrade
@@ -50,7 +50,7 @@ export const Auth0Middleware = createMiddleware<AppContext>(async (c: Context<Ap
 		// Api audience alone, so an MCP token (which carries admin as a mirrored permission) cannot reach them.
 		// A supervised curator's sign-in (Api#547) is also taken on the discovery routes, but only for the calls the
 		// discovery tools make inside this Worker.
-		const toolCall = isSupervisedDiscoveryRequest(c.req.raw, c.req.path);
+		const toolCall = isSupervisedDiscoveryRequest(c.req.raw, c.req.path) || isSupervisedProposalRequest(c.req.raw, c.req.path);
 		const mcpAud = toolCall || isMcpAudiencePath(c.req.path) ? mcpAudience(c.env) : "";
 		// parseJwt takes one audience, so the MCP audience is a second attempt, made only when the Api audience did not match.
 		let result = await parseJwt(token, c.env.auth0Issuer, c.env.auth0Audience);
