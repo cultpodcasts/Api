@@ -2,6 +2,8 @@ import type { BrowserWorker } from "@cloudflare/puppeteer";
 
 export type Env = {
 	shortner: KVNamespace;
+	/** The website Worker's `redirects` namespace (privateRedirects.ts). Production `api` only. */
+	redirects?: KVNamespace;
 	Curated: KVNamespace;
 	/** Streaming prepare meta cache (`stream-meta:v2:<url>`). */
 	StreamMeta: KVNamespace;

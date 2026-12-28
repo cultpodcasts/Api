@@ -309,6 +309,21 @@ describe("news curation OpenAPI contracts", () => {
 		expect(fetchMock).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["no token", null, 401],
+		["no curate", ["submit"], 403],
+		["curate", ["curate"], 400]
+	] as const)("PATCH /newsorganisation/:id with a body that is not JSON and %s is judged on permission first, without calling Azure (Api #358)", async (_who, permissions, status) => {
+		const fetchMock = stubFetch(202, null);
+		const route = "/newsorganisation/:id";
+		const app = permissions === null
+			? appWithAuthPayload(route, "patch", updateNewsOrganisation, null)
+			: appWithPermissions(route, "patch", updateNewsOrganisation, [...permissions]);
+		const resp = await app.request(`/newsorganisation/${id}`, { method: "PATCH", headers: authJsonHeaders, body: "{not json" }, testEnv());
+		expect(resp.status).toBe(status);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("PATCH /newsorganisation/:id forwards additionalYouTubeChannelIds verbatim and passes its 400 and 409 refusals through (RPP #1370)", async () => {
 		const app = appWithPermissions("/newsorganisation/:id", "patch", updateNewsOrganisation, ["curate"]);
 		for (const body of [
