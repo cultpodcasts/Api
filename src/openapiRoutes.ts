@@ -148,6 +148,9 @@ import {
 	xPostOrderResponseSchema,
 	xPostOrderUpdateRequestSchema,
 	podcastMergePreviewResponseSchema,
+	podcastMergeAcceptedResponseSchema,
+	podcastMergeRequestSchema,
+	podcastMergeStatusResponseSchema,
 	mcpAuditRecentResponseSchema,
 	xPostQueueResponseSchema,
 	supportedLanguagesResponseSchema,
@@ -292,6 +295,7 @@ import { publishEpisode, publishPodcastEpisode } from "./publish";
 import { publishFilm, publishNewsReport, publishTvShowEpisode } from "./publishCatalogue";
 import { publishHomepage } from "./publishHomepage";
 import { getPodcastMergePreview } from "./getPodcastMergePreview";
+import { getPodcastMergeStatus, postPodcastMerge } from "./podcastMerge";
 import { getEpisodeFilmCandidates } from "./getEpisodeFilmCandidates";
 import { getDiscoveryFilmCandidates } from "./getDiscoveryFilmCandidates";
 import { getDiscoverySchedule, putDiscoverySchedule } from "./discoverySchedule";
@@ -1314,6 +1318,46 @@ export const GetPodcastMergePreviewRoute = createOpenApiRoute(getPodcastMergePre
         responses: {
             200: { description: "What the merge would do", ...contentJson(podcastMergePreviewResponseSchema) },
             400: { description: "Bad `sourceId`, the same podcast, or a removed podcast", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PostPodcastMergeRoute = createOpenApiRoute(postPodcastMerge, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Podcasts],
+        summary: "Merge one podcast into another (admin)",
+        description:
+            "Command (RPP #2180). Queues merging `sourceId` into `targetId`; read the state at `statusPath`.",
+        request: {
+            params: z.object({ targetId: z.string().uuid() }),
+            body: contentJson(podcastMergeRequestSchema)
+        },
+        responses: {
+            202: { description: "Queued", ...contentJson(podcastMergeAcceptedResponseSchema) },
+            400: { description: "Missing or bad `sourceId`, the same podcast, or a removed podcast", ...contentJson(errorSchema) },
+            409: { description: "Conflicting episodes, or a merge or kind transfer holds a podcast", ...contentJson(errorSchema) },
+            ...notFoundResponse,
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const GetPodcastMergeStatusRoute = createOpenApiRoute(getPodcastMergeStatus, {
+    auth: adminAuth,
+    schema: {
+        tags: [OpenApiTags.Podcasts],
+        summary: "State of a podcast merge (admin)",
+        description: "Query (RPP #2180). The merge job's state and counts.",
+        request: {
+            params: z.object({ targetId: z.string().uuid(), mergeId: z.string().uuid() })
+        },
+        responses: {
+            200: { description: "Merge state", ...contentJson(podcastMergeStatusResponseSchema) },
             ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
