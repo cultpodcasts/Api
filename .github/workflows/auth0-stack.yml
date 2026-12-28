@@ -122,8 +122,10 @@ jobs:
             echo "::error title=Auth0 stack::Environment cloudflare-preview does not exist. See infra/terraform/README.md, Auth0 bootstrap."
             fail=1
           fi
-          reviewers=$(gh api "repos/$REPO/environments/cloudflare-production" \
-            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)
+          if ! reviewers=$(gh api "repos/$REPO/environments/cloudflare-production" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null); then
+            reviewers=0
+          fi
           if [ "${reviewers:-0}" -lt 1 ]; then
             echo "::error title=Auth0 stack::Environment cloudflare-production is missing or has no required reviewers; the prod tenant is never changed without Jon's approval."
             fail=1
