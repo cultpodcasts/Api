@@ -22,7 +22,8 @@ repositories' secrets are not covered.
 
 ## Before
 
-- A quiet moment: no `Search stack` or `Auth0 stack` run under way (the script checks), no search flip window.
+- A quiet moment: no unfinished `Search stack` or `Auth0 stack` run, including one waiting for approval (the script
+  checks the latest 100 of each), no search flip window. Do not start or approve a run until the script has finished.
 - PowerShell 7.2 or later, `gh` signed in as `cultpodcasts` (the script never switches accounts), and for Cloudflare the
   `cf` CLI signed in with your own login. If `CLOUDFLARE_API_TOKEN` is set in the shell, `cf` may use it instead of your
   login: clear it first.
@@ -55,7 +56,8 @@ tokens without showing them.
 The script stops at the first failure and rotates nothing further. Running a group again is safe: it rotates those
 secrets once more.
 
-- **GitHub did not take a value:** the new value is on the clipboard. Run the `gh secret set` line the script prints,
+- **GitHub did not take a value:** the new value is on the clipboard (if the script says the clipboard could not be
+  used, the value is lost: roll or rotate that one again). Run the `gh secret set` line the script prints,
   paste, then clear the clipboard (`Set-Clipboard -Value $null`; with clipboard history on, also Win+V, Clear all).
 - **`cf` did not roll** (for example, your `cf` login may not be allowed to manage API tokens): roll the token in the
   dashboard (My Profile, API Tokens, the three dots, Roll) and set it with

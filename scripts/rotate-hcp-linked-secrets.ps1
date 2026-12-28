@@ -36,6 +36,11 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+# Script preferences: set here, so that neither the caller's session nor a common parameter changes them.
+$DebugPreference = 'SilentlyContinue'
+$PSDefaultParameterValues = @{}
+Set-PSDebug -Off
+
 $GitHubAccount = 'cultpodcasts'
 
 # Runs a program, giving it $InputText on standard input exactly (no newline added). Nothing is echoed.
@@ -77,8 +82,10 @@ function Get-FailureStatus {
 
 function Save-ToClipboard {
     param([string] $Value)
-    Set-Clipboard -Value $Value
+    try { Set-Clipboard -Value $Value }
+    catch { return $false }
     Write-Warning 'The value is on the CLIPBOARD. Use it now, then clear it: Set-Clipboard -Value $null, and Win+V, Clear all if clipboard history is on.'
+    return $true
 }
 
 function Set-GhSecret {
@@ -89,8 +96,11 @@ function Set-GhSecret {
     try { $result = Invoke-Tool -Name 'gh' -Arguments $arguments -InputText $Value }
     catch { $result = [pscustomobject]@{ ExitCode = -1; Err = 'gh could not be run.' } }
     if ($result.ExitCode -ne 0) {
-        Save-ToClipboard $Value
+        $copied = Save-ToClipboard $Value
         Write-Host $result.Err
+        if (-not $copied) {
+            throw "GitHub did not take $Name ($where), and the clipboard could not be used, so the new value is LOST. Roll or rotate that one again, then: gh $($arguments -join ' ')  (paste at the prompt). Nothing further was rotated."
+        }
         throw "GitHub did not take $Name ($where). The OLD value may already be dead. Set it now, by hand: gh $($arguments -join ' ')  (paste at the prompt). Nothing further was rotated."
     }
     Write-Host "  set $Name ($where)"
@@ -167,10 +177,11 @@ foreach ($target in $targets) {
 }
 
 foreach ($workflow in 'search-stack.yml', 'auth0-stack.yml') {
-    $runs = Invoke-Tool -Name 'gh' -Arguments @('run', 'list', '--repo', $Repo, '--workflow', $workflow, '--limit', '30', '--json', 'status', '--jq', '.[].status')
+    $runs = Invoke-Tool -Name 'gh' -Arguments @('run', 'list', '--repo', $Repo, '--workflow', $workflow, '--limit', '100', '--json', 'status,databaseId', '--jq', '.[] | select(.status != "completed") | "\(.databaseId) \(.status)"')
     if ($runs.ExitCode -ne 0) { throw "Cannot list the runs of $workflow. Nothing was rotated." }
-    if (($runs.Out -split '\r?\n') | Where-Object { $_ -in 'in_progress', 'queued', 'pending', 'requested' }) {
-        throw "A run of $workflow is under way. Wait for it to finish. Nothing was rotated."
+    # Any run not completed counts, including one waiting for an approval.
+    if ($runs.Out.Trim()) {
+        throw "Unfinished runs of $workflow (id status): $(($runs.Out.Trim() -split '\r?\n') -join '; '). Let them finish, or cancel or reject them. Nothing was rotated."
     }
 }
 
@@ -212,7 +223,9 @@ foreach ($target in $targets) {
             }
             $value = Get-RolledValue $result.Out
             if (-not $value) {
-                Save-ToClipboard $result.Out
+                if (-not (Save-ToClipboard $result.Out)) {
+                    throw "The token for $($target.Secret) was rolled, but cf's output was not understood and the clipboard could not be used, so the new value is LOST. Roll it again in the dashboard and run gh secret set for $($target.Secret) by hand."
+                }
                 throw "The token for $($target.Secret) was rolled, but cf's output was not understood. It is on the clipboard: take the value out of it and run gh secret set by hand."
             }
         }
