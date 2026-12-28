@@ -34,6 +34,8 @@ import { isSupervisedMcpPerson, markMcpDiscoveryRequest } from './mcpSupervisedS
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
+import { restrictedNetworks } from './restrictedNetworks';
+
 const MCP_PATH = '/mcp';
 const MCP_MAX_BODY_BYTES = 64 * 1024;
 /** A discovery_submit carries a note for each of many cards (Api#538); every other call keeps the smaller cap. */
@@ -150,6 +152,8 @@ const requireOpenApiAuth = async (c: any, next: () => Promise<void>) => {
 	await next();
 };
 
+// First in the chain: nothing else runs for a request it refuses.
+app.use('/*', restrictedNetworks)
 app.use('/*', cors(corsOptions))
 app.use('/docs', requireOpenApiAuth);
 app.use('/docs/*', requireOpenApiAuth);
