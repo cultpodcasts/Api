@@ -13,6 +13,8 @@ import {
 	D1SearchFetchError,
 	SEARCH_PRIMARY_MAX_ATTEMPTS,
 	SEARCH_PRIMARY_TIMEOUT_MS,
+	SEARCH_PRIMARY_LONG_TIMEOUT_MS,
+	SEARCH_BUSY_HEADER,
 	SearchD1Index,
 	SearchEngine,
 	SearchErrorClass,
@@ -335,6 +337,37 @@ describe("POST /search primary engine (SP-4.1)", () => {
 				})
 			})
 		]));
+	});
+
+	it("gives a long search longer than the search Worker holds it, and does not send it again on a timeout", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const d1 = d1Sequence(hungResponse());
+		let done = false;
+		const pending = Promise.resolve(postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }), {
+			body: { search: "one two three four five" }
+		})).then((resp) => ((done = true), resp));
+
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_TIMEOUT_MS * 2);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_LONG_TIMEOUT_MS);
+
+		expect((await pending).status).toBe(D1PrimaryGiveUpStatus.Timeout);
+		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not send a search that waited out its turn a second time", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const d1 = d1Fetcher({ error: { code: "ServiceUnavailable" } }, 503, { [SEARCH_BUSY_HEADER]: "1", "retry-after": "1" });
+
+		const resp = await postSearch(env({ searchPrimaryEngine: SearchEngine.D1, SEARCH: d1 }), {
+			body: { search: "one two three four five" }
+		});
+
+		// The search Worker's own answer reaches the client, with when to try again.
+		expect(resp.status).toBe(503);
+		expect(resp.headers.get("retry-after")).toBe("1");
+		expect(d1.fetch as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(1);
 	});
 
 	it("retries a D1 503 once and serves success, without calling Azure", async () => {

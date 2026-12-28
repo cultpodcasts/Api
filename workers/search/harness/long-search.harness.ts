@@ -106,4 +106,22 @@ describe("Api#525: cost of long searches", () => {
 		report(`one search ${(total / SEARCHES).toFixed(0)} ms; ${SEARCHES} searches ${total.toFixed(0)} ms of database time`);
 		expect(matched).toBeGreaterThan(0);
 	});
+
+	// What counts as "long" (long-search-gate.ts) is read off this table.
+	it("measures one search by its number of words", () => {
+		const { db, titles } = corpus();
+		for (const n of [1, 2, 3, 4, 5, 6, 8, 10, 12]) {
+			let ms = 0;
+			for (let i = 0; i < SEARCHES; i++) {
+				const text = `${titles[i * 13]} ${words(4)}`.split(" ").slice(0, n).join(" ");
+				const prepared = prepareSearch(websiteRequest(text));
+				for (const statement of [prepared.page, ...prepared.aggregates!]) {
+					const started = performance.now();
+					db.prepare(statement.sql).all(...(statement.binds as never[]));
+					ms += performance.now() - started;
+				}
+			}
+			report(`${n} words: ${(ms / SEARCHES).toFixed(0)} ms per search`);
+		}
+	}, 120_000);
 });

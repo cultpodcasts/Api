@@ -6,6 +6,8 @@ import {
 	D1SearchFetchError,
 	SEARCH_PRIMARY_MAX_ATTEMPTS,
 	SEARCH_PRIMARY_TIMEOUT_MS,
+	SEARCH_PRIMARY_LONG_TIMEOUT_MS,
+	mayBeLongSearch,
 	SearchEngine,
 	SearchErrorClass,
 	SearchRoute,
@@ -248,7 +250,8 @@ async function serveSearch(c: ActionContext, searchLog: searchLogCollector): Pro
 			requestId: searchLog.requestId
 		};
 		if (parseSearchPrimaryConfig(c.env).engine === SearchEngine.D1) {
-			return tryServeD1Primary(c, searchLog, requestBody, started);
+			// The inbound text, not the body rewritten for Azure.
+			return tryServeD1Primary(c, searchLog, requestBody, started, mayBeLongSearch(shadowQuery));
 		}
 		const azureStarted = Date.now();
 		let response: Response;
@@ -443,7 +446,8 @@ async function tryServeD1Primary(
 	c: ActionContext,
 	searchLog: searchLogCollector,
 	requestBody: string,
-	started: number
+	started: number,
+	long: boolean
 ): Promise<Response> {
 	const fetcher = d1SearchFetcher(c.env);
 	const url = searchShadowUrl(c.env.apihost);
@@ -453,7 +457,7 @@ async function tryServeD1Primary(
 			fetcher,
 			url,
 			requestBody,
-			timeoutMs: SEARCH_PRIMARY_TIMEOUT_MS,
+			timeoutMs: long ? SEARCH_PRIMARY_LONG_TIMEOUT_MS : SEARCH_PRIMARY_TIMEOUT_MS,
 			requestId: searchLog.requestId
 		});
 		// The log line describes the attempt that answered: clear an earlier attempt's hedge outcome.
@@ -462,7 +466,9 @@ async function tryServeD1Primary(
 			return serveSearchSuccess(c, searchLog, result.body, SearchEngine.D1, started);
 		}
 		lastFailure = result;
-		if (d1PrimaryIsRetriable(result) && attempt < SEARCH_PRIMARY_MAX_ATTEMPTS) {
+		// A long search that timed out is not sent again: it would join the queue a second time (Api #525).
+		const timedOutLong = long && result.error === D1SearchFetchError.Timeout;
+		if (d1PrimaryIsRetriable(result) && !timedOutLong && attempt < SEARCH_PRIMARY_MAX_ATTEMPTS) {
 			continue;
 		}
 		if (result.error === D1SearchFetchError.Status && !d1PrimaryIsRetriable(result)) {

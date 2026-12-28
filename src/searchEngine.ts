@@ -34,6 +34,25 @@ export type SearchPrimaryConfig = {
  */
 export const SEARCH_PRIMARY_TIMEOUT_MS = 3000;
 
+/**
+ * The search Worker limits how many long searches read at once and start in 10 s, holding the rest for up to 15 s
+ * (Api #525), so a
+ * long search gets longer than that, once.
+ */
+export const SEARCH_PRIMARY_LONG_TIMEOUT_MS = 20_000;
+/** Same number as `LONG_SEARCH_MIN_TERMS` in workers/search/src/long-search-gate.ts (pinned by a test). */
+export const SEARCH_LONG_MIN_WORDS = 3;
+/** Set by the search Worker on a long search that waited out its turn. */
+export const SEARCH_BUSY_HEADER = "x-search-busy";
+
+/**
+ * True for every search the search Worker may hold back: it counts words more generously (no stopwords removed,
+ * split at every operator), so it can only be long here and short there, never the reverse.
+ */
+export function mayBeLongSearch(query: string | undefined): boolean {
+	return (query ?? "").split(/[\s+|()"\-–—/]+/).filter(Boolean).length >= SEARCH_LONG_MIN_WORDS;
+}
+
 /** Initial attempt plus one retry for transient D1 primary failures. */
 export const SEARCH_PRIMARY_MAX_ATTEMPTS = 2;
 
@@ -53,6 +72,8 @@ export enum D1PrimaryGiveUpStatus {
  * and a bad body is not improved by sending the same request again.
  */
 export function d1PrimaryIsRetriable(result: D1SearchFetchFailure): boolean {
+	// It has already waited for its turn; sending it again would only queue it again.
+	if (result.busy) return false;
 	if (result.error === D1SearchFetchError.Timeout) return true;
 	if (result.error === D1SearchFetchError.RequestFailed) return true;
 	return result.error === D1SearchFetchError.Status
@@ -127,6 +148,8 @@ export type D1SearchFetchFailure = {
 	sessionConstraint?: string;
 	/** `x-search-hedge`: present when the search Worker hedged the read (RPP #1863). */
 	hedge?: string;
+	/** {@link SEARCH_BUSY_HEADER}: a long search that waited out its turn (Api #525). */
+	busy?: boolean;
 };
 
 export type D1SearchFetchResult = D1SearchFetchSuccess | D1SearchFetchFailure;
@@ -190,6 +213,7 @@ export async function fetchD1Search(args: {
 		return {
 			ok: false,
 			error: D1SearchFetchError.Status,
+			...(response.headers.has(SEARCH_BUSY_HEADER) ? { busy: true } : {}),
 			status: response.status,
 			latencyMs,
 			body: parsed,
