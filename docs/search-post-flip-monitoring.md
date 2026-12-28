@@ -5,7 +5,7 @@
 [RPP #1317](https://github.com/cultpodcasts/RedditPodcastPoster/issues/1317). Docs and queries only: this PR
 changes no Worker, config, binding or deploy, and nothing here has been run against production.
 
-**Status of the numbers.** Jon answered Q-B as option 3, both: availability is judged over a **rolling 7 days**, and the shadow sample rate goes from 0.1 to 0.3 (Api #408, before the re-soak clock starts). **DECIDED by Jon 17 Dec 2026 (Q11/Q12, option 1), two items only:** the post-flip availability limit is **0.1% unavailable over a rolling 7 days** (investigate beyond it), and the **hard rollback trigger** is a **sustained outage: more than 5% of searches unavailable for 15 minutes in a row, roll back immediately** (do not wait for the daily check). The dashboard and `src/searchShadowSoak.ts` still compute SLO 2 per day; the rolling-7-day cell and an alert for the 15-minute trigger are follow-ups: the rolling cell is not built, and the alert is defined in [Outage alert](#outage-alert-api-503) but is live only once its monitor is created and tested. He has **not** answered Q-D (rollback speed and mechanism beyond that trigger). Every other threshold, window,
+**Status of the numbers.** Jon answered Q-B as option 3, both: availability is judged over a **rolling 7 days**, and the shadow sample rate goes from 0.1 to 0.3 (Api #408, before the re-soak clock starts). **DECIDED by Jon 17 Dec 2026 (Q11/Q12, option 1), two items only:** the post-flip availability limit is **0.1% unavailable over a rolling 7 days** (investigate beyond it), and the **hard rollback trigger** is a **sustained outage: more than 5% of searches unavailable for 15 minutes in a row, roll back immediately** (do not wait for the daily check). The dashboard and `src/searchShadowSoak.ts` still compute SLO 2 per day; the rolling-7-day cell and an alert for the 15-minute trigger are follow-ups: the rolling cell is not built, and the alert is the monitor in [Outage alert](#outage-alert-api-503), created 28 Dec 2026. He has **not** answered Q-D (rollback speed and mechanism beyond that trigger). Every other threshold, window,
 checkpoint action and rollback trigger below remains a **PROPOSED** value with the **decision pending**. Jon's
 only agreed point that this doc relies on: a re-soak of at least 3 days on the new search Worker precedes the flip.
 
@@ -315,7 +315,7 @@ Why these figures (all PROPOSED):
 
 ## Rollback trigger (hard trigger DECIDED; the rest PROPOSED, decision pending, Q-D)
 
-**Hard rollback trigger, DECIDED by Jon 17 Dec 2026 (Q11/Q12 option 1):** more than 5% of searches unavailable for 15 minutes in a row means roll back immediately, without waiting for the daily check. The alert that detects it is the monitor in [Outage alert](#outage-alert-api-503). Until that monitor is created and its test notification has arrived, this is checked by hand from S6 and S7.
+**Hard rollback trigger, DECIDED by Jon 17 Dec 2026 (Q11/Q12 option 1):** more than 5% of searches unavailable for 15 minutes in a row means roll back immediately, without waiting for the daily check. The alert that detects it is the monitor **D1 search: visitor searches failing** ([Outage alert](#outage-alert-api-503)). It does not cover quiet hours; confirm with S6 and S7.
 
 Nothing else here triggers automatically and Jon decides. Proposed rollback consideration, measured from the flip
 (this is the RPP runbook draft's trigger list restated against the queries above, not a new list):
@@ -342,7 +342,7 @@ Notifies Jon when D1 search breaks the hard rollback trigger. It does not roll a
 
 **Data.** The api Worker writes one Analytics Engine data point per `/search` request to the dataset `Analytics`: `blob1` engine, `blob2` request hostname, `double1` 1 when the answer is HTTP 500 or above (else 0), `double2` HTTP status. "Unavailable" matches S7 over S6 (`engine = d1`, `searchStatus >= 500`). A request the platform kills before the Worker code finishes writes nothing. Preview Workers write to the same dataset under other hostnames, so the monitor filters on the production host.
 
-**Monitor** (Cloudflare dashboard, **Alerts** > **Monitors**, Beta). Custom SQL, Manual time range, threshold **value > 0.05**, execution interval 1 minute, destination Jon's email:
+**Monitor** **D1 search: visitor searches failing** (Cloudflare dashboard, **Alerts** > **Monitors**, Beta). Created and enabled 28 Dec 2026, emailing Jon; it cannot fire until D1 is primary. Custom SQL, Manual time range, threshold **value > 0.05**, execution interval 1 minute, destination Jon's email:
 
 ```sql
 SELECT SUM(double1) / COUNT(*) AS value
@@ -362,7 +362,7 @@ HAVING COUNT(*) >= 10
 - **Before rolling back,** check with S6 and S7 that searches are still failing.
 - **Minimum sample (accepted by Jon 26 Dec 2026, with the three-slice rule):** 10 searches in the 15 minutes (production averages about 11), and the three-slice rule means at least 3 failures. The 200-search rule above is for judging a rate and would not be met in 15 minutes.
 - **Gap:** in quiet hours (fewer than 10 searches in 15 minutes, or a slice with no searches) this monitor does not report an outage; the [test search](#test-search-for-quiet-hours-api-506) covers that.
-- **Not yet verified on this account:** that Monitors and an email destination are available on the plan, and that the editor accepts `sumIf` and `HAVING` on this dataset (it validates the query before saving).
+- **Checked 28 Dec 2026** (Api #503): the query runs without error, and email delivery was proven with a temporary monitor, since deleted.
 
 **Test notification** (works before the flip, breaks nothing): create a second monitor with the query below, threshold **value > 0**, same destination. It fires on ordinary Azure-served traffic. Check the email arrives, then delete it.
 
