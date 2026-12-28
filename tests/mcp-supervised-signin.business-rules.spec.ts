@@ -7,18 +7,25 @@ import { parseJwt } from "@cfworker/jwt";
 import worker from "../src/index";
 import { MCP_DISCOVERY_TOOLS } from "../src/mcpDiscoveryTools";
 import { MCP_READ_TOOLS } from "../src/mcpReadTools";
-import { isSupervisedDiscoveryRequest, markMcpDiscoveryRequest } from "../src/mcpSupervisedSignIn";
+import {
+	isSupervisedDiscoveryRequest,
+	isSupervisedEpisodeReadRequest,
+	markMcpDiscoveryRequest,
+	markMcpEpisodeReadRequest
+} from "../src/mcpSupervisedSignIn";
 import { MCP_WRITE_TOOLS } from "../src/mcpWriteTools";
 import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
 import { testEnv } from "./support/honoRoute";
 
-/** cultpodcasts/Api#547: a supervised curator's own MCP sign-in reaches the three discovery tools and nothing else. */
+/** cultpodcasts/Api#547, #569: a supervised curator's own MCP sign-in reaches the three discovery tools, the episode read and nothing else. */
 
 const API_AUD = "https://api.cultpodcasts.com/";
 const MCP_AUD = "https://api.cultpodcasts.com/mcp";
 const ID = "1a000000-0000-4000-8000-000000000001";
 const CARD = "2b000000-0000-4000-8000-000000000001";
 const DISCOVERY = ["discovery_room", "discovery_submissions", "discovery_submit"];
+const EPISODE_READ = "get_podcast_episode";
+const OFFERED = [EPISODE_READ, ...DISCOVERY];
 const EVERY_TOOL = [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS].map((t) => t.name);
 
 const person = (permissions: string[], aud = MCP_AUD) => ({ sub: "auth0|agent", azp: "connector", aud, permissions, scope: permissions.join(" ") });
@@ -88,17 +95,17 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("a supervised sign-in reaches the three discovery tools", () => {
+describe("a supervised sign-in reaches the three discovery tools and the episode read", () => {
 	beforeEach(() => signedIn(SUPERVISED));
 
-	it("is offered those three tools only", async () => {
+	it("is offered those four tools only", async () => {
 		const { status, body } = await mcp("tools/list");
 
 		expect(status).toBe(200);
-		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual(DISCOVERY);
+		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual(OFFERED);
 	});
 
-	it.each(EVERY_TOOL.filter((n) => !DISCOVERY.includes(n)))("cannot call %s", async (name) => {
+	it.each(EVERY_TOOL.filter((n) => !OFFERED.includes(n)))("cannot call %s", async (name) => {
 		const { body } = await tool(name, { id: ID });
 
 		expect(body.error.message).toBe(`Unknown tool: ${name}`);
@@ -119,6 +126,83 @@ describe("a supervised sign-in reaches the three discovery tools", () => {
 		expect(sent.every((s) => s.authorization === "Bearer token")).toBe(true);
 		expect(audited.flat()).toContain("auth0|agent");
 		expect(audited.flat()).toContain(name);
+	});
+});
+
+describe("that sign-in reads one episode from the search index (#569)", () => {
+	const EPISODE = { id: CARD, contentKind: "Episode", episodeTitle: "Title" };
+	let searched: string[];
+
+	function searchEnv(document: object = EPISODE) {
+		const SEARCH = {
+			fetch: async (url: string, init?: RequestInit) => {
+				searched.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
+				return new Response(JSON.stringify(document), { status: 200 });
+			}
+		} as unknown as Fetcher;
+		return { ...env(), SEARCH };
+	}
+
+	const read = async (document?: object) => {
+		const response = await worker.fetch(request("POST", "/mcp", {
+			jsonrpc: "2.0", id: 1, method: "tools/call",
+			params: { name: EPISODE_READ, arguments: { podcast: "A Show", episodeId: CARD } }
+		}), searchEnv(document));
+		return (await response.json()) as any;
+	};
+
+	beforeEach(() => {
+		searched = [];
+		signedIn(SUPERVISED);
+	});
+
+	it("answers the search document, records the call and calls no backend", async () => {
+		const body = await read();
+
+		expect(body.result.isError).toBeFalsy();
+		expect(JSON.stringify(body.result)).toContain("Title");
+		expect(searched).toEqual([`GET /docs/${CARD}?series=A%20Show`]);
+		expect(sent).toEqual([]);
+		expect(audited.flat()).toContain(EPISODE_READ);
+		expect(audited.flat()).toContain("auth0|agent");
+	});
+
+	it.each(["Film", "NewsReport", "TvShowEpisode"])("answers nothing for a %s id", async (contentKind) => {
+		const body = await read({ id: CARD, contentKind, episodeTitle: "Other" });
+
+		expect(body.result.isError).toBe(true);
+		expect(JSON.stringify(body.result)).not.toContain("Other");
+	});
+
+	it.each([
+		`/search/docs/${CARD}`,
+		`/search/docs/${CARD}?series=A%20Show`,
+		"/search/docs",
+		"/search/counts",
+		`/search/lookup/episode/spotify/${ID}`
+	])("is refused GET %s from outside", async (path) => {
+		const response = await worker.fetch(request("GET", path), searchEnv());
+
+		expect(response.ok).toBe(false);
+		expect(searched).toEqual([]);
+	});
+
+	it("counts only the tool's own GET of one document", () => {
+		const get = (path: string, method = "GET") => request(method, path);
+		expect(isSupervisedEpisodeReadRequest(get(`/search/docs/${CARD}`), `/search/docs/${CARD}`)).toBe(false);
+		expect(isSupervisedEpisodeReadRequest(markMcpEpisodeReadRequest(get(`/search/docs/${CARD}`)), `/search/docs/${CARD}`)).toBe(true);
+		for (const [method, path] of [["POST", `/search/docs/${CARD}`], ["GET", "/search/docs"], ["GET", `/search/docs/${CARD}/x`], ["GET", `/episode/${ID}`]]) {
+			expect(isSupervisedEpisodeReadRequest(markMcpEpisodeReadRequest(get(path, method)), path)).toBe(false);
+		}
+	});
+
+	it("is not admitted without curate:supervised", async () => {
+		signedIn(person(["use:mcp", "curate"]));
+
+		const response = await worker.fetch(request("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: EPISODE_READ, arguments: {} } }), searchEnv());
+
+		expect(response.status).toBe(403);
+		expect(searched).toEqual([]);
 	});
 });
 

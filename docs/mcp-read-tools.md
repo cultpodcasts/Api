@@ -148,7 +148,7 @@ For supervised curators: the token must carry `curate` and `curate:supervised`. 
 of caller:
 
 - **A supervised curator's own sign-in** (Api#547): an MCP-audience token with `use:mcp`, `curate` and
-  `curate:supervised`, and **no** `admin`. It reaches these three tools and nothing else
+  `curate:supervised`, and **no** `admin`. It reaches these three tools, `get_podcast_episode` (Api#569) and nothing else
   ([mcp-connector-signin.md](mcp-connector-signin.md#supervised-curator-sign-in-api547)).
 - **An M2M client** holding `read:mcp` as well (to use `/mcp`).
 

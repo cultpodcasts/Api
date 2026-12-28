@@ -1,6 +1,7 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { mcpReadRefusal } from "./mcpReadAccess";
+import { isSupervisedEpisodeReadRequest, isSupervisedMcpPerson } from "./mcpSupervisedSignIn";
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from "./mcpRateLimit";
 
 /**
@@ -11,9 +12,9 @@ import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSA
  */
 
 /** The MCP read routes' gate: who may read, then the read rate limit. */
-export async function mcpReadRouteRefusal(c: Auth0ActionContext): Promise<Response | null> {
+export async function mcpReadRouteRefusal(c: Auth0ActionContext, admitted = false): Promise<Response | null> {
 	const payload: Auth0JwtPayload | null = c.var.auth0("payload");
-	const refusal = mcpReadRefusal(payload);
+	const refusal = admitted ? null : mcpReadRefusal(payload);
 	if (refusal) {
 		return c.json({ error: refusal.message }, refusal.status);
 	}
@@ -23,8 +24,8 @@ export async function mcpReadRouteRefusal(c: Auth0ActionContext): Promise<Respon
 	return null;
 }
 
-export async function searchLookupRefusal(c: Auth0ActionContext): Promise<Response | null> {
-	const refused = await mcpReadRouteRefusal(c);
+export async function searchLookupRefusal(c: Auth0ActionContext, admitted = false): Promise<Response | null> {
+	const refused = await mcpReadRouteRefusal(c, admitted);
 	if (refused) return refused;
 	if (!c.env.SEARCH) {
 		return c.json({ error: { code: "ServiceUnavailable", message: "Search is temporarily unavailable." } }, 503);
@@ -70,7 +71,9 @@ export async function searchQueryCounts(c: Auth0ActionContext): Promise<Response
 }
 
 export async function searchDocById(c: Auth0ActionContext): Promise<Response> {
-	const refused = await searchLookupRefusal(c);
+	// A supervised curator's sign-in is admitted here only for its episode read tool's own call (Api#569).
+	const supervisedRead = isSupervisedEpisodeReadRequest(c.req.raw, c.req.path) && isSupervisedMcpPerson(c.var.auth0("payload"));
+	const refused = await searchLookupRefusal(c, supervisedRead);
 	if (refused) return refused;
 	const id = c.req.param("id") ?? "";
 	const series = new URL(c.req.url).searchParams.get("series");
