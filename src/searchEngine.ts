@@ -35,12 +35,13 @@ export type SearchPrimaryConfig = {
 export const SEARCH_PRIMARY_TIMEOUT_MS = 3000;
 
 /**
- * The search Worker lets only a few long searches read at once and holds the rest for up to 15 s (Api #525), so a
+ * The search Worker limits how many long searches read at once and start in 10 s, holding the rest for up to 15 s
+ * (Api #525), so a
  * long search gets longer than that, once.
  */
 export const SEARCH_PRIMARY_LONG_TIMEOUT_MS = 20_000;
 /** Same number as `LONG_SEARCH_MIN_TERMS` in workers/search/src/long-search-gate.ts (pinned by a test). */
-export const SEARCH_LONG_MIN_WORDS = 5;
+export const SEARCH_LONG_MIN_WORDS = 4;
 /** Set by the search Worker on a long search that waited out its turn. */
 export const SEARCH_BUSY_HEADER = "x-search-busy";
 

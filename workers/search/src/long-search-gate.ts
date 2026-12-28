@@ -11,14 +11,21 @@ import { toMatch, type SearchMode } from "./query";
  */
 
 /**
- * From this many searched words (stopwords are not counted) a search is long. Over 30,000 synthetic documents one
- * word cost about 90 ms, two or three 170 ms, five 280 ms and twelve 410 ms (harness/long-search.harness.ts).
- * Five leaves the usual name or topic search unlimited. The api Worker keeps the same number (searchEngine.ts).
+ * From this many searched words (stopwords are not counted) a search is long. Four, because on real D1 with 90,000
+ * synthetic documents seven 4-word searches at once all failed (Api #525). One to three words are not limited.
+ * The api Worker keeps the same number (searchEngine.ts).
  */
-export const LONG_SEARCH_MIN_TERMS = 5;
+export const LONG_SEARCH_MIN_TERMS = 4;
 /** Long searches that may read at once. A short search then queues behind at most this many of them. */
 export const LONG_SEARCH_CONCURRENCY = 2;
 export const LONG_SEARCH_MAX_WAIT_MS = 15_000;
+/**
+ * Long searches that may start in any {@link LONG_SEARCH_WINDOW_MS} (Jon, 28 Dec 2026: "Cap starts"). D1 refuses
+ * work past a budget of its time per 10 s however it is spaced: on the preview database seven long searches one after
+ * another got five answers. Four leaves room for the short searches that are not counted.
+ */
+export const LONG_SEARCH_STARTS_PER_WINDOW = 4;
+export const LONG_SEARCH_WINDOW_MS = 10_000;
 /** A slot that is never given back (its request was cancelled) is taken back after this. */
 export const LONG_SEARCH_LEASE_MS = 10_000;
 /** On the 503 of a search that waited out its turn, so the api Worker does not send it again. */
@@ -40,6 +47,9 @@ export function isLongSearch(search: string | undefined, searchMode: string | un
 export class LongSearchGate {
 	private readonly held = new Map<string, ReturnType<typeof setTimeout>>();
 	private readonly waiting: (() => void)[] = [];
+	/** When the searches of the last window started, oldest first. */
+	private starts: number[] = [];
+	private windowTimer: ReturnType<typeof setTimeout> | undefined;
 
 	async fetch(request: Request): Promise<Response> {
 		const url = new URL(request.url);
@@ -53,12 +63,29 @@ export class LongSearchGate {
 
 	private grant(): string {
 		const lease = crypto.randomUUID();
+		this.starts.push(Date.now());
 		this.held.set(lease, setTimeout(() => this.release(lease), LONG_SEARCH_LEASE_MS));
 		return lease;
 	}
 
+	/** Lets the waiting searches in, oldest first, as far as both limits allow. */
+	private admit(): void {
+		while (this.waiting.length && this.held.size < LONG_SEARCH_CONCURRENCY) {
+			const now = Date.now();
+			this.starts = this.starts.filter((at) => now - at < LONG_SEARCH_WINDOW_MS);
+			if (this.starts.length >= LONG_SEARCH_STARTS_PER_WINDOW) {
+				// Come back when the oldest start leaves the window.
+				this.windowTimer ??= setTimeout(() => {
+					this.windowTimer = undefined;
+					this.admit();
+				}, this.starts[0] + LONG_SEARCH_WINDOW_MS - now);
+				return;
+			}
+			this.waiting.shift()!();
+		}
+	}
+
 	private acquire(): Promise<string | null> {
-		if (this.held.size < LONG_SEARCH_CONCURRENCY) return Promise.resolve(this.grant());
 		return new Promise((resolve) => {
 			const turn = () => {
 				clearTimeout(giveUp);
@@ -69,6 +96,7 @@ export class LongSearchGate {
 				resolve(null);
 			}, LONG_SEARCH_MAX_WAIT_MS);
 			this.waiting.push(turn);
+			this.admit();
 		});
 	}
 
@@ -77,7 +105,7 @@ export class LongSearchGate {
 		if (expiry === undefined) return;
 		clearTimeout(expiry);
 		this.held.delete(lease);
-		this.waiting.shift()?.();
+		this.admit();
 	}
 }
 

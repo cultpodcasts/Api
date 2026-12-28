@@ -5,6 +5,8 @@ import {
 	LONG_SEARCH_LEASE_MS,
 	LONG_SEARCH_MAX_WAIT_MS,
 	LONG_SEARCH_MIN_TERMS,
+	LONG_SEARCH_STARTS_PER_WINDOW,
+	LONG_SEARCH_WINDOW_MS,
 	LongSearchGate,
 	SEARCH_BUSY_HEADER,
 	takeLongSearchSlot
@@ -41,8 +43,8 @@ afterEach(() => {
 
 describe("which searches are long", () => {
 	it.each([
-		["one two three four", false],
-		["one two three four five", true],
+		["one two three", false],
+		["one two three four", true],
 		["the life of the leader in a camp", false],
 		["", false]
 	])("%j: %s", (text, long) => {
@@ -98,6 +100,51 @@ describe("the shared gate", () => {
 
 		const results = await Promise.all(queued);
 		expect(results.filter((slot) => slot.busy)).toHaveLength(LONG_SEARCH_CONCURRENCY);
+	});
+
+	/** Takes and at once gives back a slot, recording when each got in. */
+	const run = (ns: DurableObjectNamespace, count: number) => {
+		const began = Date.now();
+		const inAt: (number | "busy")[] = [];
+		for (let i = 0; i < count; i++) {
+			void takeLongSearchSlot(ns, String(i)).then(async (slot) => {
+				inAt[i] = slot.busy ? "busy" : Date.now() - began;
+				await slot.release();
+			});
+		}
+		return inAt;
+	};
+
+	it("starts only so many in any window, however quickly each finishes, and the rest when the window moves", async () => {
+		const { ns } = namespace();
+		const inAt = run(ns, LONG_SEARCH_STARTS_PER_WINDOW + 3);
+
+		await vi.advanceTimersByTimeAsync(LONG_SEARCH_WINDOW_MS - 1);
+		expect(inAt.filter((at) => at !== undefined)).toEqual(Array(LONG_SEARCH_STARTS_PER_WINDOW).fill(0));
+		await vi.advanceTimersByTimeAsync(1);
+
+		expect(inAt.slice(LONG_SEARCH_STARTS_PER_WINDOW)).toEqual(Array(3).fill(LONG_SEARCH_WINDOW_MS));
+	});
+
+	it("counts the starts of any 10 seconds, not of fixed blocks", async () => {
+		const { ns } = namespace();
+		await vi.advanceTimersByTimeAsync(7_000);
+		run(ns, LONG_SEARCH_STARTS_PER_WINDOW);
+		await vi.advanceTimersByTimeAsync(5_000);
+
+		const later = run(ns, 1);
+		await vi.advanceTimersByTimeAsync(LONG_SEARCH_WINDOW_MS);
+
+		expect(later).toEqual([LONG_SEARCH_WINDOW_MS - 5_000]);
+	});
+
+	it("answers busy to the searches no window reaches within the longest wait", async () => {
+		const { ns } = namespace();
+		const inAt = run(ns, LONG_SEARCH_STARTS_PER_WINDOW * 2 + 2);
+
+		await vi.advanceTimersByTimeAsync(LONG_SEARCH_MAX_WAIT_MS);
+
+		expect(inAt.slice(LONG_SEARCH_STARTS_PER_WINDOW * 2)).toEqual(["busy", "busy"]);
 	});
 
 	it("takes back a slot that was never given back", async () => {
