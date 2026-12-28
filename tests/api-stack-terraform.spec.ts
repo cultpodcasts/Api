@@ -35,11 +35,18 @@ describe("API Terraform stack: the MCP audit database (#559)", () => {
 		expect(workflow).not.toMatch(/-destroy|terraform[^\n]* destroy/);
 		const apply = job("apply");
 		expect(apply).toContain("if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'");
-		expect(apply).toContain("environment: cloudflare-production");
+		expect(apply).toContain("environment: cloudflare-api-production");
+		expect(apply).toContain("secrets.TF_API_APPLY_CLOUDFLARE_API_TOKEN");
 		expect(apply).toContain("needs: [validate, plan, approval_gate]");
 		expect(apply.indexOf("plan-guard.mjs")).toBeGreaterThan(-1);
 		expect(apply.indexOf("plan-guard.mjs")).toBeLessThan(apply.indexOf('"$TF_DIR" apply'));
 		expect(job("approval_gate")).toContain("required_reviewers");
+		expect(job("approval_gate")).toContain("environments/cloudflare-api-production");
+	});
+
+	it("shares no apply environment or apply token with the search stacks", () => {
+		expect(workflow).not.toMatch(/TF_APPLY_CLOUDFLARE_API_TOKEN|TF_PREVIEW_CLOUDFLARE_API_TOKEN|environment:\s*cloudflare-(production|preview)\b/);
+		expect(read(".github/workflows/search-stack.yml")).not.toMatch(/TF_API_APPLY|cloudflare-api-production/);
 	});
 
 	it("stays outside the search stack, so it never runs or blocks a search deploy", () => {

@@ -2,7 +2,7 @@
 #
 #   PR (same-repo)   production plan + guard with the read token. Never applies.
 #   push to main     nothing: this workflow has no push trigger.
-#   manual on main   plan + guard, then behind the cloudflare-production approval: re-plan + guard + apply.
+#   manual on main   plan + guard, then behind the cloudflare-api-production approval: re-plan + guard + apply.
 #                    allow_d1_create lets the guard CREATE a D1 database (first apply, or a deliberate rebuild).
 #
 # There is no destroy path.
@@ -123,15 +123,20 @@ jobs:
       contents: read
       actions: read
     steps:
-      - name: cloudflare-production must require approval
+      - name: cloudflare-api-production must require approval (and hold the only copy of the apply token)
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          TOKEN_OUTSIDE_ENVIRONMENT: ${{ secrets.TF_API_APPLY_CLOUDFLARE_API_TOKEN }}
         run: |
-          reviewers=$(gh api "repos/$REPO/environments/cloudflare-production" \
+          if [ -n "$TOKEN_OUTSIDE_ENVIRONMENT" ]; then
+            echo "::error title=API stack::TF_API_APPLY_CLOUDFLARE_API_TOKEN is visible outside the cloudflare-api-production environment. Delete the repo/org secret and create it on that environment only."
+            exit 1
+          fi
+          reviewers=$(gh api "repos/$REPO/environments/cloudflare-api-production" \
             --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)
           if [ "${reviewers:-0}" -lt 1 ]; then
-            echo "::error title=API stack::Environment cloudflare-production is missing or has no required reviewers."
+            echo "::error title=API stack::Environment cloudflare-api-production is missing or has no required reviewers."
             exit 1
           fi
 
@@ -140,18 +145,18 @@ jobs:
     needs: [validate, plan, approval_gate]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: cloudflare-production
+    environment: cloudflare-api-production
     concurrency:
       group: api-stack-production
       cancel-in-progress: false
     env:
       TF_TOKEN_app_terraform_io: ${{ secrets.TF_TOKEN_APP_TERRAFORM_IO }}
-      TF_VAR_cloudflare_api_token: ${{ secrets.TF_APPLY_CLOUDFLARE_API_TOKEN }}
+      TF_VAR_cloudflare_api_token: ${{ secrets.TF_API_APPLY_CLOUDFLARE_API_TOKEN }}
     steps:
       - name: Apply token present in the environment
         run: |
           if [ -z "$TF_VAR_cloudflare_api_token" ]; then
-            echo "::error title=API stack::TF_APPLY_CLOUDFLARE_API_TOKEN is not set as an environment secret on cloudflare-production."
+            echo "::error title=API stack::TF_API_APPLY_CLOUDFLARE_API_TOKEN is not set as an environment secret on cloudflare-api-production."
             exit 1
           fi
 
