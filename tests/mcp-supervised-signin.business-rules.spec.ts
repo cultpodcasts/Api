@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
+vi.mock("@cfworker/jwt", () => ({ parseJwt: vi.fn() }));
+
+import { parseJwt } from "@cfworker/jwt";
+import worker from "../src/index";
+import { MCP_DISCOVERY_TOOLS } from "../src/mcpDiscoveryTools";
+import { MCP_READ_TOOLS } from "../src/mcpReadTools";
+import { isSupervisedDiscoveryRequest, markMcpDiscoveryRequest } from "../src/mcpSupervisedSignIn";
+import { MCP_WRITE_TOOLS } from "../src/mcpWriteTools";
+import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
+import { testEnv } from "./support/honoRoute";
+
+/** cultpodcasts/Api#547: a supervised curator's own MCP sign-in reaches the three discovery tools and nothing else. */
+
+const API_AUD = "https://api.cultpodcasts.com/";
+const MCP_AUD = "https://api.cultpodcasts.com/mcp";
+const ID = "1a000000-0000-4000-8000-000000000001";
+const CARD = "2b000000-0000-4000-8000-000000000001";
+const DISCOVERY = ["discovery_room", "discovery_submissions", "discovery_submit"];
+const EVERY_TOOL = [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS].map((t) => t.name);
+
+const person = (permissions: string[], aud = MCP_AUD) => ({ sub: "auth0|agent", azp: "connector", aud, permissions, scope: permissions.join(" ") });
+const SUPERVISED = person(["use:mcp", "curate", "curate:supervised"]);
+
+const submit = { reportIds: [ID], resultIds: [CARD], idempotencyKey: "run-1" };
+
+type Sent = { path: string; method: string; authorization: string | null };
+let sent: Sent[];
+let audited: unknown[][];
+
+/** As the real check does: a token is valid only for its own audience. */
+function signedIn(payload: { aud: string }) {
+	vi.mocked(parseJwt).mockImplementation(async (_token, _issuer, audience) =>
+		(payload.aud === audience ? { valid: true, payload } : { valid: false }) as never);
+}
+
+function env() {
+	const db = {
+		prepare: () => ({
+			bind: (...values: unknown[]) => ({
+				run: async () => {
+					audited.push(values);
+					return { meta: { changes: 1 } };
+				}
+			})
+		})
+	} as unknown as D1Database;
+	const durable = { idFromName: () => "room", get: () => ({ fetch: async () => new Response("{}") }) };
+	return testEnv({ auth0Audience: API_AUD, mcpAuditDB: db, DISCOVERY_CURATION_DURABLE_OBJECT: durable as never });
+}
+
+function request(method: string, path: string, body?: unknown, token = true) {
+	return new Request(`https://api.test${path}`, {
+		method,
+		headers: { "content-type": "application/json", ...(token ? { Authorization: "Bearer token" } : {}) },
+		body: method === "GET" || method === "HEAD" ? undefined : JSON.stringify(body ?? {})
+	});
+}
+
+async function mcp(method: string, params?: unknown) {
+	const response = await worker.fetch(request("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params }), env());
+	return { status: response.status, body: (await response.json()) as any };
+}
+
+const tool = (name: string, args: unknown = {}) => mcp("tools/call", { name, arguments: args });
+
+beforeEach(() => {
+	sent = [];
+	audited = [];
+	vi.mocked(parseJwt).mockReset();
+	vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+		const { pathname } = new URL(String(url));
+		sent.push({ path: pathname, method: init?.method ?? "GET", authorization: new Headers(init?.headers).get("Authorization") });
+		const post = init?.method === "POST";
+		return new Response(JSON.stringify(post ? { submissionId: ID } : { ids: [ID], results: [], submissions: [], reports: [] }), {
+			status: post ? 202 : 200
+		});
+	}));
+	vi.spyOn(console, "log").mockImplementation(() => {});
+	vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+describe("a supervised sign-in reaches the three discovery tools", () => {
+	beforeEach(() => signedIn(SUPERVISED));
+
+	it("is offered those three tools only", async () => {
+		const { status, body } = await mcp("tools/list");
+
+		expect(status).toBe(200);
+		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual(DISCOVERY);
+	});
+
+	it.each(EVERY_TOOL.filter((n) => !DISCOVERY.includes(n)))("cannot call %s", async (name) => {
+		const { body } = await tool(name, { id: ID });
+
+		expect(body.error.message).toBe(`Unknown tool: ${name}`);
+		expect(sent).toEqual([]);
+		expect(audited).toEqual([]);
+	});
+
+	it.each([
+		["discovery_room", {}, ["GET /discovery-curation"]],
+		["discovery_submissions", {}, ["GET /discovery-submissions"]],
+		["discovery_submissions", { id: ID }, [`GET /discovery-submissions/${ID}`]],
+		["discovery_submit", submit, ["POST /discovery-curation"]]
+	])("runs %s %j, sending Azure its own token for that call alone, and records it", async (name, args, calls) => {
+		const { body } = await tool(name, args);
+
+		expect(body.result.isError).toBeFalsy();
+		expect(sent.map((s) => `${s.method} ${s.path.replace(/^\/api/, "").replace("DiscoveryCuration", "discovery-curation").replace("DiscoverySubmissions", "discovery-submissions")}`)).toEqual(calls);
+		expect(sent.every((s) => s.authorization === "Bearer token")).toBe(true);
+		expect(audited.flat()).toContain("auth0|agent");
+		expect(audited.flat()).toContain(name);
+	});
+});
+
+describe("that sign-in reaches no other route", () => {
+	type Route = { method: string; path: string; requiresAuth: boolean };
+	const routes: Route[] = [];
+	const recorder = new Proxy({}, {
+		get: (_target, method: string) => (path: string, route: { requiresAuth?: boolean }) =>
+			void routes.push({ method: method.toUpperCase(), path: path.replace(":action", "start").replace(/:\w+/g, ID), requiresAuth: route?.requiresAuth === true })
+	});
+	registerOpenApiRoutes(recorder as never);
+	const guarded = routes.filter((r) => r.requiresAuth && r.method !== "OPTIONS");
+
+	it("covers the Worker's signed-in routes, the discovery ones among them", () => {
+		expect(guarded.length).toBeGreaterThan(80);
+		for (const path of ["/discovery-curation", "/discovery-curation/session", "/discovery-submissions", `/discovery-submissions/${ID}`]) {
+			expect(guarded.map((r) => r.path)).toContain(path);
+		}
+	});
+
+	it.each([...guarded, { method: "GET", path: "/docs" }, { method: "GET", path: "/openapi.json" }])(
+		"$method $path gives it nothing when called directly",
+		async ({ method, path }) => {
+			signedIn(SUPERVISED);
+
+			const response = await worker.fetch(request(method, path), env());
+			const toAzure = sent.length;
+			const anonymous = await worker.fetch(request(method, path, undefined, false), env());
+
+			// Refused, or (the public URL submit and the docs sign-in redirect) exactly what no token gets.
+			expect([401, 403, anonymous.status]).toContain(response.status);
+			expect(response.ok).toBe(false);
+			expect(toAzure).toBe(0);
+		}
+	);
+
+	it("cannot attach a submitted URL to anything", async () => {
+		signedIn(SUPERVISED);
+
+		const response = await worker.fetch(request("POST", "/submit", { url: "https://example.com/x", podcastId: ID }), env());
+
+		expect(response.status).toBe(401);
+		expect(sent).toEqual([]);
+	});
+
+	it("is refused with 401 on the discovery routes themselves", async () => {
+		signedIn(SUPERVISED);
+
+		for (const [method, path] of [["GET", "/discovery-curation"], ["POST", "/discovery-curation"], ["GET", "/discovery-curation/session"], ["GET", "/discovery-submissions"]]) {
+			expect((await worker.fetch(request(method, path), env())).status).toBe(401);
+		}
+		expect(sent).toEqual([]);
+	});
+
+	it("only the tools' own calls count, not the same call from outside", () => {
+		const call = (method: string, path: string) => request(method, path);
+		expect(isSupervisedDiscoveryRequest(call("POST", "/discovery-curation"), "/discovery-curation")).toBe(false);
+		expect(isSupervisedDiscoveryRequest(markMcpDiscoveryRequest(call("POST", "/discovery-curation")), "/discovery-curation")).toBe(true);
+		for (const [method, path] of [
+			["POST", "/discovery-curation/session/vote"],
+			["POST", `/discovery-submissions/${ID}/apply`],
+			["PUT", `/discovery-submissions/${ID}`],
+			["DELETE", "/discovery-curation"],
+			["GET", "/discovery-curation/holds"]
+		]) {
+			expect(isSupervisedDiscoveryRequest(markMcpDiscoveryRequest(call(method, path)), path)).toBe(false);
+		}
+	});
+});
+
+describe("who counts as a supervised sign-in", () => {
+	it.each([
+		["without use:mcp", person(["curate", "curate:supervised"])],
+		["without curate", person(["use:mcp", "curate:supervised"])],
+		["a plain curator", person(["use:mcp", "curate"])],
+		["on an ordinary Api token", person(["use:mcp", "curate", "curate:supervised"], API_AUD)],
+		["with permissions only in scope", { ...person([]), permissions: undefined, scope: "use:mcp curate curate:supervised" } as never]
+	])("refuses /mcp %s", async (_case, payload) => {
+		signedIn(payload);
+
+		const { status } = await mcp("tools/list");
+
+		expect(status).toBe(403);
+	});
+
+	it("leaves an admin sign-in as before, even one that is also supervised: every tool listed, the discovery ones refused", async () => {
+		signedIn(person(["use:mcp", "admin", "curate", "curate:supervised"]));
+
+		const listed = await mcp("tools/list");
+		const room = await tool("discovery_room");
+
+		expect(listed.body.result.tools.map((t: { name: string }) => t.name)).toEqual(EVERY_TOOL);
+		expect(room.body.result.isError).toBe(true);
+		expect(sent).toEqual([]);
+	});
+});

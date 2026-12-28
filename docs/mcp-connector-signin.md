@@ -182,3 +182,79 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
   `/.well-known/openid-configuration` `issuer` (pinned by a test).
 - The earlier open item "metadata `resource`" is resolved: `resource` is now the MCP URI (`<origin>/mcp`), matching RFC 9728
   s3.3 for the path-suffixed document and the URL a user enters in Claude. The bare well-known path serves the same document.
+
+## Supervised curator sign-in (Api#547)
+
+A supervised curator signs in as a person, **without** `admin`, and gets the three
+[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538) only. Backend: RedditPodcastPoster#2224, which
+**deploys first**.
+
+- `/mcp` lets in an MCP-audience token with `use:mcp`, `curate` and `curate:supervised` and no `admin`. It lists and
+  runs only the three tools; any other name is "Unknown tool".
+- The discovery routes take that token only for the calls those tools make inside the Worker, with no permission beyond
+  `curate` and `curate:supervised`. Sent from outside, it is refused there like everywhere else.
+- Tests: `tests/mcp-supervised-signin.business-rules.spec.ts`.
+
+### Auth0 setup (Jon; per tenant)
+
+The permissions, the user grant and the callback list of the connector are managed by Terraform
+(`infra/terraform/modules/auth0-mcp-read`), and the next apply undoes a dashboard edit to the grant or the callbacks.
+So make the change there, in a PR of its own: **opening one applies it to the staging tenant**, and production applies
+on approval.
+
+```hcl
+resource "auth0_resource_server_scope" "mcp_curate" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = "curate"
+  description                = "Supervised curation on MCP (Api#547)"
+  depends_on                 = [auth0_resource_server_scope.mcp_admin]
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_resource_server_scope" "mcp_curate_supervised" {
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  scope                      = "curate:supervised"
+  description                = "Submissions are held for a supervisor (Api#547)"
+  depends_on                 = [auth0_resource_server_scope.mcp_curate]
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_role" "mcp_supervised_curator" {
+  name        = "MCP Supervised Curator"
+  description = "use:mcp, curate, curate:supervised on the MCP API (Api#547). Never with admin."
+  lifecycle { prevent_destroy = true }
+}
+
+resource "auth0_role_permission" "mcp_supervised_curator" {
+  for_each = toset([
+    auth0_resource_server_scope.mcp_use_mcp.scope,
+    auth0_resource_server_scope.mcp_curate.scope,
+    auth0_resource_server_scope.mcp_curate_supervised.scope,
+  ])
+  role_id                    = auth0_role.mcp_supervised_curator.id
+  resource_server_identifier = auth0_resource_server.mcp.identifier
+  permission                 = each.value
+  lifecycle { prevent_destroy = true }
+}
+```
+
+and change:
+
+- `auth0_client_grant.mcp_connector`: add `auth0_resource_server_scope.mcp_curate.scope` and
+  `auth0_resource_server_scope.mcp_curate_supervised.scope` to `scopes`.
+- `var.mcp_connector_callbacks`: add the Grok agent's exact redirect URL. It is shown only on its first connect
+  attempt (Auth0 reports the mismatch with the URL).
+
+The HCL is not applied or planned: treat it as a draft. A test on `api-preview` needs the same two permissions on the
+preview-host MCP API and in its role.
+
+Then, by hand:
+
+1. Give the agent's account the role **MCP Supervised Curator**. It must **not** hold **MCP Connector** (that carries
+   `admin`) or any admin role.
+2. In the agent: URL `https://api.cultpodcasts.com/mcp`, the `mcp-connector` client id, no secret, scopes
+   `use:mcp curate curate:supervised offline_access`. The published metadata still suggests `use:mcp admin`, so the
+   scopes must be set in the agent; whether Grok allows that is **UNVERIFIED**.
+3. Sign in as the agent's account, again about monthly.
+
+The agent shares the connector client, so it shares that client's `/mcp` rate limit.
