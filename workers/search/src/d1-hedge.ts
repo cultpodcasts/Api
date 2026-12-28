@@ -44,7 +44,9 @@ export enum HedgeOutcome {
 export enum HedgeSkip {
 	Budget = "budget",
 	Overload = "overload",
-	CallerAborted = "caller_aborted"
+	CallerAborted = "caller_aborted",
+	/** A second read of a long search would run outside the shared limit (Api #525). */
+	LongSearch = "long_search"
 }
 
 /** Token bucket in tenths of a hedge, so the arithmetic is exact. */

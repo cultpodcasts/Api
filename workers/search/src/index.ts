@@ -4,6 +4,7 @@ import { adminRebuild, rebuildAction } from "./admin-rebuild";
 import { requestIdFromRequest, SearchWorkerRoute } from "./d1-session";
 import { docsSearch, DOCS_SEARCH_PATH } from "./docs-search";
 import type { SearchEnv } from "./env";
+import { LongSearchGate } from "./long-search-gate";
 import { SearchWorkerErrorClass, workerErrorResponse } from "./errors";
 import { health } from "./health";
 import { queryCounts, queryDocs, QUERY_COUNTS_PATH, QUERY_DOCS_PATH } from "./query-docs";
@@ -26,8 +27,10 @@ import { docById, DOC_BY_ID_PATH, lookupEpisodeByService, LOOKUP_EPISODE_PATH } 
  * `GET /query/docs` and `GET /query/counts` back the `search_docs` and `get_counts` MCP tools
  * (cultpodcasts/Api#442, `query-docs.ts`).
  *
- * The entry module exports only the handler: workerd rejects any other named export.
+ * The entry module exports only the handler and its Durable Object class: workerd rejects any other named export.
  */
+
+export { LongSearchGate };
 
 export default {
 	async fetch(request: Request, env: SearchEnv): Promise<Response> {
