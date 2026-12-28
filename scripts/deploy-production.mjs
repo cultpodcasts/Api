@@ -1,15 +1,33 @@
 // Deploy command for the production `api` Workers Builds project (cultpodcasts/Api#490):
-// apply pending `migrations/` to the cultpodcasts-api D1 database, then deploy the Worker.
+// apply pending `migrations/` to the cultpodcasts-api D1 database (and `migrations-mcp-audit/` to the MCP audit
+// database once wrangler.jsonc binds it as mcpAuditDB), then deploy the Worker.
 //
 // api-preview binds the same database, so this refuses (nothing applied, nothing deployed)
 // anywhere other than a Workers Build of `main` for the `api` Worker.
 // See docs/d1-api-migrations.md.
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DATABASE = "cultpodcasts-api";
+const AUDIT_BINDING = "mcpAuditDB";
+
+/** wrangler.jsonc as an object: comments and trailing commas removed, strings untouched. */
+export function readWranglerConfig(text) {
+	const json = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m) => (m.startsWith('"') ? m : ""));
+	return JSON.parse(json.replace(/"(?:\\.|[^"\\])*"|,(?=\s*[}\]])/g, (m) => (m === "," ? "" : m)));
+}
+
+/** The databases to migrate, in order: the api database, then the audit database when production `api` binds it. */
+export function databasesToMigrate(config) {
+	const audit = (config.d1_databases ?? []).find((d) => d.binding === AUDIT_BINDING);
+	return audit ? [DATABASE, audit.database_name] : [DATABASE];
+}
+
+const committedConfig = () =>
+	readWranglerConfig(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "wrangler.jsonc"), "utf8"));
 
 /** Why this is not the production build, or null when it is. */
 export function refusal(env, args) {
@@ -24,17 +42,19 @@ export function refusal(env, args) {
 	return null;
 }
 
-export function deployProduction(env, args, wrangler, log = console.error) {
+export function deployProduction(env, args, wrangler, log = console.error, config = committedConfig()) {
 	const reason = refusal(env, args);
 	if (reason) {
 		log(`deploy:production refused: ${reason}. Nothing was applied or deployed.`);
 		return 1;
 	}
 
-	const migrated = wrangler(["d1", "migrations", "apply", DATABASE, "--remote"]);
-	if (migrated !== 0) {
-		log("deploy:production stopped: applying D1 migrations failed, so the Worker was not deployed.");
-		return migrated;
+	for (const database of databasesToMigrate(config)) {
+		const migrated = wrangler(["d1", "migrations", "apply", database, "--remote"]);
+		if (migrated !== 0) {
+			log(`deploy:production stopped: applying D1 migrations to ${database} failed, so the Worker was not deployed.`);
+			return migrated;
+		}
 	}
 
 	return wrangler(["deploy"]);

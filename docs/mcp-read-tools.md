@@ -217,13 +217,27 @@ original `count`).
 A preview answering 401, 403 or 429 is recorded `refused` (401 and 403 are then kept; 429 follows the rate-limit rule
 above); any other failure is recorded `error`.
 
-To turn the log on (Jon):
+### Turning the log on (Api#559)
 
-1. `npx wrangler d1 create cultpodcasts-mcp-audit`
-2. Add to the top-level `d1_databases` in `wrangler.jsonc`, with the id from step 1:
+The database is created by Terraform, in the search production stack (`infra/terraform/search/production`, so the
+plan guard protects it like the search database). The Worker binds it, and `npm run deploy:production` applies
+`migrations-mcp-audit/` before `wrangler deploy` whenever `mcpAuditDB` is in the top-level `d1_databases`.
+
+In this order, so that no merge breaks a deploy:
+
+1. This deploy step and these docs (nothing changes while `mcpAuditDB` is not bound).
+2. The Terraform resource. After the merge, Jon runs `search-stack.yml` on `main` with `allow_d1_create` ticked and
+   approves it. The push run of that merge fails at the plan guard, which is expected. The new id is the
+   `mcp_audit_database_id` output in the apply log.
+3. The binding in `wrangler.jsonc`, top-level `d1_databases` only:
    `{ "binding": "mcpAuditDB", "database_name": "cultpodcasts-mcp-audit", "database_id": "<id>", "migrations_dir": "migrations-mcp-audit" }`
-3. On that branch: `npx wrangler d1 migrations apply cultpodcasts-mcp-audit --remote`
-4. Merge.
+
+Before step 3 is merged, the `api` Workers Build must run `npm run deploy:production` with a token that has D1 Edit
+([owner setup](d1-api-migrations.md#one-off-owner-setup)). With plain `wrangler deploy` the tables are not created and
+write tools keep refusing.
+
+**`api-preview` binds no audit database.** It shares the production backend, so its write tools stay off and a trial
+there never writes to the production log or starts a second one. Its read tools run unrecorded.
 
 The 400-day purge runs from the Worker's scheduled handler, on the 6-hourly cron that `wrangler.jsonc` declares for
 production `api` (the same schedule as the hero-curation prune). It does nothing until `mcpAuditDB` is bound.
