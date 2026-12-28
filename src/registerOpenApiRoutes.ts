@@ -43,6 +43,8 @@ import {
 	GetXPostOrderRoute,
 	GetEpisodeFilmCandidatesRoute,
 	GetPodcastMergePreviewRoute,
+	GetPodcastMergeStatusRoute,
+	PostPodcastMergeRoute,
 	McpAuditRecentRoute,
 	GetXPostQueueRoute,
 	DeleteDiscoverySubmissionSubjectSuggestionRoute,
@@ -379,6 +381,9 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("delete", "/hero-curation/episodes", DeleteHeroCurationEpisodesRoute);
 	add("post", "/podcast/name/:name", RenamePodcastRoute);
 	add("post", "/podcast/:id/news", MovePodcastEpisodesToNewsRoute);
+	// After /podcast/name/:name and /podcast/index/:name, so a podcast named "merge" keeps those routes.
+	add("post", "/podcast/:targetId/merge", PostPodcastMergeRoute);
+	add("get", "/podcast/:targetId/merge/:mergeId", GetPodcastMergeStatusRoute);
 	add("post", "/pushsubscription", PushSubscriptionRoute);
 	add("get", "/pagedetails/:podcastName/:episodeId", GetPageDetailsRoute);
 	add("get", "/pagedetails/news/:outlet/:second", GetNewsNestedPageDetailsRoute);
