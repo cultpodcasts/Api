@@ -57,6 +57,9 @@ These settings, including the kill switch, take effect when production `api` dep
   binding, on `ctx.waitUntil`. Azure is still the result users get, and their latency is unchanged.
 - Each sample logs one line, `message = "search shadow"`, on the **`api`** Worker, including `attempts` (1 or 2)
   and, when it retried, `retryReason` (`timeout` or `transient`).
+- A long search (3 or more words) can wait its turn in the search Worker (Api #525), so its sample gets the D1-primary
+  budget of 20 s instead of `searchShadowTimeoutMs`, and is not sent again after a timeout or after a busy answer
+  (`d1.error = "busy"`: it waited 15 s for a turn; counted as D1 unavailable).
 - A D1 call is retried **once** (Api #334, Api #346) when the first attempt timed out (at once) or
   D1 answered 503 / 429 / an overload (after a 200–600 ms jittered pause, because D1's overload window
   is 10 seconds). A 4xx, a 200, or a binding error that is not an overload is not retried. If the retry

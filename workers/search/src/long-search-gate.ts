@@ -6,6 +6,10 @@ import { toMatch, type SearchMode } from "./query";
  * slot before reading. A held-back search waits its turn and gives up after {@link LONG_SEARCH_MAX_WAIT_MS}.
  * Nothing about the query changes: every word is kept and ranking is as before.
  *
+ * A caller that goes away (the api Worker stopped waiting) leaves the queue: otherwise the searches of a burst that
+ * nobody is waiting for any more take the starts and slots of the next ones. The Worker hears that on
+ * `request.signal` (`enable_request_signal` in wrangler.search.jsonc) and passes it on to the gate.
+ *
  * If the gate itself cannot be reached the search runs without a slot: the gate protects D1, it is not a way for
  * search to fail.
  */
@@ -57,7 +61,7 @@ export class LongSearchGate {
 			this.release(url.searchParams.get("lease") ?? "");
 			return new Response(null, { status: 204 });
 		}
-		const lease = await this.acquire();
+		const lease = await this.acquire(request.signal);
 		return lease === null ? new Response(null, { status: 503 }) : Response.json({ lease });
 	}
 
@@ -85,16 +89,25 @@ export class LongSearchGate {
 		}
 	}
 
-	private acquire(): Promise<string | null> {
+	/** Null when the wait ran out, or the caller left while waiting. */
+	private acquire(caller: AbortSignal | undefined): Promise<string | null> {
+		if (caller?.aborted) return Promise.resolve(null);
 		return new Promise((resolve) => {
 			const turn = () => {
 				clearTimeout(giveUp);
+				caller?.removeEventListener("abort", leave);
 				resolve(this.grant());
 			};
-			const giveUp = setTimeout(() => {
+			const leave = () => {
+				clearTimeout(giveUp);
 				this.waiting.splice(this.waiting.indexOf(turn), 1);
 				resolve(null);
+			};
+			const giveUp = setTimeout(() => {
+				caller?.removeEventListener("abort", leave);
+				leave();
 			}, LONG_SEARCH_MAX_WAIT_MS);
+			caller?.addEventListener("abort", leave, { once: true });
 			this.waiting.push(turn);
 			this.admit();
 		});
@@ -109,38 +122,54 @@ export class LongSearchGate {
 	}
 }
 
-export type LongSearchSlot = { busy: boolean; release: () => Promise<void> };
+export type LongSearchSlot = {
+	/** The wait ran out. */
+	busy: boolean;
+	/** The caller left: there is nobody to read for. */
+	gone: boolean;
+	release: () => Promise<void>;
+};
 
-const NO_SLOT: LongSearchSlot = { busy: false, release: async () => {} };
+const noSlot = (state: { busy?: boolean; gone?: boolean } = {}): LongSearchSlot => ({
+	busy: false,
+	gone: false,
+	...state,
+	release: async () => {}
+});
 
-/** Waits for a slot. Never throws; `busy` when the wait ran out. */
+/** Waits for a slot. Never throws. `caller` is the request's own signal. */
 export async function takeLongSearchSlot(
 	gate: DurableObjectNamespace | undefined,
-	requestId: string | undefined
+	requestId: string | undefined,
+	caller?: AbortSignal
 ): Promise<LongSearchSlot> {
+	if (caller?.aborted) return noSlot({ gone: true });
 	const failOpen = (reason: string) => {
 		console.warn("search: long search gate unavailable", { requestId, reason });
-		return NO_SLOT;
+		return noSlot();
 	};
 	if (!gate) return failOpen("not bound");
 	try {
 		const stub = gate.get(gate.idFromName(GATE_NAME));
-		const response = await stub.fetch("https://gate/acquire", { method: "POST" });
-		if (response.status === 503) return { busy: true, release: async () => {} };
+		const response = await stub.fetch("https://gate/acquire", { method: "POST", signal: caller });
+		if (response.status === 503) return noSlot(caller?.aborted ? { gone: true } : { busy: true });
 		if (!response.ok) return failOpen(`status ${response.status}`);
 		const { lease } = (await response.json()) as { lease: string };
-		return {
-			busy: false,
-			release: async () => {
-				try {
-					await stub.fetch(`https://gate/release?lease=${encodeURIComponent(lease)}`, { method: "POST" });
-				} catch (e) {
-					// The lease expires by itself.
-					console.warn("search: long search slot not released", { requestId, reason: e instanceof Error ? e.message : String(e) });
-				}
+		const release = async () => {
+			try {
+				await stub.fetch(`https://gate/release?lease=${encodeURIComponent(lease)}`, { method: "POST" });
+			} catch (e) {
+				// The lease expires by itself.
+				console.warn("search: long search slot not released", { requestId, reason: e instanceof Error ? e.message : String(e) });
 			}
 		};
+		if (caller?.aborted) {
+			await release();
+			return noSlot({ gone: true });
+		}
+		return { busy: false, gone: false, release };
 	} catch (e) {
+		if (caller?.aborted) return noSlot({ gone: true });
 		return failOpen(e instanceof Error ? e.message : String(e));
 	}
 }
