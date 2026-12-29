@@ -148,7 +148,8 @@ async function evaluate(db: DatabaseSync, azureTop: Record<string, string[]>, ra
 /** SP-1.9 behaviour before this ticket: plain bm25 (all weights 1), no tiers. */
 const BASELINE: RankingConfig = {
 	weights: { title: 1, alternativeTitles: 1, seriesName: 1, subjects: 1, description: 1, guests: 1, publisherSearchTerms: 1, episodeSearchTerms: 1 },
-	phraseAnywhereTier: false
+	phraseAnywhereTier: false,
+	allWordsTier: false
 };
 
 /**
@@ -173,7 +174,8 @@ function* grid(): Generator<RankingConfig> {
 								publisherSearchTerms: description * 0.5,
 								episodeSearchTerms: description * 0.5
 							},
-							phraseAnywhereTier
+							phraseAnywhereTier,
+							allWordsTier: true
 						};
 					}
 }

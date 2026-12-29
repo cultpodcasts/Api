@@ -50,7 +50,8 @@ import {
 	postStagedSubmissionCommit,
 	postStagedSubmissionDiscard,
 	postStagedSubmissionReturn,
-	postStagedSubmissionsCommitHighConfidence
+	postStagedSubmissionsCommitHighConfidence,
+	putStagedSubmissionChoices
 } from "./stagedSubmissions";
 import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote, postSignedOutSubmissionPromotePreview } from "./signedOutSubmissions";
 import { streamingScrapeSurvey } from "./streamingScrapeSurvey";
@@ -130,6 +131,7 @@ import {
 	discoveryReportReleaseResponseSchema,
 	discoverySubmissionHeldResponseSchema,
 	stagedSubmissionBulkResponseSchema,
+	stagedSubmissionChoicesSchema,
 	stagedSubmissionCommitOutcomeSchema,
 	signedOutSubmissionListResponseSchema,
 	signedOutSubmissionPromoteOutcomeSchema,
@@ -3366,6 +3368,29 @@ export const PostStagedSubmissionCommitRoute = createOpenApiRoute(postStagedSubm
 		responses: {
 			202: { description: "Committed, AlreadyCommitted or AwaitingSupervisorReview", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
 			...stagedSubmissionCommandErrors,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PutStagedSubmissionChoicesRoute = createOpenApiRoute(putStagedSubmissionChoices, {
+	auth: stagedSubmissionCommitAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Save the curator's choices on a staged submission",
+		description:
+			"Command. Does not depend on `submitStaging:Enabled`. Replaces the whole set; `{}` clears it. Needs `If-Match` (428 without it, 412 when stale). " +
+			"Azure allows `curate` without `curate:supervised`; on a supervised submitter's item, only their supervisor or an admin. " +
+			"The answer is an empty 202; GET the item for the new `etag` and `choices`. They are applied when the podcast episode is created; committing another kind while choices are saved is `InvalidDecision`.",
+		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader, body: jsonBody(stagedSubmissionChoicesSchema) },
+		responses: {
+			202: { description: "Saved (empty body)" },
+			400: { description: "Unsupported language, a subject both added and removed, or a missing body", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			404: { description: "Unknown item" },
+			409: { description: "Being committed, or already committed or discarded", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			412: { description: "Stale ETag: GET the item again", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			428: { description: "`If-Match` is required", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
 			...serverErrorResponse,
 			...authResponses
 		}
