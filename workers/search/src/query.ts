@@ -32,6 +32,7 @@
  * so user text can never inject FTS5 syntax. The expression is folded
  * left-to-right; runs of one operator stay flat and parentheses mark each
  * operator change, which keeps binding deterministic and nesting shallow.
+ * An atom with no letter or digit (a lone `&` or `:`) is left out.
  * A leading/solitary negated atom has nothing to subtract from and is dropped.
  */
 
@@ -51,6 +52,9 @@ const STOPWORDS = new Set([
 	"into", "is", "it", "no", "not", "of", "on", "or", "such", "that", "the",
 	"their", "then", "there", "these", "they", "this", "to", "was", "will", "with",
 ]);
+
+/** What `unicode61` indexes: letters, numbers and private-use characters. */
+const HAS_TOKEN = /[\p{L}\p{N}\p{Co}]/u;
 
 interface Atom {
 	text: string; // raw inner text (phrase or term), unescaped
@@ -77,6 +81,11 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 	const n = q.length;
 
 	const push = (atom: Atom) => {
+		// The tokenizer makes no token of punctuation alone, and an empty string ANDed in matches nothing.
+		if (!HAS_TOKEN.test(atom.text)) {
+			negate = false;
+			return;
+		}
 		atoms.push({ atom, op: pendingOp ?? defaultOp });
 		pendingOp = null;
 		negate = false;

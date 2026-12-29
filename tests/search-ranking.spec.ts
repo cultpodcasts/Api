@@ -141,6 +141,41 @@ describe("SP-1.8 ranking", () => {
 		});
 	});
 
+	describe("relevance over the whole description", () => {
+		const filler = "A long conversation about many other things that happened over the years. ".repeat(6);
+
+		it("ranks a document holding every typed word above one that repeats only some of them", async () => {
+			const db = corpus();
+			upsertSearchDoc(db, { id: "both-words", title: "Episode 40", description: `${filler} lanterns ${filler} harbour` });
+			upsertSearchDoc(db, { id: "one-word", title: "Lanterns, lanterns", series_name: "Lanterns", description: "Lanterns lanterns." });
+			expect((await ids(db, "harbour lanterns")).slice(0, 2)).toEqual(["both-words", "one-word"]);
+		});
+
+		it.each(["harbour & lanterns", "harbour : lanterns"])("%s still ranks the document holding every word first", async (query) => {
+			const db = corpus();
+			upsertSearchDoc(db, { id: "both-words", title: "Episode 40", description: `${filler} lanterns ${filler} harbour` });
+			upsertSearchDoc(db, { id: "one-word", title: "Lanterns, lanterns", series_name: "Lanterns", description: "Lanterns lanterns." });
+			expect((await ids(db, query)).slice(0, 2)).toEqual(["both-words", "one-word"]);
+		});
+
+		it("ranks a title holding the word above a description that repeats it", async () => {
+			const db = corpus();
+			upsertSearchDoc(db, {
+				id: "in-title",
+				title: "The quiet rise and slow fall of the Ashgrove fellowship in a small northern town",
+				description: filler
+			});
+			upsertSearchDoc(db, { id: "in-description", title: "Weekly", description: `${filler} Ashgrove Ashgrove` });
+			// Documents without the word, so bm25 has something to compare against.
+			for (let i = 0; i < 20; i++) upsertSearchDoc(db, { id: `other-${i}`, title: `Other ${i}`, description: filler });
+			expect((await ids(db, "Ashgrove"))[0]).toBe("in-title");
+		});
+
+		it.each(['"harbour" lanterns', "harbour -ferry lanterns"])("%s is not lifted by holding every word", (query) => {
+			expect(rankingSql(query).binds).toEqual([]);
+		});
+	});
+
 	describe("quoted searches stay phrases", () => {
 		it('"hannah w." matches the adjacent phrase only', async () => {
 			expect(await ids(corpus(), '"hannah w."')).toEqual(["hannah-w"]);
@@ -262,7 +297,7 @@ describe("SP-1.8 ranking", () => {
 	});
 
 	it("keeps the page statement inside D1's 100 bound parameters with a ranked search", async () => {
-		// A two-word unquoted search binds the MATCH, 5 ranking values, LIMIT and OFFSET: 92 left for the filter.
+		// A two-word unquoted search binds the MATCH, 6 ranking values, LIMIT and OFFSET: 91 left for the filter.
 		const status = async (n: number) => {
 			const filter = Array.from({ length: n }, (_, i) => `id eq 'x${i}'`).join(" or ");
 			const resp = await searchWorker.fetch(
@@ -271,9 +306,9 @@ describe("SP-1.8 ranking", () => {
 			);
 			return { status: resp.status, body: (await resp.json()) as any };
 		};
-		expect((await status(92)).status).toBe(200);
-		const over = await status(93);
+		expect((await status(91)).status).toBe(200);
+		const over = await status(92);
 		expect(over.status).toBe(400);
-		expect(over.body.error.message).toMatch(/at most 92 comparisons/);
+		expect(over.body.error.message).toMatch(/at most 91 comparisons/);
 	});
 });

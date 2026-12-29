@@ -397,7 +397,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 		: "";
 	const withBinds = subjectHits.flatMap((hit) => hit.binds);
 	// Lists bind as one JSON parameter, so only a filter with ~100 separate comparisons gets here.
-	// The page statement also binds the MATCH, the ranking values (at most 5), LIMIT and OFFSET.
+	// The page statement also binds the MATCH, the ranking values (at most 6), LIMIT and OFFSET.
 	// CTE binds are first: the WITH clause is written before SELECT.
 	const reserved = matchBinds.length + (rank?.binds.length ?? 0) + 2;
 	const filterValues = withBinds.length + filterBinds.length;

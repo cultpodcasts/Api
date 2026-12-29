@@ -143,8 +143,8 @@ describe("deterministic secondary sort by id (SP-1.7)", () => {
 		["tier 0 (exact title)", "cult tapes", "Cult tapes", "the cult tapes", 0],
 		["tier 1 (title contains the phrase)", "cult tapes", "The cult tapes vol", "the cult tapes", 1],
 		["tier 2 (phrase only in the description)", "cult tapes", "Episode", "the cult tapes", 2],
-		["tier 3 (scattered words)", "cult tapes", "Episode", "tapes of a cult", 3],
-		["a quoted phrase (not tiered, so tier 3)", '"cult tapes"', "Cult tapes", "the cult tapes", 3],
+		["tier 3 (every word, scattered)", "cult tapes", "Episode", "tapes of a cult", 3],
+		["a quoted phrase (not tiered, so tier 4)", '"cult tapes"', "Cult tapes", "the cult tapes", 4],
 		["a single word (tier 0: exact title)", "cult", "Cult", "the cult tapes", 0]
 	] as const)("ranked ties inside %s come back by id ascending, on every page size", async (_name, search, title, description, tier) => {
 		const db = migratedSearchDb();
@@ -155,8 +155,8 @@ describe("deterministic secondary sort by id (SP-1.7)", () => {
 			env
 		);
 		const hits = ((await resp.json()) as { value: { id: string; "@search.score": number }[] }).value;
-		// @search.score is (3 - tier) * TIER_SCORE_STEP - bm25, so the tier is its thousands band.
-		expect(hits.map((h) => 3 - Math.floor(h["@search.score"] / TIER_SCORE_STEP))).toEqual(TIED.map(() => tier));
+		// @search.score is (4 - tier) * TIER_SCORE_STEP - bm25, so the tier is its thousands band.
+		expect(hits.map((h) => 4 - Math.floor(h["@search.score"] / TIER_SCORE_STEP))).toEqual(TIED.map(() => tier));
 		const whole = hits.map((h) => h.id);
 		expect(whole).toEqual(sorted);
 		for (const size of [1, 2, 4]) expect(await allPages(env, { search }, size)).toEqual(whole);
