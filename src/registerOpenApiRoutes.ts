@@ -120,6 +120,7 @@ import {
 	PostStagedSubmissionDiscardRoute,
 	PostStagedSubmissionReturnRoute,
 	PostStagedSubmissionsCommitHighConfidenceRoute,
+	PutStagedSubmissionChoicesRoute,
 	PostEliminationTermsRoute,
 	PutXPostOrderRoute,
 	PostSupportedLanguagesRoute,
@@ -348,6 +349,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/staged-submissions/:id", GetStagedSubmissionRoute);
 	add("post", "/staged-submissions/commit-high-confidence", PostStagedSubmissionsCommitHighConfidenceRoute);
 	add("post", "/staged-submissions/:id/commit", PostStagedSubmissionCommitRoute);
+	add("put", "/staged-submissions/:id/choices", PutStagedSubmissionChoicesRoute);
 	add("post", "/staged-submissions/:id/discard", PostStagedSubmissionDiscardRoute);
 	add("post", "/staged-submissions/:id/approve", PostStagedSubmissionApproveRoute);
 	add("post", "/staged-submissions/:id/return", PostStagedSubmissionReturnRoute);

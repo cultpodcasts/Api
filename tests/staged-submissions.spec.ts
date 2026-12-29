@@ -8,10 +8,12 @@ import {
 	postStagedSubmissionCommit,
 	postStagedSubmissionDiscard,
 	postStagedSubmissionReturn,
-	postStagedSubmissionsCommitHighConfidence
+	postStagedSubmissionsCommitHighConfidence,
+	putStagedSubmissionChoices
 } from "../src/stagedSubmissions";
 import {
 	stagedSubmissionBulkResponseSchema,
+	stagedSubmissionChoicesSchema,
 	stagedSubmissionCommitOutcomeSchema,
 	stagedSubmissionCommitRequestSchema,
 	stagedSubmissionListResponseSchema,
@@ -29,7 +31,7 @@ const azureBase = "https://functions.example/api/StagedSubmissions";
 type Handler = typeof getStagedSubmissions;
 type Route = {
 	label: string;
-	method: "get" | "post";
+	method: "get" | "post" | "put";
 	path: string;
 	url: string;
 	azureUrl: string;
@@ -54,6 +56,10 @@ const routes: Route[] = [
 	{
 		label: "commit", method: "post", path: "/staged-submissions/:id/commit", url: `/staged-submissions/${id}/commit`, azureUrl: `${azureBase}/${id}/commit`,
 		handler: postStagedSubmissionCommit, allowed: ["curate", "curate:supervised"], denied: ["submit", "supervise", "admin"], body: commitBody, success: 202
+	},
+	{
+		label: "choices", method: "put", path: "/staged-submissions/:id/choices", url: `/staged-submissions/${id}/choices`, azureUrl: `${azureBase}/${id}/choices`,
+		handler: putStagedSubmissionChoices, allowed: ["curate", "curate:supervised"], denied: ["submit", "supervise", "admin"], body: { keepAsPodcast: true }, success: 202
 	},
 	{
 		label: "discard", method: "post", path: "/staged-submissions/:id/discard", url: `/staged-submissions/${id}/discard`, azureUrl: `${azureBase}/${id}/discard`,
@@ -280,6 +286,43 @@ describe("staged-submissions proxy", () => {
 			expect(bad.status).toBe(400);
 			expect(refused.status).toBe(403);
 			expect(fetchMock).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("curator choices (cultpodcasts/RedditPodcastPoster#2253)", () => {
+		const choices = { keepAsPodcast: true, addSubjects: ["A"], removeSubjects: ["B"], searchTerms: ["term"], language: "en" };
+		const put = (body: string | undefined, headers: Record<string, string> = { "If-Match": etag }) =>
+			appWithPermissions("/staged-submissions/:id/choices", "put", putStagedSubmissionChoices, ["curate"])
+				.request(`/staged-submissions/${id}/choices`, { method: "PUT", headers: { ...authJsonHeaders, ...headers }, body }, testEnv());
+
+		it.each([["the whole set", choices], ["an empty set, which clears it", {}]])("forwards %s with If-Match and answers an empty 202", async (_name, body) => {
+			const fetchMock = stubAzure(202, { unexpected: "body" });
+			const resp = await put(JSON.stringify(body));
+			expect(resp.status).toBe(202);
+			expect(await resp.text()).toBe("");
+			const [url, init] = fetchMock.mock.calls[0];
+			expect(String(url)).toBe(`${azureBase}/${id}/choices`);
+			expect(init?.method).toBe("PUT");
+			expect(JSON.parse(init?.body as string)).toEqual(body);
+			expect(new Headers(init?.headers).get("If-Match")).toBe(etag);
+		});
+
+		it("refuses a missing body, so nothing is cleared by accident", async () => {
+			const fetchMock = stubAzure(202);
+			expect((await put(undefined)).status).toBe(400);
+			expect(fetchMock).not.toHaveBeenCalled();
+		});
+
+		it.each([400, 403, 404, 409, 412, 428])("passes Azure's %i through", async (status) => {
+			stubAzure(status, { Message: "no" });
+			const resp = await put(JSON.stringify(choices));
+			expect(resp.status).toBe(status);
+		});
+
+		it("describes the choices, on the command and on the item", () => {
+			expect(stagedSubmissionChoicesSchema.parse(choices)).toEqual(choices);
+			expect(stagedSubmissionSchema.shape.choices.safeParse(choices).success).toBe(true);
+			expect(stagedSubmissionSchema.shape.choices.safeParse(undefined).success).toBe(true);
 		});
 	});
 

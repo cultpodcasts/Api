@@ -79,6 +79,30 @@ export async function postStagedSubmissionCommit(c: Auth0ActionContext): Promise
 	);
 }
 
+/**
+ * Replaces the curator's choices for the episode a staged item creates (RPP #2253). A command: an empty 202. A body is
+ * required, because Azure replaces the whole set and `{}` clears it. Does not depend on `submitStaging:Enabled`.
+ */
+export async function putStagedSubmissionChoices(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["PUT", "OPTIONS"] });
+	return proxyJsonCommandToAzure(
+		c,
+		{
+			permission: stagedSubmissionCommitPermissions,
+			endpoint: Endpoint.stagedSubmissions,
+			method: "PUT",
+			pathSuffix: idSuffix(c, "choices"),
+			successStatuses: [202],
+			emptyAcknowledgement: true,
+			forwardStatuses,
+			forwardRequestHeaders: ifMatch,
+			logName
+		},
+		"keepAsPodcast?, addSubjects?, removeSubjects?, searchTerms?, language?",
+		{ requireBody: true }
+	);
+}
+
 export async function postStagedSubmissionDiscard(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
 	return proxyJsonCommandToAzure(
