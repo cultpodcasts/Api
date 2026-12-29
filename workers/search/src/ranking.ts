@@ -128,7 +128,7 @@ export function isUnquoted(search: string): boolean {
 	const s = search.trim();
 	if (!s) return false;
 	if (/["|*]/.test(s)) return false;
-	if (/(^|[\s()])(\+|-(?![\s)]|$))/.test(s)) return false;
+	if (/(^|[\s()])(\+|-+(?![\s)-]|$))/.test(s)) return false;
 	return true;
 }
 

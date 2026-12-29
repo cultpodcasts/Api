@@ -132,11 +132,11 @@ describe("SP-1.8 ranking", () => {
 	});
 
 	describe("brackets and lone dashes are not operators", () => {
-		it.each(["Harbour Lights (1973)", "(1973) Harbour Lights", "Night Shift - The Lodge", "lodge -"])("%s is read as a title", (q) => {
+		it.each(["Harbour Lights (1973)", "(1973) Harbour Lights", "Night Shift - The Lodge", "lodge -", "Night Shift -- The Lodge", "lodge ---"])("%s is read as a title", (q) => {
 			expect(isUnquoted(q)).toBe(true);
 		});
 
-		it.each(["lodge -night", "lodge (-night)", "lodge (+night)", "lodge + night", "(lodge | night)"])("%s still is not", (q) => {
+		it.each(["lodge -night", "lodge --night", "lodge (-night)", "lodge (+night)", "lodge + night", "(lodge | night)"])("%s still is not", (q) => {
 			expect(isUnquoted(q)).toBe(false);
 		});
 	});

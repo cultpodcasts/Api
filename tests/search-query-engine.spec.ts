@@ -46,6 +46,9 @@ describe("toMatch: Azure simple syntax -> FTS5 MATCH", () => {
 		expect(expr("Night Shift - Lodge", "all")).toBe('"Night" AND "Shift" AND "Lodge"');
 		expect(expr("lodge -")).toBe('"lodge"');
 		expect(expr("- lodge")).toBe('"lodge"');
+		// A run of dashes standing alone is punctuation too.
+		expect(expr("Night -- Lodge")).toBe('"Night" OR "Lodge"');
+		expect(expr("lodge ---")).toBe('"lodge"');
 	});
 
 	it("still reads a dash attached to a word or phrase as NOT", () => {
