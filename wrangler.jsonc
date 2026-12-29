@@ -100,8 +100,8 @@
   },
   "vars": {
     "apiEnvironment": "production",
-    // SP-4.2: production serves /search from D1, with no Azure fallback. Set "azure" to go back.
-    "searchPrimaryEngine": "d1",
+    // SP-4.1: served engine. Default azure; production stays azure until SP-4.2.
+    "searchPrimaryEngine": "azure",
     "searchD1Index": "production",
     // SP-3.1: shadow D1 queries when primary is Azure.
     // Kill switch: set searchShadowEnabled to "false" (or omit). Rate is a 0–1 fraction.
