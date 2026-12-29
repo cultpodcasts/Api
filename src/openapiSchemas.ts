@@ -1515,6 +1515,13 @@ export const discoverySubmissionReleaseRequestSchema = z.object({
 });
 
 /** Api.Dtos.DiscoveryReportReleaseRequestDto — POST /discovery-reports/{id}/release (admin). */
+/** Api.Dtos.DiscoverySubmissionConversionResponse (RPP #2253): 202 of POST /discovery-submissions/convert-to-staged. */
+export const discoverySubmissionConversionResponseSchema = z.object({
+	queued: z.number().int(),
+	notQueued: z.number().int(),
+	needsAttention: z.number().int().describe("Submissions part-way through an apply, left as they are.")
+});
+
 export const discoveryReportReleaseRequestSchema = z.object({
 	reason: z.string().nullable().optional().describe("Logged.")
 });

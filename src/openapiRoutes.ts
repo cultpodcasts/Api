@@ -93,6 +93,7 @@ import {
 	postDiscoverySubmissionRetry,
 	postDiscoverySubmissionState,
 	postDiscoveryReportRelease,
+	postDiscoverySubmissionsConvertToStaged,
 	putDiscoverySubmissionReview
 } from "./discoverySubmissions";
 import { getEpisode, getPodcastEpisode } from "./getEpisode";
@@ -126,6 +127,7 @@ import {
 	discoverySubmissionSetStateRequestSchema,
 	discoverySubmissionReleaseRequestSchema,
 	discoveryReportReleaseRequestSchema,
+	discoverySubmissionConversionResponseSchema,
 	discoveryReportReleaseResponseSchema,
 	discoverySubmissionHeldResponseSchema,
 	stagedSubmissionBulkResponseSchema,
@@ -2324,6 +2326,21 @@ export const PostDiscoverySubmissionStateRoute = createOpenApiRoute(postDiscover
             400: { description: "Applying, None, numeric or unknown status, or reason over 4000 chars", ...contentJson(discoverySubmissionCommandOrError) },
             404: { description: "Unknown submission", ...contentJson(discoverySubmissionCommandOrError) },
             409: { description: "Missing or stale etag", ...contentJson(discoverySubmissionCommandOrError) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PostDiscoverySubmissionsConvertToStagedRoute = createOpenApiRoute(postDiscoverySubmissionsConvertToStaged, {
+    auth: discoveryReportReleaseAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Convert held submissions into staged items (admin)",
+        description: "Command, no body. Only with `submitStaging:Enabled` on (404 otherwise). Queues every held submission to be staged under its submitter; run once after the flag is turned on. A submission that cannot be staged stays held and the command can be run again.",
+        responses: {
+            202: { description: "Queued", ...contentJson(discoverySubmissionConversionResponseSchema) },
+            ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
         }
