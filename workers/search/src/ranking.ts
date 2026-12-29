@@ -4,7 +4,8 @@
  * Two layers, both in SQL so `top` / `skip` paging stays correct:
  *
  * 1. **Title / AKA phrase-first tiers** (required before cutover; Jon, 16 Nov 2026). For an
- *    unquoted query (no `"`, `+`, `-`, `|`, `*` or parentheses):
+ *    unquoted query (no `"`, `|` or `*`, and no `+` or attached `-`;
+ *    brackets and a dash standing alone are punctuation, as in "Title (1973)" or "Title - Subtitle"):
  *    - tier 0: the query *is* the document's title or one of its alternative titles (AKAs),
  *      compared after {@link normalizeTitle} (case, apostrophes, punctuation, spacing);
  *    - tier 1 (two or more words): the title or an AKA contains the query as whole words;
@@ -119,14 +120,15 @@ export function normalizedSql(column: string): string {
 }
 
 /**
- * True when the query has no simple-syntax operators, so it can be read as a title. Mirrors the
- * api Worker's `shouldBoostUnquotedPhrase` minus its whitespace check (single words count here).
+ * True when the query has no operators `toMatch` acts on, so it can be read as a title. Unlike the
+ * api Worker's `shouldBoostUnquotedPhrase`, single words count here, and brackets and a dash standing
+ * alone do not stop it: `toMatch` treats both as punctuation.
  */
 export function isUnquoted(search: string): boolean {
 	const s = search.trim();
 	if (!s) return false;
-	if (/["|()*]/.test(s)) return false;
-	if (/(^|\s)[+-]/.test(s)) return false;
+	if (/["|*]/.test(s)) return false;
+	if (/(^|[\s()])(\+|-+(?![\s)-]|$))/.test(s)) return false;
 	return true;
 }
 

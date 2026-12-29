@@ -9,6 +9,8 @@
  *   +             -> AND
  *   |             -> OR
  *   -term         -> NOT term (at a term boundary only)
+ *   - or --       -> standing alone (before a space or the end) it is punctuation, so a
+ *                    pasted "Title - Subtitle" excludes nothing
  *   AND / OR / NOT-> plain terms, not operators (simple syntax has no keywords;
  *                    the stopword filter then drops and/or/not, matching Azure)
  *   "a b"         -> phrase
@@ -97,8 +99,9 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 			continue;
 		}
 		if (c === "-") {
-			negate = true;
-			i++;
+			while (q[i] === "-") i++;
+			// Only dashes attached to what follows are NOT.
+			if (i < n && !" \t\n\r)".includes(q[i])) negate = true;
 			continue;
 		}
 		if (c === '"') {
