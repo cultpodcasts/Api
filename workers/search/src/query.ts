@@ -101,7 +101,7 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 		if (c === "-") {
 			while (q[i] === "-") i++;
 			// Only dashes attached to what follows are NOT.
-			if (i < n && !" \t\n\r".includes(q[i])) negate = true;
+			if (i < n && !" \t\n\r)".includes(q[i])) negate = true;
 			continue;
 		}
 		if (c === '"') {
