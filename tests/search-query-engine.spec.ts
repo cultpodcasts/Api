@@ -41,6 +41,23 @@ describe("toMatch: Azure simple syntax -> FTS5 MATCH", () => {
 		expect(expr("scientology -hubbard")).toBe('("scientology") NOT "hubbard"');
 	});
 
+	it("reads a dash standing alone as punctuation, not as NOT", () => {
+		expect(expr("Night Shift - The Lodge")).toBe('"Night" OR "Shift" OR "Lodge"');
+		expect(expr("Night Shift - Lodge", "all")).toBe('"Night" AND "Shift" AND "Lodge"');
+		expect(expr("lodge -")).toBe('"lodge"');
+		expect(expr("- lodge")).toBe('"lodge"');
+		// A run of dashes standing alone is punctuation too.
+		expect(expr("Night -- Lodge")).toBe('"Night" OR "Lodge"');
+		expect(expr("lodge ---")).toBe('"lodge"');
+		// Nor is a dash just before a closing bracket.
+		expect(expr("(lodge -) night")).toBe('"lodge" OR "night"');
+	});
+
+	it("still reads a dash attached to a word or phrase as NOT", () => {
+		expect(expr('lodge -"night shift"')).toBe('("lodge") NOT "night shift"');
+		expect(expr("lodge - shift -night")).toBe('("lodge" OR "shift") NOT "night"');
+	});
+
 	it("drops a leading or solitary negation (nothing to subtract from)", () => {
 		expect(expr("-hubbard scientology")).toBe('"scientology"');
 		expect(expr("-hubbard")).toBe("none");

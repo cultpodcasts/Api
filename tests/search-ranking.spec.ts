@@ -105,10 +105,39 @@ describe("SP-1.8 ranking", () => {
 			expect((await ids(corpus(), "house"))[0]).not.toBe("faderhuset");
 		});
 
+		// Made-up titles. The competitors repeat the words in short, heavily weighted fields, so word scoring alone puts them first.
+		it.each([
+			["a title ending in a bracketed year", "Harbour Lights (1973)", "harbour-film"],
+			["the same title typed without brackets", "harbour lights 1973", "harbour-film"],
+			["a one-letter title with a bracketed year", "A (1998)", "a-film"],
+			["a title with a spaced dash and a stopword after it", "Night Shift - The Lodge", "night-shift-film"]
+		])("%s", async (_name, query, first) => {
+			const db = corpus();
+			const doc = (id: string, title: string, fields: Record<string, unknown> = {}) =>
+				upsertSearchDoc(db, { id, title, description: null, release: "2026-01-01T00:00:00Z", ...fields });
+			doc("harbour-film", "Harbour Lights (1973)", { kind: "Film", description: "A long documentary about a small town and the people who lived there for many years." });
+			doc("harbour-episode", "Harbour Lights (1973) | Harbour Lights 1973", { series_name: "Harbour Lights 1973" });
+			doc("a-film", "A (1998)", { kind: "Film", description: "A long documentary filmed inside one organisation over the course of a year." });
+			doc("year-episode", "Tour 1998 1998 1998", { series_name: "1998" });
+			doc("night-shift-film", "Night Shift - The Lodge", { kind: "Film", description: "The story of the lodge and the people of the town." });
+			doc("night-episode", "Lodge night shift lodge", { series_name: "Night Shift Lodge" });
+			expect((await ids(db, query))[0]).toBe(first);
+		});
+
 		it("does not reorder an explicit release sort", async () => {
 			const db = corpus();
 			upsertSearchDoc(db, { id: "newer", title: "House notes", release: "2026-06-01T00:00:00Z" });
 			expect((await ids(db, "Father's House", { orderby: "release desc" }))[0]).toBe("newer");
+		});
+	});
+
+	describe("brackets and lone dashes are not operators", () => {
+		it.each(["Harbour Lights (1973)", "(1973) Harbour Lights", "Night Shift - The Lodge", "lodge -", "Night Shift -- The Lodge", "lodge ---"])("%s is read as a title", (q) => {
+			expect(isUnquoted(q)).toBe(true);
+		});
+
+		it.each(["lodge -night", "lodge --night", "lodge (-night)", "lodge (+night)", "lodge + night", "(lodge | night)"])("%s still is not", (q) => {
+			expect(isUnquoted(q)).toBe(false);
 		});
 	});
 
