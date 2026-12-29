@@ -11,7 +11,8 @@
  *    - tier 1 (two or more words): the title or an AKA contains the query as whole words;
  *    - tier 2 (two or more words, optional): the exact phrase appears in any searchable field.
  *      This mirrors the api Worker's Azure rewrite (`"q"^10 OR (q)`, `src/boostUnquotedPhrase.ts`).
- *    Everything else is tier 3. Quoted, operator and single-word-substring searches are not tiered
+ *    - tier 3 (two or more words): every searchable word is in the document, in any field.
+ *    Everything else is tier 4. Quoted, operator and single-word-substring searches are not tiered
  *    (quoted searches keep their own phrase semantics).
  * 2. **bm25 column weights** inside each tier: title and AKAs heaviest, then series name, subjects,
  *    description, guests and the hidden curator terms (FTS column order in migration 0001).
@@ -19,6 +20,8 @@
  * `@search.score` is {@link relevanceScore}: `(3 - tier) * TIER_SCORE_STEP - bm25`, higher is
  * better as in Azure, and tier-first. Like Azure's, it is only meaningful within one result list.
  */
+
+import { toMatch } from "./query";
 
 /** bm25 weight per FTS column, in the `search_fts` column order (migration 0001). */
 export type ColumnWeights = {
@@ -36,28 +39,29 @@ export type RankingConfig = {
 	weights: ColumnWeights;
 	/** Tier 2: an unquoted multi-word query's exact phrase anywhere outranks scattered terms. */
 	phraseAnywhereTier: boolean;
+	/** Tier 3: a document holding every typed word outranks one holding only some of them. */
+	allWordsTier: boolean;
 };
 
 /**
- * Tuned with `npm run search:ranking` (workers/search/harness, 17 Nov 2026): the best top-10 overlap
- * with Azure among weights in the ticket's order (title = AKA > series name >= subjects >=
- * description > guests > curator terms), with the phrase-anywhere tier on. Azure has no scoring
- * profile, so near-equal weights track it best; heavy title weights cost overlap, and the tiers,
- * not the weights, are what put an exact title or AKA first. Guests and the curator terms are not
- * measurable (Azure never returns them), so they sit below description by the ticket's order.
+ * Tuned for relevance (29 Dec 2026), not for likeness to Azure: D1 indexes the full description and
+ * guests, so matches deep in a long description need less weight than a title, series or subject.
+ * The 17 Nov weights (title 1.5, series and subjects 1.25, guests 0.75) tracked Azure closest, which
+ * only reads the first 80 characters of a description. The curator terms stay lowest.
  */
 export const DEFAULT_RANKING: RankingConfig = {
 	weights: {
-		title: 1.5,
-		alternativeTitles: 1.5,
-		seriesName: 1.25,
-		subjects: 1.25,
+		title: 3,
+		alternativeTitles: 3,
+		seriesName: 2,
+		subjects: 2,
 		description: 1,
 		guests: 0.75,
 		publisherSearchTerms: 0.5,
 		episodeSearchTerms: 0.5
 	},
-	phraseAnywhereTier: true
+	phraseAnywhereTier: true,
+	allWordsTier: true
 };
 
 /** Column order of `search_fts` (contract in migration 0001); bm25() takes weights in this order. */
@@ -140,9 +144,12 @@ export type RankingSql = {
 	order: string;
 };
 
+/** The last tier: everything no title, phrase or all-words rule lifts. */
+const REST_TIER = 4;
+
 /** `@search.score` for a hit: higher is better and tier-first, like Azure's within one list. */
 export function relevanceScore(tier: number, bm: number): number {
-	return (3 - tier) * TIER_SCORE_STEP - bm;
+	return (REST_TIER - tier) * TIER_SCORE_STEP - bm;
 }
 
 /** Score and order SQL for a relevance search over `search_fts` joined to `search_docs d`. */
@@ -156,7 +163,7 @@ export function rankingSql(search: string, config: RankingConfig = DEFAULT_RANKI
 	const order = "ORDER BY tier, bm, d.id ASC";
 	const text = search.trim().replace(/\s+/g, " ");
 	const q = isUnquoted(text) ? normalizeTitle(text) : "";
-	if (!q) return { select: `3 AS tier, ${bm} AS bm`, binds: [], order };
+	if (!q) return { select: `${REST_TIER} AS tier, ${bm} AS bm`, binds: [], order };
 
 	const multiWord = q.includes(" ");
 	// Precomputed by migration 0002's triggers from normalizedSql(), so no per-row normalisation here.
@@ -180,8 +187,14 @@ export function rankingSql(search: string, config: RankingConfig = DEFAULT_RANKI
 			whens.push("WHEN d.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?) THEN 2");
 			binds.push(`"${text.replaceAll('"', '""')}"`);
 		}
+		// Tier 3: every searchable word somewhere in the document (the words OR together to match).
+		const all = config.allWordsTier ? toMatch(text, "all") : null;
+		if (all?.kind === "match") {
+			whens.push("WHEN d.rowid IN (SELECT rowid FROM search_fts WHERE search_fts MATCH ?) THEN 3");
+			binds.push(all.expr);
+		}
 	}
-	return { select: `CASE ${whens.join(" ")} ELSE 3 END AS tier, ${bm} AS bm`, binds, order };
+	return { select: `CASE ${whens.join(" ")} ELSE ${REST_TIER} END AS tier, ${bm} AS bm`, binds, order };
 }
 
 /** The api Worker's Azure rewrite of an unquoted query (`src/boostUnquotedPhrase.ts`): `"q"^N OR (terms)`. */
