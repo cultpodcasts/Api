@@ -314,6 +314,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"put /staged-submissions/{id}/choices": {
+		kind: "authorised",
+		anyOf: ["curate", "curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"post /staged-submissions/{id}/commit": {
 		kind: "authorised",
 		anyOf: ["curate", "curate:supervised"],
@@ -335,6 +341,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 	"post /staged-submissions/{id}/return": {
 		kind: "authorised",
 		anyOf: ["supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /discovery-submissions/convert-to-staged": {
+		kind: "authorised",
+		anyOf: ["admin"],
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},

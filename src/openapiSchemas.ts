@@ -1515,6 +1515,13 @@ export const discoverySubmissionReleaseRequestSchema = z.object({
 });
 
 /** Api.Dtos.DiscoveryReportReleaseRequestDto — POST /discovery-reports/{id}/release (admin). */
+/** Api.Dtos.DiscoverySubmissionConversionResponse (RPP #2253): 202 of POST /discovery-submissions/convert-to-staged. */
+export const discoverySubmissionConversionResponseSchema = z.object({
+	queued: z.number().int(),
+	notQueued: z.number().int(),
+	needsAttention: z.number().int().describe("Submissions part-way through an apply, left as they are.")
+});
+
 export const discoveryReportReleaseRequestSchema = z.object({
 	reason: z.string().nullable().optional().describe("Logged.")
 });
@@ -3257,6 +3264,18 @@ export const stagedSubmissionSubmittedBySchema = z.object({
 	permission: z.string().describe("The permission the submit was made under: `curate`, `curate:supervised` or `submit`.")
 });
 
+/**
+ * Api.Dtos.StagedSubmissionChoicesDto (RPP #2253): the curator's choices for the episode a staged item creates. The body
+ * of PUT /staged-submissions/{id}/choices, which replaces the whole set, and the `choices` property of the item.
+ */
+export const stagedSubmissionChoicesSchema = z.object({
+	keepAsPodcast: z.boolean().optional(),
+	addSubjects: z.array(z.string()).optional(),
+	removeSubjects: z.array(z.string()).optional(),
+	searchTerms: z.array(z.string()).optional().describe("Single terms added to the episode's search terms."),
+	language: z.string().optional().describe("A supported language code, or `en` for English. Omitted keeps the language the episode is created with.")
+});
+
 /** Api.Dtos.StagedSubmissionDto: the read model of GET /staged-submissions and /{id}. */
 export const stagedSubmissionSchema = z.object({
 	id: z.string().uuid(),
@@ -3272,6 +3291,7 @@ export const stagedSubmissionSchema = z.object({
 	updatedAt: isoDateTime,
 	expiresAt: isoDateTime,
 	discardReason: z.string().optional(),
+	choices: stagedSubmissionChoicesSchema.optional().describe("RPP #2253: the curator's saved choices. Omitted when none are saved."),
 	submittedBy: stagedSubmissionSubmittedBySchema.optional().describe(
 		"RPP #1867: who submitted the item. Sent only to a caller who reads any subject's items (`curate`, `curate:supervised` or `supervise`); omitted (never null) for a `submit`-only caller, even on their own item. The Worker forwards it verbatim."
 	),

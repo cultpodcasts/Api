@@ -101,6 +101,7 @@ import {
 	MoveNewsReportToTvShowRoute,
 	MovePodcastEpisodesToNewsRoute,
 	PostDiscoveryReportReleaseRoute,
+	PostDiscoverySubmissionsConvertToStagedRoute,
 	PostDiscoverySessionClearVotesRoute,
 	PostDiscoverySessionIncludeRoute,
 	PostDiscoverySessionSyncDocumentsRoute,
@@ -120,6 +121,7 @@ import {
 	PostStagedSubmissionDiscardRoute,
 	PostStagedSubmissionReturnRoute,
 	PostStagedSubmissionsCommitHighConfidenceRoute,
+	PutStagedSubmissionChoicesRoute,
 	PostEliminationTermsRoute,
 	PutXPostOrderRoute,
 	PostSupportedLanguagesRoute,
@@ -338,6 +340,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/discovery-submissions/:id/release", PostDiscoverySubmissionReleaseRoute);
 	add("post", "/discovery-submissions/:id/state", PostDiscoverySubmissionStateRoute);
 	add("delete", "/discovery-submissions/:id/subject-suggestions/:suggestionId", DeleteDiscoverySubmissionSubjectSuggestionRoute);
+	add("post", "/discovery-submissions/convert-to-staged", PostDiscoverySubmissionsConvertToStagedRoute);
 	add("post", "/discovery-reports/:id/release", PostDiscoveryReportReleaseRoute);
 	// commit-high-confidence is a one-segment POST and the id routes are `:id/<verb>`: no clash.
 	add("get", "/signed-out-submissions", GetSignedOutSubmissionsRoute);
@@ -348,6 +351,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/staged-submissions/:id", GetStagedSubmissionRoute);
 	add("post", "/staged-submissions/commit-high-confidence", PostStagedSubmissionsCommitHighConfidenceRoute);
 	add("post", "/staged-submissions/:id/commit", PostStagedSubmissionCommitRoute);
+	add("put", "/staged-submissions/:id/choices", PutStagedSubmissionChoicesRoute);
 	add("post", "/staged-submissions/:id/discard", PostStagedSubmissionDiscardRoute);
 	add("post", "/staged-submissions/:id/approve", PostStagedSubmissionApproveRoute);
 	add("post", "/staged-submissions/:id/return", PostStagedSubmissionReturnRoute);

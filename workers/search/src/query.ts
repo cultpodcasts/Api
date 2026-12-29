@@ -9,6 +9,8 @@
  *   +             -> AND
  *   |             -> OR
  *   -term         -> NOT term (at a term boundary only)
+ *   - or --       -> standing alone (before a space or the end) it is punctuation, so a
+ *                    pasted "Title - Subtitle" excludes nothing
  *   AND / OR / NOT-> plain terms, not operators (simple syntax has no keywords;
  *                    the stopword filter then drops and/or/not, matching Azure)
  *   "a b"         -> phrase
@@ -30,6 +32,7 @@
  * so user text can never inject FTS5 syntax. The expression is folded
  * left-to-right; runs of one operator stay flat and parentheses mark each
  * operator change, which keeps binding deterministic and nesting shallow.
+ * An atom with no letter or digit (a lone `&` or `:`) is left out.
  * A leading/solitary negated atom has nothing to subtract from and is dropped.
  */
 
@@ -49,6 +52,9 @@ const STOPWORDS = new Set([
 	"into", "is", "it", "no", "not", "of", "on", "or", "such", "that", "the",
 	"their", "then", "there", "these", "they", "this", "to", "was", "will", "with",
 ]);
+
+/** What `unicode61` indexes: letters, numbers and private-use characters. */
+const HAS_TOKEN = /[\p{L}\p{N}\p{Co}]/u;
 
 interface Atom {
 	text: string; // raw inner text (phrase or term), unescaped
@@ -75,6 +81,11 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 	const n = q.length;
 
 	const push = (atom: Atom) => {
+		// The tokenizer makes no token of punctuation alone, and an empty string ANDed in matches nothing.
+		if (!HAS_TOKEN.test(atom.text)) {
+			negate = false;
+			return;
+		}
 		atoms.push({ atom, op: pendingOp ?? defaultOp });
 		pendingOp = null;
 		negate = false;
@@ -97,8 +108,9 @@ export function toMatch(q: string, mode: SearchMode = "any"): MatchResult {
 			continue;
 		}
 		if (c === "-") {
-			negate = true;
-			i++;
+			while (q[i] === "-") i++;
+			// Only dashes attached to what follows are NOT.
+			if (i < n && !" \t\n\r)".includes(q[i])) negate = true;
 			continue;
 		}
 		if (c === '"') {

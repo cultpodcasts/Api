@@ -8,6 +8,7 @@ import {
 	postDiscoverySubmissionRetry,
 	postDiscoverySubmissionState,
 	postDiscoveryReportRelease,
+	postDiscoverySubmissionsConvertToStaged,
 	putDiscoverySubmissionReview
 } from "../src/discoverySubmissions";
 import { appWithPermissions, authJsonHeaders, testEnv } from "./honoTestApp";
@@ -233,6 +234,29 @@ describe("discovery-submissions proxy", () => {
 		expect(await resp.json()).toEqual(body);
 	});
 
+	describe("convert held submissions to staged items (cultpodcasts/RedditPodcastPoster#2253)", () => {
+		const convert = () =>
+			appWithPermissions("/discovery-submissions/convert-to-staged", "post", postDiscoverySubmissionsConvertToStaged, ["admin"])
+				.request("/discovery-submissions/convert-to-staged", { method: "POST", headers: authJsonHeaders }, testEnv());
+
+		it("posts no body and passes the 202 counts through", async () => {
+			const counts = { queued: 2, notQueued: 0, needsAttention: 1 };
+			const fetchMock = stubAzure(202, counts);
+			const resp = await convert();
+			expect(resp.status).toBe(202);
+			expect(await resp.json()).toEqual(counts);
+			const [url, init] = fetchMock.mock.calls[0];
+			expect(String(url)).toMatch(/\/api\/DiscoverySubmissions\/convert-to-staged$/);
+			expect(init?.method).toBe("POST");
+			expect(init?.body ?? null).toBeNull();
+		});
+
+		it("passes Azure's 404 through when staging is off", async () => {
+			stubAzure(404, {});
+			expect((await convert()).status).toBe(404);
+		});
+	});
+
 	it("denies report release to supervise without calling Azure", async () => {
 		const fetchMock = stubAzure(200, {});
 		const app = appWithPermissions("/discovery-reports/:id/release", "post", postDiscoveryReportRelease, ["supervise", "curate"]);
@@ -257,7 +281,8 @@ describe("discovery-submissions proxy", () => {
 			{ name: "retry", method: "post", route: "/discovery-submissions/:id/retry", url: `/discovery-submissions/${id}/retry`, handler: postDiscoverySubmissionRetry, allowed: ["supervise", "admin"] },
 			{ name: "release", method: "post", route: "/discovery-submissions/:id/release", url: `/discovery-submissions/${id}/release`, handler: postDiscoverySubmissionRelease, allowed: ["supervise", "admin"] },
 			{ name: "state", method: "post", route: "/discovery-submissions/:id/state", url: `/discovery-submissions/${id}/state`, handler: postDiscoverySubmissionState, allowed: ["admin"] },
-			{ name: "report release", method: "post", route: "/discovery-reports/:id/release", url: `/discovery-reports/${id}/release`, handler: postDiscoveryReportRelease, allowed: ["admin"] }
+			{ name: "report release", method: "post", route: "/discovery-reports/:id/release", url: `/discovery-reports/${id}/release`, handler: postDiscoveryReportRelease, allowed: ["admin"] },
+			{ name: "convert to staged", method: "post", route: "/discovery-submissions/convert-to-staged", url: "/discovery-submissions/convert-to-staged", handler: postDiscoverySubmissionsConvertToStaged, success: 202, allowed: ["admin"] }
 		];
 		const permissions = ["curate", "curate:supervised", "supervise", "admin"];
 		const cases = routes.flatMap((r) => permissions.map((p) => [r.name, p, r.allowed.includes(p), r] as const));
