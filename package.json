@@ -14,6 +14,8 @@
     "search:ranking": "vitest run --config workers/search/harness/vitest.config.ts",
     "search:ranking:live": "vitest run --config workers/search/harness/vitest.live.config.ts",
     "search:replay:live": "vitest run --config workers/search/harness/vitest.live.config.ts workers/search/harness/live-replay.live.ts",
+    "search:burst:dev": "wrangler dev -c ./workers/search/harness/burst-caller/wrangler.jsonc -c ./wrangler.search.jsonc --env local --persist-to ./.wrangler/state --ip 127.0.0.1 --port 8789",
+    "search:burst": "node ./workers/search/harness/burst.mjs",
     "search:load-test": "node ./workers/search/harness/load-test.mjs",
     "publish:contract:production": "node ./scripts/publish-streaming-submit-contract.mjs production",
     "publish:contract:staging": "node ./scripts/publish-streaming-submit-contract.mjs staging",

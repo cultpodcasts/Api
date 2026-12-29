@@ -134,8 +134,10 @@ async function docsSearchTraced(
 	let slot;
 	if (long) {
 		const waitStarted = Date.now();
-		slot = await takeLongSearchSlot(env.LONG_SEARCH_GATE, requestId);
-		console.info("search: long search slot", { requestId, waitMs: Date.now() - waitStarted, busy: slot.busy });
+		slot = await takeLongSearchSlot(env.LONG_SEARCH_GATE, requestId, request.signal);
+		console.info("search: long search slot", { requestId, waitMs: Date.now() - waitStarted, busy: slot.busy, gone: slot.gone });
+		// Nobody is left to answer, so nothing is read.
+		if (slot.gone) return json(SERVICE_UNAVAILABLE, 503);
 		if (slot.busy) {
 			logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503 });
 			return json(SERVICE_UNAVAILABLE, 503, {

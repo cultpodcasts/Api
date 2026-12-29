@@ -631,7 +631,16 @@ hedged (a second read would run outside the limit). A slot not given back is tak
 cannot be reached the search runs without a slot (`search: long search gate unavailable`).
 
 The api Worker's D1 primary call gives such a search 20 s instead of 3 s and does not send it again. The website sets
-no timeout of its own on `/search`. The shadow sampler's timeouts are unchanged.
+no timeout of its own on `/search`. The shadow sampler treats such a search the same way (20 s, not sent again after a
+timeout or a busy answer, `d1.error = "busy"`), so what it logs is what a D1-primary search would see.
+
+A search whose caller has gone leaves the queue: it takes no start and no slot, and nothing is read for it. The Worker
+hears that on `request.signal` (`enable_request_signal` in `wrangler.search.jsonc`) and passes it to the gate. Without
+it, the abandoned searches of a burst kept taking the slots of the next ones (25-search burst, 29 Dec 2026).
+
+To see it locally (synthetic words, no remote D1): `npm run search:migrate:local`, then `npm run search:burst:dev`
+and, in a second terminal, `npm run search:burst` ([`harness/burst.mjs`](harness/burst.mjs)). The last line is what a
+further long search waits after the burst's callers have gone: about 3 s, against about 15 s without the flag.
 
 1. **api Worker (primary).** `src/rewriteLegacyPodcastNameInSearchRequest.ts` rewrites
    `podcastName` to `seriesName` in `filter`, `orderby`, `select` and `facets` before the body

@@ -180,6 +180,7 @@ function maybeScheduleSearchShadow(
 			topN: config.topN,
 			timeoutMs: config.timeoutMs,
 			retryTimeoutMs: config.retryTimeoutMs,
+			long: mayBeLongSearch(request.query),
 			requestId: request.requestId,
 			query: request.query,
 			filter: request.filter,
