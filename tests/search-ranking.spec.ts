@@ -151,6 +151,13 @@ describe("SP-1.8 ranking", () => {
 			expect((await ids(db, "harbour lanterns")).slice(0, 2)).toEqual(["both-words", "one-word"]);
 		});
 
+		it.each(["harbour & lanterns", "harbour : lanterns"])("%s still ranks the document holding every word first", async (query) => {
+			const db = corpus();
+			upsertSearchDoc(db, { id: "both-words", title: "Episode 40", description: `${filler} lanterns ${filler} harbour` });
+			upsertSearchDoc(db, { id: "one-word", title: "Lanterns, lanterns", series_name: "Lanterns", description: "Lanterns lanterns." });
+			expect((await ids(db, query)).slice(0, 2)).toEqual(["both-words", "one-word"]);
+		});
+
 		it("ranks a title holding the word above a description that repeats it", async () => {
 			const db = corpus();
 			upsertSearchDoc(db, {

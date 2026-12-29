@@ -53,6 +53,13 @@ describe("toMatch: Azure simple syntax -> FTS5 MATCH", () => {
 		expect(expr("(lodge -) night")).toBe('"lodge" OR "night"');
 	});
 
+	it("leaves out an atom with no letter or digit, which would match nothing", () => {
+		expect(expr("harbour & lanterns", "all")).toBe('"harbour" AND "lanterns"');
+		expect(expr('harbour : ":" lanterns')).toBe('"harbour" OR "lanterns"');
+		expect(expr("harbour 1973", "all")).toBe('"harbour" AND "1973"');
+		expect(expr("&")).toBe("none");
+	});
+
 	it("still reads a dash attached to a word or phrase as NOT", () => {
 		expect(expr('lodge -"night shift"')).toBe('("lodge") NOT "night shift"');
 		expect(expr("lodge - shift -night")).toBe('("lodge" OR "shift") NOT "night"');
