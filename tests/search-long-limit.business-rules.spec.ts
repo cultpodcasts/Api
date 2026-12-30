@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { docsSearch } from "../workers/search/src/docs-search";
+import type { SearchEnv } from "../workers/search/src/env";
+import { runSearchShadow, snapshotSearchResponse, type SearchShadowLog } from "../src/searchShadow";
 import {
 	isLongSearch,
 	LONG_SEARCH_CONCURRENCY,
@@ -19,6 +24,7 @@ import {
 	SEARCH_LONG_MIN_WORDS,
 	SEARCH_PRIMARY_LONG_TIMEOUT_MS
 } from "../src/searchEngine";
+import { d1, d1Spy, migratedSearchDb } from "./support/searchD1";
 
 /** Api#525: long searches take turns, the limit is one for all copies of the search Worker. */
 
@@ -166,5 +172,124 @@ describe("the shared gate", () => {
 
 		expect(slot.busy).toBe(false);
 		await slot.release();
+	});
+});
+
+describe("a caller that has gone (Api #525)", () => {
+	/** Fills the window, so the next search has to wait for it to move. */
+	const fillWindow = async (ns: DurableObjectNamespace) => {
+		for (let i = 0; i < LONG_SEARCH_STARTS_PER_WINDOW; i++) await (await takeLongSearchSlot(ns, "x")).release();
+	};
+
+	it("leaves the queue at once: it takes no start and holds no slot from those behind it", async () => {
+		const { ns } = namespace();
+		await fillWindow(ns);
+		const callers = Array.from({ length: LONG_SEARCH_STARTS_PER_WINDOW * LONG_SEARCH_CONCURRENCY }, () => new AbortController());
+		const gone = callers.map((caller, i) => takeLongSearchSlot(ns, String(i), caller.signal));
+		let next: number | undefined;
+		const began = Date.now();
+		void takeLongSearchSlot(ns, "next").then(() => (next = Date.now() - began));
+		await vi.advanceTimersByTimeAsync(1_500);
+
+		callers.forEach((caller) => caller.abort());
+		await vi.advanceTimersByTimeAsync(LONG_SEARCH_WINDOW_MS);
+
+		expect((await Promise.all(gone)).every((slot) => slot.gone)).toBe(true);
+		expect(next).toBe(LONG_SEARCH_WINDOW_MS);
+	});
+
+	it("is not let through without a slot, as an unreachable gate would let it", async () => {
+		const { ns } = namespace();
+		const caller = new AbortController();
+		caller.abort();
+
+		const slot = await takeLongSearchSlot(ns, "1", caller.signal);
+
+		expect(slot).toMatchObject({ gone: true, busy: false });
+		expect(console.warn).not.toHaveBeenCalled();
+	});
+
+	it("is not read for on D1", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => {});
+		const spy = d1Spy();
+		const { ns } = namespace();
+		const caller = new AbortController();
+		caller.abort();
+
+		await docsSearch(
+			new Request("https://search/indexes/x/docs/search", {
+				method: "POST",
+				body: JSON.stringify({ search: "one two three" }),
+				signal: caller.signal
+			}),
+			{ SEARCH_DB: d1(migratedSearchDb(), { spy }), LONG_SEARCH_GATE: ns, searchEnvironment: "local" } as unknown as SearchEnv
+		);
+
+		expect(spy.sessions).toEqual([]);
+	});
+
+	it("is noticed by the search Worker: its config sends the abort on request.signal", () => {
+		const config = readFileSync(resolve(process.cwd(), "wrangler.search.jsonc"), "utf8");
+		expect(config).toContain('"compatibility_flags": ["enable_request_signal"]');
+	});
+});
+
+describe("the shadow of a long search (Api #525)", () => {
+	const shadow = (fetch: (url: string, init?: RequestInit) => Promise<Response>, logs: SearchShadowLog[], long: boolean) =>
+		runSearchShadow({
+			fetcher: { fetch } as unknown as Fetcher,
+			url: "https://search/indexes/test/docs/search",
+			requestBody: "{}",
+			azure: snapshotSearchResponse(200, 20, { value: [] }, 10),
+			topN: 10,
+			timeoutMs: 1_500,
+			retryTimeoutMs: 5_000,
+			long,
+			sleep: async () => {},
+			log: (row) => logs.push(row)
+		});
+	const answersAfter = (ms: number, response: () => Response) => () =>
+		new Promise<Response>((resolve) => setTimeout(() => resolve(response()), ms));
+
+	it("waits as long as a D1-primary search would, and sees the answer of one that waited its turn", async () => {
+		const fetch = vi.fn(answersAfter(LONG_SEARCH_WINDOW_MS + 1_000, () => Response.json({ value: [] })));
+		const logs: SearchShadowLog[] = [];
+
+		const done = shadow(fetch, logs, true);
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_LONG_TIMEOUT_MS);
+
+		expect((await done).d1.status).toBe(200);
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("is not sent again after a timeout: it would queue a second time", async () => {
+		const fetch = vi.fn(() => new Promise<Response>(() => {}));
+		const logs: SearchShadowLog[] = [];
+
+		const done = shadow(fetch, logs, true);
+		await vi.advanceTimersByTimeAsync(SEARCH_PRIMARY_LONG_TIMEOUT_MS);
+
+		expect(await done).toMatchObject({ attempts: 1, d1: { error: "timeout" } });
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("is not sent again when it waited out its turn, and is logged as busy", async () => {
+		const fetch = vi.fn(async () => new Response(null, { status: 503, headers: { [SEARCH_BUSY_HEADER]: "1" } }));
+		const logs: SearchShadowLog[] = [];
+
+		const payload = await shadow(fetch, logs, true);
+
+		expect(payload).toMatchObject({ attempts: 1, d1: { status: 503, error: "busy" }, slo: { d1Unavailable: true } });
+		expect(fetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("leaves a short search's budgets and retry as they were", async () => {
+		const fetch = vi.fn(() => new Promise<Response>(() => {}));
+		const logs: SearchShadowLog[] = [];
+
+		const done = shadow(fetch, logs, false);
+		await vi.advanceTimersByTimeAsync(1_500 + 5_000);
+
+		expect(await done).toMatchObject({ attempts: 2, retryReason: "timeout" });
 	});
 });

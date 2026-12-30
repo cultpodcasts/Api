@@ -180,6 +180,7 @@ function maybeScheduleSearchShadow(
 			topN: config.topN,
 			timeoutMs: config.timeoutMs,
 			retryTimeoutMs: config.retryTimeoutMs,
+			long: mayBeLongSearch(request.query),
 			requestId: request.requestId,
 			query: request.query,
 			filter: request.filter,
@@ -358,16 +359,22 @@ function serveSearchSuccess(
 	searchLog.add({ searchStatus: 200, engine, durationMs: Date.now() - started });
 	if (searchLog.error) {
 		searchLog.emitError();
-	} else if (
-		(searchLog.mode == searchMode.shortnerFallback || searchLog.mode == searchMode.episode) &&
-		Array.isArray(body.value) &&
-		body.value.length == 1
-	) {
-		searchLog.add({ searchResult: body.value[0] as { podcastName?: string; episodeTitle?: string } });
-		searchLog.emit();
 	} else {
-		searchLog.add({ results: Array.isArray(body.value) ? body.value.length : undefined });
-		searchLog.emit();
+		if (
+			(searchLog.mode == searchMode.shortnerFallback || searchLog.mode == searchMode.episode) &&
+			Array.isArray(body.value) &&
+			body.value.length == 1
+		) {
+			searchLog.add({ searchResult: body.value[0] as { podcastName?: string; episodeTitle?: string } });
+		} else {
+			searchLog.add({ results: Array.isArray(body.value) ? body.value.length : undefined });
+		}
+		// An odd request that was still answered is worth seeing, but it is not an error (Api #599).
+		if (searchLog.unrecognisedSearchFilter || searchLog.missingSearch) {
+			searchLog.emitWarn();
+		} else {
+			searchLog.emit();
+		}
 	}
 	return c.json(body, 200);
 }

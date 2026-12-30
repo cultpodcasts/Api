@@ -105,10 +105,74 @@ describe("SP-1.8 ranking", () => {
 			expect((await ids(corpus(), "house"))[0]).not.toBe("faderhuset");
 		});
 
+		// Made-up titles. The competitors repeat the words in short, heavily weighted fields, so word scoring alone puts them first.
+		it.each([
+			["a title ending in a bracketed year", "Harbour Lights (1973)", "harbour-film"],
+			["the same title typed without brackets", "harbour lights 1973", "harbour-film"],
+			["a one-letter title with a bracketed year", "A (1998)", "a-film"],
+			["a title with a spaced dash and a stopword after it", "Night Shift - The Lodge", "night-shift-film"]
+		])("%s", async (_name, query, first) => {
+			const db = corpus();
+			const doc = (id: string, title: string, fields: Record<string, unknown> = {}) =>
+				upsertSearchDoc(db, { id, title, description: null, release: "2026-01-01T00:00:00Z", ...fields });
+			doc("harbour-film", "Harbour Lights (1973)", { kind: "Film", description: "A long documentary about a small town and the people who lived there for many years." });
+			doc("harbour-episode", "Harbour Lights (1973) | Harbour Lights 1973", { series_name: "Harbour Lights 1973" });
+			doc("a-film", "A (1998)", { kind: "Film", description: "A long documentary filmed inside one organisation over the course of a year." });
+			doc("year-episode", "Tour 1998 1998 1998", { series_name: "1998" });
+			doc("night-shift-film", "Night Shift - The Lodge", { kind: "Film", description: "The story of the lodge and the people of the town." });
+			doc("night-episode", "Lodge night shift lodge", { series_name: "Night Shift Lodge" });
+			expect((await ids(db, query))[0]).toBe(first);
+		});
+
 		it("does not reorder an explicit release sort", async () => {
 			const db = corpus();
 			upsertSearchDoc(db, { id: "newer", title: "House notes", release: "2026-06-01T00:00:00Z" });
 			expect((await ids(db, "Father's House", { orderby: "release desc" }))[0]).toBe("newer");
+		});
+	});
+
+	describe("brackets and lone dashes are not operators", () => {
+		it.each(["Harbour Lights (1973)", "(1973) Harbour Lights", "Night Shift - The Lodge", "lodge -", "Night Shift -- The Lodge", "lodge ---"])("%s is read as a title", (q) => {
+			expect(isUnquoted(q)).toBe(true);
+		});
+
+		it.each(["lodge -night", "lodge --night", "lodge (-night)", "lodge (+night)", "lodge + night", "(lodge | night)"])("%s still is not", (q) => {
+			expect(isUnquoted(q)).toBe(false);
+		});
+	});
+
+	describe("relevance over the whole description", () => {
+		const filler = "A long conversation about many other things that happened over the years. ".repeat(6);
+
+		it("ranks a document holding every typed word above one that repeats only some of them", async () => {
+			const db = corpus();
+			upsertSearchDoc(db, { id: "both-words", title: "Episode 40", description: `${filler} lanterns ${filler} harbour` });
+			upsertSearchDoc(db, { id: "one-word", title: "Lanterns, lanterns", series_name: "Lanterns", description: "Lanterns lanterns." });
+			expect((await ids(db, "harbour lanterns")).slice(0, 2)).toEqual(["both-words", "one-word"]);
+		});
+
+		it.each(["harbour & lanterns", "harbour : lanterns"])("%s still ranks the document holding every word first", async (query) => {
+			const db = corpus();
+			upsertSearchDoc(db, { id: "both-words", title: "Episode 40", description: `${filler} lanterns ${filler} harbour` });
+			upsertSearchDoc(db, { id: "one-word", title: "Lanterns, lanterns", series_name: "Lanterns", description: "Lanterns lanterns." });
+			expect((await ids(db, query)).slice(0, 2)).toEqual(["both-words", "one-word"]);
+		});
+
+		it("ranks a title holding the word above a description that repeats it", async () => {
+			const db = corpus();
+			upsertSearchDoc(db, {
+				id: "in-title",
+				title: "The quiet rise and slow fall of the Ashgrove fellowship in a small northern town",
+				description: filler
+			});
+			upsertSearchDoc(db, { id: "in-description", title: "Weekly", description: `${filler} Ashgrove Ashgrove` });
+			// Documents without the word, so bm25 has something to compare against.
+			for (let i = 0; i < 20; i++) upsertSearchDoc(db, { id: `other-${i}`, title: `Other ${i}`, description: filler });
+			expect((await ids(db, "Ashgrove"))[0]).toBe("in-title");
+		});
+
+		it.each(['"harbour" lanterns', "harbour -ferry lanterns"])("%s is not lifted by holding every word", (query) => {
+			expect(rankingSql(query).binds).toEqual([]);
 		});
 	});
 
@@ -233,7 +297,7 @@ describe("SP-1.8 ranking", () => {
 	});
 
 	it("keeps the page statement inside D1's 100 bound parameters with a ranked search", async () => {
-		// A two-word unquoted search binds the MATCH, 5 ranking values, LIMIT and OFFSET: 92 left for the filter.
+		// A two-word unquoted search binds the MATCH, 6 ranking values, LIMIT and OFFSET: 91 left for the filter.
 		const status = async (n: number) => {
 			const filter = Array.from({ length: n }, (_, i) => `id eq 'x${i}'`).join(" or ");
 			const resp = await searchWorker.fetch(
@@ -242,9 +306,9 @@ describe("SP-1.8 ranking", () => {
 			);
 			return { status: resp.status, body: (await resp.json()) as any };
 		};
-		expect((await status(92)).status).toBe(200);
-		const over = await status(93);
+		expect((await status(91)).status).toBe(200);
+		const over = await status(92);
 		expect(over.status).toBe(400);
-		expect(over.body.error.message).toMatch(/at most 92 comparisons/);
+		expect(over.body.error.message).toMatch(/at most 91 comparisons/);
 	});
 });

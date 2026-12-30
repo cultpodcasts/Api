@@ -134,8 +134,10 @@ async function docsSearchTraced(
 	let slot;
 	if (long) {
 		const waitStarted = Date.now();
-		slot = await takeLongSearchSlot(env.LONG_SEARCH_GATE, requestId);
-		console.info("search: long search slot", { requestId, waitMs: Date.now() - waitStarted, busy: slot.busy });
+		slot = await takeLongSearchSlot(env.LONG_SEARCH_GATE, requestId, request.signal);
+		console.info("search: long search slot", { requestId, waitMs: Date.now() - waitStarted, busy: slot.busy, gone: slot.gone });
+		// Nobody is left to answer, so nothing is read.
+		if (slot.gone) return json(SERVICE_UNAVAILABLE, 503);
 		if (slot.busy) {
 			logSlowIfNeeded(trace, RequestOutcome.D1Failure, { status: 503 });
 			return json(SERVICE_UNAVAILABLE, 503, {
@@ -397,7 +399,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 		: "";
 	const withBinds = subjectHits.flatMap((hit) => hit.binds);
 	// Lists bind as one JSON parameter, so only a filter with ~100 separate comparisons gets here.
-	// The page statement also binds the MATCH, the ranking values (at most 5), LIMIT and OFFSET.
+	// The page statement also binds the MATCH, the ranking values (at most 6), LIMIT and OFFSET.
 	// CTE binds are first: the WITH clause is written before SELECT.
 	const reserved = matchBinds.length + (rank?.binds.length ?? 0) + 2;
 	const filterValues = withBinds.length + filterBinds.length;

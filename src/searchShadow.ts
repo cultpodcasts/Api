@@ -1,5 +1,5 @@
 import type { Env } from "./Env";
-import { d1SearchFetchErrorMessage, fetchD1Search, parseSearchTimeoutMs, type D1SearchFetchResult } from "./searchEngine";
+import { d1SearchFetchErrorMessage, fetchD1Search, parseSearchTimeoutMs, type D1SearchFetchResult, SEARCH_PRIMARY_LONG_TIMEOUT_MS } from "./searchEngine";
 import { writeShadowDataPoint } from "./searchShadowSoak";
 
 /** Service-binding origin; the search Worker ignores the host and routes on the path. */
@@ -169,6 +169,9 @@ export type SearchShadowLog = SearchShadowPaging & {
 	retryReason?: ShadowRetryReason;
 };
 
+/** `d1.error` of a long search the search Worker refused after its longest wait (Api #525). */
+export const SEARCH_SHADOW_BUSY_ERROR = "busy";
+
 /**
  * Why a shadow D1 attempt is worth one more try (Api #346):
  * - `timeout`: the attempt hit its abort (a hung or slow D1 read).
@@ -185,6 +188,8 @@ export type ShadowRetryReason = "timeout" | "transient";
 const OVERLOAD_PATTERN = /overloaded|too many resources consumed|too many requests queued/i;
 
 export function shadowRetryReason(snap: SearchEngineSnapshot): ShadowRetryReason | null {
+	// A long search that waited out its turn would only join the queue again (Api #525).
+	if (snap.error === SEARCH_SHADOW_BUSY_ERROR) return null;
 	if (snap.error === "timeout" && snap.status === undefined) return "timeout";
 	if (snap.status === 429 || snap.status === 503) return "transient";
 	const serverSide = snap.status === undefined || snap.status >= 500;
@@ -384,6 +389,8 @@ export type SearchShadowRun = {
 	 * never shorter than `timeoutMs`.
 	 */
 	retryTimeoutMs?: number;
+	/** The search may wait its turn in the search Worker (Api #525, `mayBeLongSearch`). */
+	long?: boolean;
 	/** Waits before a transient retry; injectable for tests. Default `setTimeout`. */
 	sleep?: (ms: number) => Promise<void>;
 	/** Jitter source for the transient-retry backoff; injectable for tests. Default `Math.random`. */
@@ -397,7 +404,9 @@ export type SearchShadowRun = {
 function snapshotFromD1Fetch(fetched: D1SearchFetchResult, topN: number): SearchEngineSnapshot {
 	let error: string | undefined;
 	if (!fetched.ok) {
-		error = compactSearchError(fetched.body, fetched.status) ?? d1SearchFetchErrorMessage(fetched);
+		error = fetched.busy
+			? SEARCH_SHADOW_BUSY_ERROR
+			: compactSearchError(fetched.body, fetched.status) ?? d1SearchFetchErrorMessage(fetched);
 	}
 	const snap = snapshotSearchResponse(fetched.status, fetched.latencyMs, fetched.body, topN, error);
 	if (fetched.servedByRegion) snap.servedByRegion = fetched.servedByRegion;
@@ -431,8 +440,10 @@ async function fetchShadowD1Once(
  */
 export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShadowLog> {
 	const write = args.log ?? ((payload: SearchShadowLog) => console.info(payload));
-	const timeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
-	const retryTimeoutMs = Math.max(timeoutMs, args.retryTimeoutMs ?? DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS);
+	const shortTimeoutMs = args.timeoutMs ?? DEFAULT_SEARCH_SHADOW_TIMEOUT_MS;
+	const retryTimeoutMs = Math.max(shortTimeoutMs, args.retryTimeoutMs ?? DEFAULT_SEARCH_SHADOW_RETRY_TIMEOUT_MS);
+	// A long search may wait its turn, so it gets the D1-primary budget and, on a timeout, no second attempt (Api #525).
+	const timeoutMs = args.long ? SEARCH_PRIMARY_LONG_TIMEOUT_MS : shortTimeoutMs;
 	const sleep = args.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 	// Race the whole call (answer and body) against the timeout, and abort it: a hung binding must
 	// still produce a shadow line (as unavailable) rather than sit in waitUntil until the isolate dies.
@@ -445,7 +456,8 @@ export async function runSearchShadow(args: SearchShadowRun): Promise<SearchShad
 	// poison soak SLO 1 (D1 p95 among bothOk samples).
 	let attempts = 1;
 	let d1 = await fetchShadowD1Once(args, timeoutMs);
-	const retryReason = shadowRetryReason(d1);
+	const reason = shadowRetryReason(d1);
+	const retryReason = args.long && reason === "timeout" ? null : reason;
 	if (retryReason && attempts < SEARCH_SHADOW_MAX_ATTEMPTS) {
 		if (retryReason === "transient") await sleep(shadowRetryBackoffMs(args.random));
 		attempts += 1;

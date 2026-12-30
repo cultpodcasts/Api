@@ -192,8 +192,8 @@ describe("parseSearchPrimaryConfig", () => {
 describe("wrangler SP-4.1 switches", () => {
 	const config = parseJsonc(readFileSync(resolve(process.cwd(), "wrangler.jsonc"), "utf8"));
 
-	it("leaves production on Azure / production index", () => {
-		expect(config.vars.searchPrimaryEngine).toBe(SearchEngine.Azure);
+	it("serves production from D1 / production index", () => {
+		expect(config.vars.searchPrimaryEngine).toBe(SearchEngine.D1);
 		expect(config.vars.searchD1Index).toBe(SearchD1Index.Production);
 		expect(config.vars.searchPrimaryTimeoutMs).toBeUndefined();
 		expect(config.env.local.vars.searchPrimaryEngine).toBe(SearchEngine.Azure);

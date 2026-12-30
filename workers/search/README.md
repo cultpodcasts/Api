@@ -464,10 +464,12 @@ over a service binding.
   the query (case, apostrophes, punctuation and spacing ignored, so `fathers house` finds
   *Father's House*); tier 1 (two or more words) is a title or AKA containing the query as whole
   words; tier 2 (two or more words) is the exact phrase in any searchable field, like the api
-  Worker's Azure rewrite `"q"^10 OR (q)`; everything else is tier 3. Quoted and operator searches
+  Worker's Azure rewrite `"q"^10 OR (q)`; tier 3 (two or more words) is a document holding every
+  searchable word somewhere; everything else is tier 4. Quoted and operator searches
   are not tiered and keep their phrase semantics (`"hannah w."`). Inside a tier, bm25 weights
-  follow the FTS column order: title = AKA 1.5, series name 1.25, subjects 1.25, description 1,
-  guests 0.75, curator search terms 0.5. `@search.score` is `(3 − tier) × 1000 − bm25`, so it is
+  follow the FTS column order: title = AKA 3, series name 2, subjects 2, description 1,
+  guests 0.75, curator search terms 0.5 (tuned for relevance over the full description, not for
+  likeness to Azure). `@search.score` is `(4 − tier) × 1000 − bm25`, so it is
   tier-first and only comparable within one result list (as in Azure). When the api Worker's Azure
   boost reaches D1 (`queryType: full`, `"q"^N OR (q)`), it is unwrapped first so D1 ranks the
   user's own text.
@@ -629,7 +631,16 @@ hedged (a second read would run outside the limit). A slot not given back is tak
 cannot be reached the search runs without a slot (`search: long search gate unavailable`).
 
 The api Worker's D1 primary call gives such a search 20 s instead of 3 s and does not send it again. The website sets
-no timeout of its own on `/search`. The shadow sampler's timeouts are unchanged.
+no timeout of its own on `/search`. The shadow sampler treats such a search the same way (20 s, not sent again after a
+timeout or a busy answer, `d1.error = "busy"`), so what it logs is what a D1-primary search would see.
+
+A search whose caller has gone leaves the queue: it takes no start and no slot, and nothing is read for it. The Worker
+hears that on `request.signal` (`enable_request_signal` in `wrangler.search.jsonc`) and passes it to the gate. Without
+it, the abandoned searches of a burst kept taking the slots of the next ones (25-search burst, 29 Dec 2026).
+
+To see it locally (synthetic words, no remote D1): `npm run search:migrate:local`, then `npm run search:burst:dev`
+and, in a second terminal, `npm run search:burst` ([`harness/burst.mjs`](harness/burst.mjs)). The last line is what a
+further long search waits after the burst's callers have gone: about 3 s, against about 15 s without the flag.
 
 1. **api Worker (primary).** `src/rewriteLegacyPodcastNameInSearchRequest.ts` rewrites
    `podcastName` to `seriesName` in `filter`, `orderby`, `select` and `facets` before the body

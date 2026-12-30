@@ -158,7 +158,7 @@ An `admin` sign-in is refused by these three, as before.
 |------|--------------|
 | `discovery_room` | Open cards, hidden ones included, a page at a time (`compact` for up to 200), with `reportIds`, `newerReportIds` and other curators' ticks (their role only). Each card's `reportId`, the card count of each report (`reports`) and `cardsOfReports` (only those reports' cards) are there once the backend sends `reportId` |
 | `discovery_submissions` | The caller's own held submissions, or one with the cards accepted or written about |
-| `discovery_submit` | A curation, or an empty round (`emptyRound`), held for a supervisor. `idempotencyKey` is required and always sent |
+| `discovery_submit` | A curation, or an empty round (`emptyRound`), for a supervisor: held, or [staged](#staged-answer). `idempotencyKey` is required and always sent |
 
 Each calls the Worker's own `/discovery-curation` and `/discovery-submissions` routes with the caller's token. A later
 page of `discovery_room` needs the first page's `reportIds` and is refused once the open reports have changed, because a
@@ -173,6 +173,15 @@ left out and `cardsOfReports` is refused. The backend is RedditPodcastPoster#221
 before these are; for a person's sign-in, RedditPodcastPoster#2224 must be deployed too.
 
 A `discovery_submit` call may be up to 256 KiB; every other call keeps the 64 KiB cap.
+
+### Staged answer
+
+With staged submissions on in the backend (`submitStaging:Enabled`, RedditPodcastPoster#2253) the submit is not held:
+the backend answers 200 and the tool returns `status: "staged"` with `counts`, `errorsOccurred` and one
+`{ resultId, outcome, stagedSubmissionId?, reason? }` per picked card. `outcome` is `Staged`, `AlreadyStaged`,
+`NeedsCurator` (the card stays open; `reason` says why) or `Error` (send again with the same key). Staged picks create
+no entry in `discovery_submissions`. Compact cards carry `needsCurator` when set. With the setting off the answer is
+`held`, as above.
 
 ## `search_docs` (Api#442)
 

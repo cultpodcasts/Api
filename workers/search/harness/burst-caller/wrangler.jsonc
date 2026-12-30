@@ -1,0 +1,7 @@
+// Local only (burst.mjs, Api #525): stands in for the api Worker in front of the search Worker. Never deployed.
+{
+	"name": "search-burst-caller",
+	"main": "index.js",
+	"compatibility_date": "2026-10-01",
+	"services": [{ "binding": "SEARCH", "service": "search-local" }]
+}

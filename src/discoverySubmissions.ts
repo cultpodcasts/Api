@@ -119,6 +119,23 @@ export async function postDiscoverySubmissionState(c: Auth0ActionContext): Promi
 	}, "see the API schema", { requireBody: true });
 }
 
+/**
+ * Admin only: queue every held submission to be turned into staged items (RPP #2253). No body. Azure answers 202 with
+ * the counts `queued`, `notQueued` and `needsAttention`, or 404 with `submitStaging` off.
+ */
+export async function postDiscoverySubmissionsConvertToStaged(c: Auth0ActionContext): Promise<Response> {
+	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });
+	return proxyToAzure(c, {
+		permission: "admin",
+		endpoint: Endpoint.discoverySubmissions,
+		method: "POST",
+		pathSuffix: "/convert-to-staged",
+		successStatuses: [202],
+		forwardStatuses,
+		logName
+	});
+}
+
 /** Admin only: release a report stuck in PendingSupervisor with no live submission. */
 export async function postDiscoveryReportRelease(c: Auth0ActionContext): Promise<Response> {
 	AddResponseHeaders(c, { methods: ["POST", "OPTIONS"] });

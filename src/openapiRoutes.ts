@@ -50,7 +50,8 @@ import {
 	postStagedSubmissionCommit,
 	postStagedSubmissionDiscard,
 	postStagedSubmissionReturn,
-	postStagedSubmissionsCommitHighConfidence
+	postStagedSubmissionsCommitHighConfidence,
+	putStagedSubmissionChoices
 } from "./stagedSubmissions";
 import { getProposalEpisodeFields, getProposals, postProposalApprove, postProposalReject, postProposals } from "./proposals";
 import { getSignedOutSubmissions, postSignedOutSubmissionDismiss, postSignedOutSubmissionPromote, postSignedOutSubmissionPromotePreview } from "./signedOutSubmissions";
@@ -93,6 +94,7 @@ import {
 	postDiscoverySubmissionRetry,
 	postDiscoverySubmissionState,
 	postDiscoveryReportRelease,
+	postDiscoverySubmissionsConvertToStaged,
 	putDiscoverySubmissionReview
 } from "./discoverySubmissions";
 import { getEpisode, getPodcastEpisode } from "./getEpisode";
@@ -126,9 +128,11 @@ import {
 	discoverySubmissionSetStateRequestSchema,
 	discoverySubmissionReleaseRequestSchema,
 	discoveryReportReleaseRequestSchema,
+	discoverySubmissionConversionResponseSchema,
 	discoveryReportReleaseResponseSchema,
 	discoverySubmissionHeldResponseSchema,
 	stagedSubmissionBulkResponseSchema,
+	stagedSubmissionChoicesSchema,
 	stagedSubmissionCommitOutcomeSchema,
 	signedOutSubmissionListResponseSchema,
 	signedOutSubmissionPromoteOutcomeSchema,
@@ -2057,10 +2061,10 @@ export const SubmitDiscoveryRoute = createOpenApiRoute(submitDiscovery, {
     schema: {
         tags: [OpenApiTags.Discovery],
         summary: "Submit discovery curation",
-        description: "Requires `curate`. A caller whose token also has `curate:supervised` has the submit held for a supervisor: Azure returns 202 with `{submissionId, status: \"Pending\"}` and applies nothing. Supervised curators keep `curate` (the Worker gates on it). Held submissions are reviewed and applied via `/discovery-submissions`.",
+        description: "Requires `curate`. A caller whose token also has `curate:supervised` has the submit held for a supervisor: Azure returns 202 with `{submissionId, status: \"Pending\"}` and applies nothing. With `submitStaging:Enabled` on, that caller instead gets 200: each picked card is staged (`results[].message` is `Staged`, `AlreadyStaged`, `NeedsCurator` or `Error`, with `stagedSubmissionId`) and nothing is added to the catalogue. Supervised curators keep `curate` (the Worker gates on it). Held submissions are reviewed and applied via `/discovery-submissions`.",
         request: { body: jsonBody(discoverySubmitRequestSchema) },
         responses: {
-            200: { description: "Discovery curation applied", ...contentJson(discoverySubmitResponseSchema) },
+            200: { description: "Discovery curation applied, or a supervised curator's picks staged", ...contentJson(discoverySubmitResponseSchema) },
             202: { description: "Held for supervisor review (curate:supervised caller)", ...contentJson(discoverySubmissionHeldResponseSchema) },
             400: { description: "Bad request. Supervised hold path lists `resultIds` not in the named reports.", ...contentJson(z.union([discoverySubmitBadRequestSchema, errorSchema])) },
             409: { description: "Either a requested report is awaiting supervisor review or otherwise not curatable, and `documentIds` lists them (normal and supervised paths); or the submit result with `conflict: \"KindTargetConflict\"`.", ...contentJson(z.union([discoverySubmitResponseSchema.extend({ conflict: z.literal("KindTargetConflict") }), discoverySubmitConflictSchema])) },
@@ -2323,6 +2327,21 @@ export const PostDiscoverySubmissionStateRoute = createOpenApiRoute(postDiscover
             400: { description: "Applying, None, numeric or unknown status, or reason over 4000 chars", ...contentJson(discoverySubmissionCommandOrError) },
             404: { description: "Unknown submission", ...contentJson(discoverySubmissionCommandOrError) },
             409: { description: "Missing or stale etag", ...contentJson(discoverySubmissionCommandOrError) },
+            ...serverErrorResponse,
+            ...authResponses
+        }
+    }
+});
+
+export const PostDiscoverySubmissionsConvertToStagedRoute = createOpenApiRoute(postDiscoverySubmissionsConvertToStaged, {
+    auth: discoveryReportReleaseAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Convert held submissions into staged items (admin)",
+        description: "Command, no body. Only with `submitStaging:Enabled` on (404 otherwise). Queues every held submission to be staged under its submitter; run once after the flag is turned on. A submission that cannot be staged stays held and the command can be run again.",
+        responses: {
+            202: { description: "Queued", ...contentJson(discoverySubmissionConversionResponseSchema) },
+            ...notFoundResponse,
             ...serverErrorResponse,
             ...authResponses
         }
@@ -3350,6 +3369,29 @@ export const PostStagedSubmissionCommitRoute = createOpenApiRoute(postStagedSubm
 		responses: {
 			202: { description: "Committed, AlreadyCommitted or AwaitingSupervisorReview", ...contentJson(stagedSubmissionCommitOutcomeSchema) },
 			...stagedSubmissionCommandErrors,
+			...serverErrorResponse,
+			...authResponses
+		}
+	}
+});
+
+export const PutStagedSubmissionChoicesRoute = createOpenApiRoute(putStagedSubmissionChoices, {
+	auth: stagedSubmissionCommitAuth,
+	schema: {
+		tags: [OpenApiTags.Submission],
+		summary: "Save the curator's choices on a staged submission",
+		description:
+			"Command. Does not depend on `submitStaging:Enabled`. Replaces the whole set; `{}` clears it. Needs `If-Match` (428 without it, 412 when stale). " +
+			"Azure allows `curate` without `curate:supervised`; on a supervised submitter's item, only their supervisor or an admin. " +
+			"The answer is an empty 202; GET the item for the new `etag` and `choices`. They are applied when the podcast episode is created; committing another kind while choices are saved is `InvalidDecision`.",
+		request: { params: stagedSubmissionIdParam, headers: stagedSubmissionIfMatchHeader, body: jsonBody(stagedSubmissionChoicesSchema) },
+		responses: {
+			202: { description: "Saved (empty body)" },
+			400: { description: "Unsupported language, a subject both added and removed, or a missing body", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			404: { description: "Unknown item" },
+			409: { description: "Being committed, or already committed or discarded", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			412: { description: "Stale ETag: GET the item again", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			428: { description: "`If-Match` is required", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
 			...serverErrorResponse,
 			...authResponses
 		}
