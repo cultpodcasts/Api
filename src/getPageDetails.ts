@@ -28,6 +28,7 @@ import {
 	isWellFormedItemId,
 	newsShowMatchesSegment
 } from "./hubPageDetails";
+import { pageSearchUsesD1, queryPageSearch } from "./pageSearch";
 import { playableCardTitle, playableLookupFilters, playableLookupPrefersSeries } from "./playableSearchFields";
 
 /**
@@ -120,7 +121,8 @@ async function lookupSearchEpisode(
 ): Promise<{ status: number; episode?: Record<string, unknown> }> {
 	const [seriesFilter, legacyFilter] = playableLookupFilters(podcastName, episodeId);
 	const bySeries = await runFilter(c, seriesFilter);
-	if (playableLookupPrefersSeries(bySeries)) {
+	// In D1 `podcastName` is the same column as `seriesName`, so asking again could only repeat a failure.
+	if (pageSearchUsesD1(c.env) || playableLookupPrefersSeries(bySeries)) {
 		return bySeries;
 	}
 	return runFilter(c, legacyFilter);
@@ -136,15 +138,7 @@ async function runFilter(
 		orderby: "release desc",
 		skip: "0"
 	};
-	const response = await fetch(`${c.env.apihost}`, {
-		cf: { cacheEverything: true, cacheTtl: 600 },
-		headers: {
-			"api-key": c.env.apikey,
-			"content-type": "application/json;charset=UTF-8"
-		},
-		body: JSON.stringify(search),
-		method: "POST"
-	});
+	const response = await queryPageSearch(c.env, search);
 	if (response.status !== 200) {
 		return { status: response.status };
 	}

@@ -4,7 +4,7 @@ import { buildBrandedOgImageUrl, resolveShareImageAspect, resolveShareImageAbsol
 import { GuidService } from "./guid-service";
 import { IPageDetails } from "./ipage-details";
 import { LogCollector } from "./LogCollector";
-import { oDataSearchModel } from "./oDataSearchModel";
+import { pageSearchUsesD1, queryPageSearch } from "./pageSearch";
 
 /**
  * `/news/{outlet}` (NewsReport organisation hub), `/news/{outlet}/{show}` (NewsShow hub, see
@@ -164,7 +164,8 @@ export function newsShowMatchesSegment(show: NewsShowIdentity, segment: string):
  * to a git folder, not R2/KV) and the Azure `GET /newsshow/{id}` is curator-only. The search index is the one source
  * the Worker already reads: `NewsReport` documents carry `newsShowId` + `newsShowName`.
  *
- * 1. Candidates: the segment's words are matched full-text against `newsShowName` (searchable, not filterable) with
+ * 1. Candidates, on D1: every show with a report under the organisation ({@link organisationShowsFromD1}).
+ *    On Azure: the segment's words are matched full-text against `newsShowName` (searchable, not filterable) with
  *    `searchMode: any`. `en.lucene` drops possessives (`Today's` is indexed as `today`) and keeps `Don't` as
  *    `don't`, while the slug form of a name has lost its punctuation and accents (`dont`, `todays`, `caf` from
  *    `Café`). Requiring every word (`all`) would miss those names. Loose recall is safe: step 2 is the gate,
@@ -183,15 +184,12 @@ export function newsShowMatchesSegment(show: NewsShowIdentity, segment: string):
  * is a filterable `newsShowSlug` on the search document; this lookup then becomes one exact filter and the port,
  * the full-text query and the ambiguity case can go.
  *
- * Organisation scope: the candidate query is also filtered on the outlet (`seriesName eq '{outlet}'`, then
+ * Organisation scope: the candidate query is also filtered on the outlet (`seriesName eq '{outlet}'`; on Azure then
  * `podcastName` when the live index lacks `seriesName`, as the org hub does), so only that organisation's shows are
  * candidates. Slug ambiguity is therefore judged inside one organisation.
  *
- * Cost: this is one extra Azure AI Search call per nested show hub render, and it is **not cached**. Cloudflare's
- * edge cache stores only GET and HEAD, so `cf.cacheEverything` / `cacheTtl` on {@link postSearch} do nothing for these
- * POST subrequests. A show hub render therefore makes 2 uncached calls (this lookup + the `newsShowId` hub query;
- * 3 with the legacy `podcastName` fallback). Accepted for now on the search Free tier; #1651 makes the lookup a
- * single exact filter.
+ * Cost: this is one extra search query per nested show hub render, and it is **not cached**. A show hub render
+ * therefore makes 2 uncached queries (this lookup + the `newsShowId` hub query).
  */
 export async function resolveNewsShow(
 	c: ActionContext,
@@ -204,31 +202,15 @@ export async function resolveNewsShow(
 	if (!words || wanted.length === 0 || !organisation.trim()) {
 		return { outcome: "none" };
 	}
-	const lookup = (organisationField: "seriesName" | "podcastName") =>
-		postSearch(c, {
-			search: words,
-			searchFields: "newsShowName",
-			searchMode: "any",
-			// Two templates: the tag quotes every value put into it, so a field name cannot be one.
-			filter:
-				organisationField === "seriesName"
-					? odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`
-					: odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (podcastName eq ${organisation})`,
-			select: "newsShowId,newsShowName",
-			skip: "0",
-			top: 100
-		});
-	let response = await lookup("seriesName");
-	if (response.status !== 200) {
-		response = await lookup("podcastName");
+	const candidates = pageSearchUsesD1(c.env)
+		? await organisationShowsFromD1(c, organisation)
+		: await matchingShowsFromAzure(c, words, organisation);
+	if (candidates.status !== 200) {
+		return { outcome: "unavailable", status: candidates.status };
 	}
-	if (response.status !== 200) {
-		return { outcome: "unavailable", status: response.status };
-	}
-	const json = await response.json<{ value?: { newsShowId?: unknown; newsShowName?: unknown }[] }>();
 	const byName = new Map<string, NewsShowIdentity>();
 	const bySlug = new Map<string, NewsShowIdentity>();
-	for (const hit of json.value ?? []) {
+	for (const hit of candidates.hits) {
 		if (typeof hit.newsShowId !== "string" || typeof hit.newsShowName !== "string") {
 			continue;
 		}
@@ -248,26 +230,82 @@ export async function resolveNewsShow(
 	return matched.length === 0 ? { outcome: "none" } : { outcome: "ambiguous", shows: matched };
 }
 
-type HubSearch = { status: number; count: number; latest?: Record<string, unknown> };
+type ShowHit = { newsShowId?: unknown; newsShowName?: unknown };
+
+type ShowCandidates = { status: number; hits: ShowHit[] };
+
+/** The most documents one D1 query returns. */
+export const NEWS_SHOW_PAGE_SIZE = 1000;
+/** Each further page holds only shows not seen yet, so this is far more than an organisation needs. */
+export const NEWS_SHOW_MAX_PAGES = 10;
 
 /**
- * POSTs one Azure AI Search query. The `cf` cache options are kept for parity with `getPageDetails`, but Cloudflare's
- * edge cache stores only GET and HEAD responses, so they have no effect on this POST: every call reaches Azure.
+ * The shows with reports under the organisation, from D1. `news_show_name` is not in the D1 full-text index and the
+ * search Worker ignores `searchFields`, so the reports are listed by filter and the names matched here. One query
+ * serves an organisation with fewer than {@link NEWS_SHOW_PAGE_SIZE} show reports; after a full page the next query
+ * leaves out the shows already seen, so a show with only old reports is still found.
  */
-function postSearch(c: ActionContext, search: oDataSearchModel): Promise<Response> {
-	return fetch(`${c.env.apihost}`, {
-		cf: { cacheEverything: true, cacheTtl: 600 },
-		headers: {
-			"api-key": c.env.apikey,
-			"content-type": "application/json;charset=UTF-8"
-		},
-		body: JSON.stringify(search),
-		method: "POST"
-	});
+async function organisationShowsFromD1(c: ActionContext, organisation: string): Promise<ShowCandidates> {
+	const reportsOfShows = odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`;
+	const seen = new Set<string>();
+	const hits: ShowHit[] = [];
+	let filter = reportsOfShows;
+	for (let page = 1; page <= NEWS_SHOW_MAX_PAGES; page++) {
+		const response = await queryPageSearch(c.env, {
+			search: "",
+			filter,
+			select: "newsShowId,newsShowName",
+			skip: "0",
+			top: NEWS_SHOW_PAGE_SIZE
+		});
+		if (response.status !== 200) {
+			return { status: response.status, hits: [] };
+		}
+		const value = (await response.json<{ value?: ShowHit[] }>()).value ?? [];
+		hits.push(...value);
+		if (value.length < NEWS_SHOW_PAGE_SIZE) {
+			break;
+		}
+		for (const hit of value) {
+			if (typeof hit.newsShowId === "string" && !seen.has(hit.newsShowId)) {
+				seen.add(hit.newsShowId);
+				filter += ` and ${odata`(newsShowId ne ${hit.newsShowId})`}`;
+			}
+		}
+	}
+	return { status: 200, hits };
 }
 
+async function matchingShowsFromAzure(c: ActionContext, words: string, organisation: string): Promise<ShowCandidates> {
+	const lookup = (organisationField: "seriesName" | "podcastName") =>
+		queryPageSearch(c.env, {
+			search: words,
+			searchFields: "newsShowName",
+			searchMode: "any",
+			// Two templates: the tag quotes every value put into it, so a field name cannot be one.
+			filter:
+				organisationField === "seriesName"
+					? odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`
+					: odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (podcastName eq ${organisation})`,
+			select: "newsShowId,newsShowName",
+			skip: "0",
+			top: 100
+		});
+	let response = await lookup("seriesName");
+	if (response.status !== 200) {
+		response = await lookup("podcastName");
+	}
+	if (response.status !== 200) {
+		return { status: response.status, hits: [] };
+	}
+	const json = await response.json<{ value?: ShowHit[] }>();
+	return { status: 200, hits: json.value ?? [] };
+}
+
+type HubSearch = { status: number; count: number; latest?: Record<string, unknown> };
+
 async function searchHub(c: ActionContext, filter: string): Promise<HubSearch> {
-	const response = await postSearch(c, {
+	const response = await queryPageSearch(c.env, {
 		search: "",
 		filter,
 		orderby: "release desc",
@@ -334,7 +372,7 @@ function respondHub(
  * Page details for a news organisation hub (`/news/{outlet}`) or a TV show hub (`/tv/{name}`). Read-only: no shortener
  * KV record (hubs have no short id). 400 "No item found" when the hub has no items, matching the episode path.
  *
- * The hub is `seriesName` (with the legacy `podcastName` fallback) and the kind. **A news name here is only ever an
+ * The hub is `seriesName` (on Azure with the legacy `podcastName` fallback) and the kind. **A news name here is only ever an
  * organisation**: the flat `/news/{show}` route is dropped (cultpodcasts/RedditPodcastPoster#1652), so a show name
  * on its own has no reports under any organisation and returns "No item found". Shows resolve only through
  * {@link getNewsShowHubPageDetails}. TV hubs are untouched.
@@ -346,7 +384,7 @@ export async function getHubPageDetails(
 ): Promise<Response> {
 	const [seriesFilter, legacyFilter] = hubPageDetailsFilters(target.hub, target.name);
 	let result = await searchHub(c, seriesFilter);
-	if (result.status !== 200) {
+	if (result.status !== 200 && !pageSearchUsesD1(c.env)) {
 		result = await searchHub(c, legacyFilter);
 	}
 	return respondHub(c, logCollector, target.hub, target.name, target.name, result);
