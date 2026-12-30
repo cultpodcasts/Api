@@ -237,8 +237,10 @@ appear, `azure` rows stop) and, for the first minutes, separates before from aft
 ```
 
 The error rate is `S7 errors with engine = d1 and errors.searchStatus >= 500 / S6 searches with engine = d1`.
-Not every `errors` object has a `searchStatus` (a leech or an unrecognised filter does not), so this counts only
-status-bearing failures; a 400 or 429 is the caller's, so for availability use only 5xx. What PR #318 logs on a D1
+Not every `errors` object has a `searchStatus` (a leech does not), so this counts only
+status-bearing failures; a 400 or 429 is the caller's, so for availability use only 5xx. A successful search with
+an unrecognised or missing filter has no `errors` object: it is a `warn` line whose message ends in
+`unrecognised_filter` or `missing_search` (the mode and the query, show or subject come before it). What PR #318 logs on a D1
 give-up (`errorClass`, `attempts`, a 502 versus 504) is **UNVERIFIED** until it is on `main`.
 
 ### S8. `flip s8 api retries` (api Worker)
