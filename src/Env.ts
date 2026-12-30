@@ -67,8 +67,8 @@ export type Env = {
 	apiEnvironment?: string;
 	/**
 	 * SP-4.1 served-engine switch (`azure` / `d1`, enum SearchEngine). Default azure.
-	 * Every wrangler env sets `azure`; api-preview is switched to `d1` deliberately when the preview
-	 * soak starts, and production stays azure until SP-4.2.
+	 * `POST /search` and the page-details lookups (pageSearch.ts, Api#595) both follow it.
+	 * The value per env is in wrangler.jsonc: production is `d1` since SP-4.2.
 	 */
 	searchPrimaryEngine?: string;
 	/**
