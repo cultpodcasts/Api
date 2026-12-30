@@ -2,6 +2,7 @@ import { ActionContext } from "./ActionContext";
 import { ISearchResult } from "./ISearchResult";
 import { oDataSearchModel } from "./oDataSearchModel";
 import { SearchEngine, SearchErrorClass, SearchRoute } from "./searchEngine";
+import { isRecognisedSearchFilter } from "./searchFilterRecognition";
 import { searchLog } from "./searchLog";
 import { searchMode } from "./searchMode";
 import { searchOperation } from "./searchOperation";
@@ -82,31 +83,7 @@ export class searchLogCollector implements searchOperation {
 			this.add({ query: data.search, mode: searchMode.search });
 		}
 		if (data.filter) {
-			let filter: string = data.filter;
-			if (filter.indexOf("(podcastName eq '") == 0) {
-				const idFilter = "') and (id eq ";
-				if (filter.indexOf(idFilter) >= 0) {
-					const filterCutoff = filter.indexOf(idFilter);
-					const episodeId = filter.slice(filterCutoff + idFilter.length + 1, -2);
-					this.add({ mode: searchMode.episode, episodeId: episodeId, filter: filter });
-				} else {
-					const podcastName = extractODataSingleQuotedValue(filter, "(podcastName eq '") ?? filter.slice(17, -2);
-					this.add({ podcastName, mode: searchMode.podcast, filter: filter });
-				}
-			} else if (filter.indexOf("subjects/any(s: s eq '") == 0) {
-				const subject = extractODataSingleQuotedValue(filter, "subjects/any(s: s eq '") ?? filter.slice(22, -2);
-				this.add({ subject, mode: searchMode.subject });
-			} else if (filter.indexOf("(id eq '") == 0) {
-				const episodeId = extractODataSingleQuotedValue(filter, "(id eq '") ?? filter.slice(8, -2);
-				this.add({ episodeId, mode: searchMode.shortnerFallback, filter: filter });
-			} else if (
-				filter.indexOf("search.in(podcastName, '") == 0 ||
-				filter.indexOf("subjects/any(s: search.in(s, '") == 0
-			) {
-				// valid
-			} else {
-				this.add({ unrecognisedSearchFilter: true, filter: filter });
-			}
+			this.collectSearchFilter(data.filter);
 		}
 		if (!data.search && !data.filter) {
 			this.add({ unrecognisedSearchFilter: true, missingSearch: true });
@@ -116,6 +93,34 @@ export class searchLogCollector implements searchOperation {
 		}
 		if (data.orderby && data.orderby != "") {
 			this.add({ orderBy: data.orderby });
+		}
+	}
+
+	/** Log which page a filter came from, and flag a filter of a shape the site does not send. */
+	private collectSearchFilter(filter: string) {
+		this.add({ filter });
+		if (!isRecognisedSearchFilter(filter)) {
+			this.add({ unrecognisedSearchFilter: true });
+		}
+		// Hub pages lead with the kind; the clause after it says which page it is.
+		const scoped = filter.replace(/^\(contentKind eq '[^']*'\) and /, "");
+		const seriesPrefix = ["(seriesName eq '", "(podcastName eq '"].find((prefix) => scoped.startsWith(prefix));
+		if (seriesPrefix) {
+			const idFilter = "') and (id eq ";
+			const idAt = scoped.indexOf(idFilter);
+			if (idAt >= 0) {
+				const episodeId = scoped.slice(idAt + idFilter.length + 1, -2);
+				this.add({ mode: searchMode.episode, episodeId });
+			} else {
+				const podcastName = extractODataSingleQuotedValue(scoped, seriesPrefix) ?? scoped.slice(seriesPrefix.length, -2);
+				this.add({ podcastName, mode: searchMode.podcast });
+			}
+		} else if (scoped.startsWith("subjects/any(s: s eq '")) {
+			const subject = extractODataSingleQuotedValue(scoped, "subjects/any(s: s eq '") ?? scoped.slice(22, -2);
+			this.add({ subject, mode: searchMode.subject });
+		} else if (scoped.startsWith("(id eq '")) {
+			const episodeId = extractODataSingleQuotedValue(scoped, "(id eq '") ?? scoped.slice(8, -2);
+			this.add({ episodeId, mode: searchMode.shortnerFallback });
 		}
 	}
 
@@ -224,14 +229,12 @@ export class searchLogCollector implements searchOperation {
 		}
 		if (props.hasOwnProperty("unrecognisedSearchFilter")) {
 			this.unrecognisedSearchFilter = props.unrecognisedSearchFilter;
-			this.error = true;
 		}
 		if (props.hasOwnProperty("filter")) {
 			this.filter = props.filter;
 		}
 		if (props.hasOwnProperty("missingSearch")) {
 			this.missingSearch = props.missingSearch;
-			this.error = true;
 		}
 		if (props.hasOwnProperty("verifiedBotCategory")) {
 			this.verifiedBotCategory = props.verifiedBotCategory;

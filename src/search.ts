@@ -368,7 +368,12 @@ function serveSearchSuccess(
 		searchLog.emit();
 	} else {
 		searchLog.add({ results: Array.isArray(body.value) ? body.value.length : undefined });
-		searchLog.emit();
+		// An odd request that was still answered is worth seeing, but it is not an error (Api #599).
+		if (searchLog.unrecognisedSearchFilter || searchLog.missingSearch) {
+			searchLog.emitWarn();
+		} else {
+			searchLog.emit();
+		}
 	}
 	return c.json(body, 200);
 }

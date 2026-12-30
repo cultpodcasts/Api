@@ -64,7 +64,7 @@ describe("searchLogCollector", () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		const infoSpy = vi.spyOn(console, "info").mockImplementation(() => {});
 		const collector = new searchLogCollector();
-		collector.add({ unrecognisedSearchFilter: true, missingSearch: true });
+		collector.add({ unrecognisedSearchFilter: true, missingSearch: true, searchStatus: 502 });
 		collector.emitError();
 		collector.emit();
 
