@@ -194,7 +194,8 @@ export function newsShowMatchesSegment(show: NewsShowIdentity, segment: string):
 export async function resolveNewsShow(
 	c: ActionContext,
 	input: string,
-	organisation: string
+	organisation: string,
+	logCollector?: LogCollector
 ): Promise<NewsShowResolution> {
 	const words = newsShowSearchTerms(input);
 	const wanted = newsShowSlugInputs(input);
@@ -203,7 +204,7 @@ export async function resolveNewsShow(
 		return { outcome: "none" };
 	}
 	const candidates = pageSearchUsesD1(c.env)
-		? await organisationShowsFromD1(c, organisation)
+		? await organisationShowsFromD1(c, organisation, logCollector)
 		: await matchingShowsFromAzure(c, words, organisation);
 	if (candidates.status !== 200) {
 		return { outcome: "unavailable", status: candidates.status };
@@ -236,28 +237,36 @@ type ShowCandidates = { status: number; hits: ShowHit[] };
 
 /** The most documents one D1 query returns. */
 export const NEWS_SHOW_PAGE_SIZE = 1000;
-/** Each further page holds only shows not seen yet, so this is far more than an organisation needs. */
+/**
+ * Bounds the queries one page makes (a Worker request may call a service binding only 32 times), so a show is looked
+ * for among the newest 10,000 show reports of the organisation.
+ */
 export const NEWS_SHOW_MAX_PAGES = 10;
 
 /**
  * The shows with reports under the organisation, from D1. `news_show_name` is not in the D1 full-text index and the
- * search Worker ignores `searchFields`, so the reports are listed by filter and the names matched here. One query
- * serves an organisation with fewer than {@link NEWS_SHOW_PAGE_SIZE} show reports; after a full page the next query
- * leaves out the shows already seen, so a show with only old reports is still found.
+ * search Worker ignores `searchFields`, so the reports are listed by filter and the names matched here. The filter
+ * is the same for every page (`skip` moves through it), so its bound parameters do not grow with the shows.
  */
-async function organisationShowsFromD1(c: ActionContext, organisation: string): Promise<ShowCandidates> {
-	const reportsOfShows = odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`;
-	const seen = new Set<string>();
+async function organisationShowsFromD1(
+	c: ActionContext,
+	organisation: string,
+	logCollector?: LogCollector
+): Promise<ShowCandidates> {
+	const filter = odata`(contentKind eq ${hubContentKind.news}) and (newsShowId ne null) and (seriesName eq ${organisation})`;
 	const hits: ShowHit[] = [];
-	let filter = reportsOfShows;
-	for (let page = 1; page <= NEWS_SHOW_MAX_PAGES; page++) {
-		const response = await queryPageSearch(c.env, {
-			search: "",
-			filter,
-			select: "newsShowId,newsShowName",
-			skip: "0",
-			top: NEWS_SHOW_PAGE_SIZE
-		});
+	for (let page = 0; page < NEWS_SHOW_MAX_PAGES; page++) {
+		const response = await queryPageSearch(
+			c.env,
+			{
+				search: "",
+				filter,
+				select: "newsShowId,newsShowName",
+				skip: String(page * NEWS_SHOW_PAGE_SIZE),
+				top: NEWS_SHOW_PAGE_SIZE
+			},
+			logCollector
+		);
 		if (response.status !== 200) {
 			return { status: response.status, hits: [] };
 		}
@@ -265,12 +274,6 @@ async function organisationShowsFromD1(c: ActionContext, organisation: string): 
 		hits.push(...value);
 		if (value.length < NEWS_SHOW_PAGE_SIZE) {
 			break;
-		}
-		for (const hit of value) {
-			if (typeof hit.newsShowId === "string" && !seen.has(hit.newsShowId)) {
-				seen.add(hit.newsShowId);
-				filter += ` and ${odata`(newsShowId ne ${hit.newsShowId})`}`;
-			}
 		}
 	}
 	return { status: 200, hits };
@@ -304,15 +307,12 @@ async function matchingShowsFromAzure(c: ActionContext, words: string, organisat
 
 type HubSearch = { status: number; count: number; latest?: Record<string, unknown> };
 
-async function searchHub(c: ActionContext, filter: string): Promise<HubSearch> {
-	const response = await queryPageSearch(c.env, {
-		search: "",
-		filter,
-		orderby: "release desc",
-		skip: "0",
-		top: 1,
-		count: true
-	});
+async function searchHub(c: ActionContext, logCollector: LogCollector, filter: string): Promise<HubSearch> {
+	const response = await queryPageSearch(
+		c.env,
+		{ search: "", filter, orderby: "release desc", skip: "0", top: 1, count: true },
+		logCollector
+	);
 	if (response.status !== 200) {
 		return { status: response.status, count: 0 };
 	}
@@ -383,9 +383,9 @@ export async function getHubPageDetails(
 	target: { hub: CatalogueHub; name: string }
 ): Promise<Response> {
 	const [seriesFilter, legacyFilter] = hubPageDetailsFilters(target.hub, target.name);
-	let result = await searchHub(c, seriesFilter);
+	let result = await searchHub(c, logCollector, seriesFilter);
 	if (result.status !== 200 && !pageSearchUsesD1(c.env)) {
-		result = await searchHub(c, legacyFilter);
+		result = await searchHub(c, logCollector, legacyFilter);
 	}
 	return respondHub(c, logCollector, target.hub, target.name, target.name, result);
 }
@@ -408,7 +408,7 @@ export async function getNewsShowHubPageDetails(
 	show: string
 ): Promise<Response> {
 	const label = `${outlet}/${show}`;
-	const resolution = await resolveNewsShow(c, show, outlet);
+	const resolution = await resolveNewsShow(c, show, outlet, logCollector);
 	if (resolution.outcome === "unavailable") {
 		logCollector.add({ status: resolution.status });
 		logCollector.addMessage(`news show lookup for '${label}' got status '${resolution.status}'`);
@@ -425,6 +425,6 @@ export async function getNewsShowHubPageDetails(
 		return c.text("No item found", 400);
 	}
 	logCollector.addMessage(`news show hub '${label}' resolved to show '${resolution.show.id}'`);
-	const result = await searchHub(c, newsShowHubFilter(resolution.show.id));
+	const result = await searchHub(c, logCollector, newsShowHubFilter(resolution.show.id));
 	return respondHub(c, logCollector, "news", label, resolution.show.name, result);
 }

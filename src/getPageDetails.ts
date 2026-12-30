@@ -116,20 +116,22 @@ function isSameItemId(found: unknown, requested: string): boolean {
 
 async function lookupSearchEpisode(
 	c: ActionContext,
+	logCollector: LogCollector,
 	podcastName: string,
 	episodeId: string
 ): Promise<{ status: number; episode?: Record<string, unknown> }> {
 	const [seriesFilter, legacyFilter] = playableLookupFilters(podcastName, episodeId);
-	const bySeries = await runFilter(c, seriesFilter);
+	const bySeries = await runFilter(c, logCollector, seriesFilter);
 	// In D1 `podcastName` is the same column as `seriesName`, so asking again could only repeat a failure.
 	if (pageSearchUsesD1(c.env) || playableLookupPrefersSeries(bySeries)) {
 		return bySeries;
 	}
-	return runFilter(c, legacyFilter);
+	return runFilter(c, logCollector, legacyFilter);
 }
 
 async function runFilter(
 	c: ActionContext,
+	logCollector: LogCollector,
 	filter: string
 ): Promise<{ status: number; episode?: Record<string, unknown> }> {
 	const search: oDataSearchModel = {
@@ -138,7 +140,7 @@ async function runFilter(
 		orderby: "release desc",
 		skip: "0"
 	};
-	const response = await queryPageSearch(c.env, search);
+	const response = await queryPageSearch(c.env, search, logCollector);
 	if (response.status !== 200) {
 		return { status: response.status };
 	}
@@ -263,7 +265,7 @@ async function getEpisodePageDetails(
 	const episodeId = (new GuidService().parseCatalogueShortId(requestedId)?.id ?? requestedId).toLowerCase();
 
 	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
-	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, podcastName, episodeId));
+	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, logCollector, podcastName, episodeId));
 	if (accept) {
 		const checked = await lookupOnce();
 		if (checked.status !== 200) {
