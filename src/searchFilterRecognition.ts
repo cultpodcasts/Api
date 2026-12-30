@@ -4,7 +4,8 @@
  *
  * Covers the same OData subset as `parseODataFilter` in workers/search/src/odata.ts (not imported:
  * the api bundle must not pull in the search Worker). tests/search-log-level.business-rules.spec.ts
- * pins the two.
+ * runs a hand-written list of filters and fields through both, so a field added to the parser must
+ * be added here and to that list.
  */
 
 /** Longest filter shape (quoted values removed) worth matching; the website's are far shorter. */

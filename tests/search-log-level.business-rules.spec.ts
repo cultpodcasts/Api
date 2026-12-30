@@ -34,6 +34,9 @@ const siteFilters = [
 	"(seriesName eq 'Show') and ((lang eq null or lang eq 'en') or search.in(lang, 'fr,de', ','))"
 ];
 
+/** The parser's fields, by hand: a new one goes here and in searchFilterRecognition.ts. */
+const filterFields = ["seriesName", "podcastName", "newsShowId", "newsShowName", "contentKind", "lang", "id", "title"];
+
 const oddFilters = [
 	"weird",
 	"(seriesName eq 'Show'",
@@ -49,14 +52,14 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function post(body: object, d1Status = 200) {
+async function post(body: object, d1Status = 200, value: object[] = []) {
 	const lines = {
 		info: vi.spyOn(console, "info").mockImplementation(() => { }),
 		warn: vi.spyOn(console, "warn").mockImplementation(() => { }),
 		error: vi.spyOn(console, "error").mockImplementation(() => { })
 	};
 	const fetcher = {
-		fetch: vi.fn(async () => new Response(JSON.stringify({ value: [] }), {
+		fetch: vi.fn(async () => new Response(JSON.stringify({ value }), {
 			status: d1Status,
 			headers: { "content-type": "application/json" }
 		}))
@@ -75,6 +78,13 @@ describe("search log level (cultpodcasts/Api#599)", () => {
 	it.each(siteFilters)("Business rule: a filter the site sends is recognised: %s", (filter) => {
 		expect(() => parseODataFilter(filter)).not.toThrow();
 		expect(isRecognisedSearchFilter(filter)).toBe(true);
+	});
+
+	it.each(filterFields)("Business rule: a filter on %s is recognised", (field) => {
+		for (const filter of [`${field} eq 'x'`, `${field} ne 'x'`, `search.in(${field}, 'x', '£')`]) {
+			expect(() => parseODataFilter(filter)).not.toThrow();
+			expect(isRecognisedSearchFilter(filter)).toBe(true);
+		}
 	});
 
 	it.each(oddFilters)("Business rule: a filter of another shape is not recognised: %s", (filter) => {
@@ -106,6 +116,18 @@ describe("search log level (cultpodcasts/Api#599)", () => {
 		expect(lines.warn.mock.calls[0][0]).not.toHaveProperty("errors");
 	});
 
+	it.each([
+		["(id eq 'abc') and owner eq 'x'", "search shortnerFallback abc unrecognised_filter"],
+		["(seriesName eq 'Show' and owner eq 'x') and (id eq 'abc')", "search episode abc unrecognised_filter"]
+	])("Business rule: an odd one-result episode search is still a warning: %s", async (filter, message) => {
+		const lines = await post({ filter }, 200, [{ podcastName: "Show", episodeTitle: "Title" }]);
+
+		expect(lines.error).not.toHaveBeenCalled();
+		expect(lines.info).not.toHaveBeenCalled();
+		expect(lines.warn).toHaveBeenCalledOnce();
+		expect(lines.warn.mock.calls[0][0]).toMatchObject({ message, searchResult: { episodeTitle: "Title" } });
+	});
+
 	it("Business rule: a search that fails is logged at error, with the filter flag in errors", async () => {
 		const lines = await post({ filter: "owner eq 'x'" }, 400);
 
@@ -119,7 +141,8 @@ describe("search log level (cultpodcasts/Api#599)", () => {
 		["(seriesName eq 'Show') and (id eq 'abc')", { mode: "episode", episodeId: "abc" }],
 		["(contentKind eq 'NewsReport') and (seriesName eq 'Outlet') and (id eq 'abc')", { mode: "episode", episodeId: "abc" }],
 		["(contentKind eq 'NewsReport') and (seriesName eq 'Outlet') and (newsShowId ne null)", { mode: "podcast", podcastName: "Outlet" }],
-		["(seriesName eq 'Show') and id ne 'abc'", { mode: "podcast", podcastName: "Show" }]
+		["(seriesName eq 'Show') and id ne 'abc'", { mode: "podcast", podcastName: "Show" }],
+		["(contentKind eq 'NewsReport') and (newsShowId eq 'abc')", { mode: "podcast" }]
 	])("Business rule: the log says which page sent %s", (filter, query) => {
 		const collector = new searchLogCollector();
 

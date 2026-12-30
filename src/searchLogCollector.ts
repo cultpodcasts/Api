@@ -115,6 +115,9 @@ export class searchLogCollector implements searchOperation {
 				const podcastName = extractODataSingleQuotedValue(scoped, seriesPrefix) ?? scoped.slice(seriesPrefix.length, -2);
 				this.add({ podcastName, mode: searchMode.podcast });
 			}
+		} else if (scoped.startsWith("(newsShowId eq '")) {
+			// A NewsShow hub page: the show is named only by its id, which `filter` already carries.
+			this.add({ mode: searchMode.podcast });
 		} else if (scoped.startsWith("subjects/any(s: s eq '")) {
 			const subject = extractODataSingleQuotedValue(scoped, "subjects/any(s: s eq '") ?? scoped.slice(22, -2);
 			this.add({ subject, mode: searchMode.subject });
