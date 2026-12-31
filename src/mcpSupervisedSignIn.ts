@@ -4,10 +4,11 @@ import { MCP_USE_PERMISSION } from "./mcpReadAccess";
 
 /**
  * A supervised curator's own MCP sign-in (cultpodcasts/Api#547, backend RPP #2224). It reaches the three discovery
- * tools and the episode read, get_podcast_episode (Api#569), and nothing else:
+ * tools and four read tools, the episode read (Api#569), catalogue search, the lookup by service id and the subject
+ * list (Api#570), and nothing else:
  *  - on /mcp, only those tools are listed and callable;
- *  - the discovery routes and the one search document route take the sign-in only from the Worker's own in-process
- *    tool dispatch, never from a request that arrived from outside;
+ *  - the discovery routes and those read tools' routes take the sign-in only from the Worker's own in-process tool
+ *    dispatch, never from a request that arrived from outside;
  *  - every other route keeps refusing it (mcpReadRefusal still needs `admin`).
  * An `admin` sign-in is not supervised, whatever else it holds, and behaves as before.
  */
@@ -23,20 +24,41 @@ export function isSupervisedMcpPerson(payload: Auth0JwtPayload | null | undefine
 		[MCP_USE_PERMISSION, ...MCP_SUPERVISED_PERMISSIONS].every((p) => perms.includes(p));
 }
 
-/** The one read tool a supervised sign-in is offered (Api#569): answered from the search index, so no backend call. */
-export const MCP_SUPERVISED_READ_TOOL = "get_podcast_episode";
+/**
+ * The read tools a supervised sign-in is offered (Api#569, Api#570). Each is answered by the Worker itself, from the
+ * search index or the published subject list, so none calls the backend.
+ */
+export const MCP_SUPERVISED_READ_TOOLS: readonly string[] = [
+	"lookup_episode_by_service_id",
+	"search_docs",
+	"get_podcast_episode",
+	"list_subjects"
+];
 
-/** The episode read's requests made inside this Worker, as for the discovery tools' below. */
-const episodeReads = new WeakSet<Request>();
+/** The routes those four tools call, and no other: not a count, and not a browse of `/search/docs`. */
+const SUPERVISED_READ_PATHS: readonly RegExp[] = [
+	/^\/search\/docs\/[^/]+$/,
+	/^\/search\/lookup\/docs$/,
+	/^\/search\/lookup\/episode\/[^/]+\/[^/]+$/,
+	/^\/mcp-lookups\/subjects$/
+];
 
-export function markMcpEpisodeReadRequest(request: Request): Request {
-	episodeReads.add(request);
+/** The read tools' requests made inside this Worker, as for the discovery tools' below. */
+const supervisedReads = new WeakSet<Request>();
+
+export function markMcpSupervisedReadRequest(request: Request): Request {
+	supervisedReads.add(request);
 	return request;
 }
 
-/** Only that tool's own GET of one search document: not a search, a lookup or a count. */
-export function isSupervisedEpisodeReadRequest(request: Request, path: string): boolean {
-	return episodeReads.has(request) && request.method === "GET" && /^\/search\/docs\/[^/]+$/.test(path);
+/** Only a read tool's own GET of one of those routes. */
+export function isSupervisedReadRequest(request: Request, path: string): boolean {
+	return supervisedReads.has(request) && request.method === "GET" && SUPERVISED_READ_PATHS.some((p) => p.test(path));
+}
+
+/** True for a supervised sign-in's own read tool call: the MCP read gate admits it, its rate limit still applies. */
+export function isSupervisedRead(request: Request, path: string, payload: Auth0JwtPayload | null | undefined): boolean {
+	return isSupervisedReadRequest(request, path) && isSupervisedMcpPerson(payload);
 }
 
 /** Requests the discovery tools made inside this Worker. Object identity: nothing sent from outside can join. */

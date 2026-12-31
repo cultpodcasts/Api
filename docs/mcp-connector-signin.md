@@ -38,7 +38,7 @@ himself, instead of the read tools being reachable only with an M2M client secre
   reads `mcpPermissions`. On a miss the Worker makes a second `parseJwt` (a second JWKS lookup, cached) only on those paths.
 - **Who may use the read tools**: `MCP_PERSON_ALLOWED_ROLES` in `src/mcpReadAccess.ts` (`["admin"]` today). Do not add
   `"curate"` to it as it stands: a [supervised curator](#supervised-curator-sign-in-api547) holds `curate`, so would get
-  every read tool and read route instead of the three discovery tools only. A test pins the set.
+  every read tool and read route instead of the tools offered to them. A test pins the set.
 
 Two `/mcp` protections from Api#364 ([mcp-read-tools.md](mcp-read-tools.md)) apply to a person too:
 
@@ -186,14 +186,17 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 ## Supervised curator sign-in (Api#547)
 
 A supervised curator signs in as a person, **without** `admin`, and gets the three
-[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538) and the episode read `get_podcast_episode`
-(Api#569) only. Backend for the discovery tools: RedditPodcastPoster#2224, which **deploys first**. The episode read is
-answered from the search index, so it needs no backend change.
+[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538) and four read tools only: `get_podcast_episode`
+(Api#569), `search_docs`, `lookup_episode_by_service_id` and `list_subjects` (Api#570). Backend for the discovery
+tools: RedditPodcastPoster#2224, which **deploys first**. The read tools are answered by the Worker (the search index
+and the published subject list), so they need no backend change.
 
 - `/mcp` lets in an MCP-audience token with `use:mcp`, `curate` and `curate:supervised` and no `admin`. It lists and
-  runs only those four tools; any other name is "Unknown tool".
-- The episode read returns the search document (no hidden search terms; ignored and removed episodes are not indexed).
-  Its route, `GET /search/docs/{id}`, admits this sign-in only for that tool's own call: sent from outside it is refused.
+  runs only those seven tools; any other name is "Unknown tool".
+- The read tools return what the search index holds (no hidden search terms; ignored and removed episodes are not
+  indexed) and the published subject list. Their routes (`GET /search/docs/{id}`, `GET /search/lookup/docs`,
+  `GET /search/lookup/episode/{service}/{id}`, `GET /mcp-lookups/subjects`) admit this sign-in only for a tool's own
+  call: sent from outside it is refused.
 - The discovery routes take that token only for the calls those tools make inside the Worker, with no permission beyond
   `curate` and `curate:supervised`. Sent from outside, it is refused there like everywhere else.
 - Tests: `tests/mcp-supervised-signin.business-rules.spec.ts`.
@@ -257,7 +260,7 @@ The HCL is not applied or planned: treat it as a draft.
 (`https://api-preview.cultpodcasts.com/mcp`), so Azure refuses a preview sign-in and the three tools answer "refused"
 there.
 
-On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists those four tools only, and that any
+On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists those seven tools only, and that any
 other tool is unknown. That needs the same two permissions on the preview-host MCP API and in a preview role.
 
 Then, by hand:

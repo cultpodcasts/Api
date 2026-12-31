@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The eleven read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), and the three [discovery tools](#discovery-curation-tools-api538) |
+| `tools/list` | The twelve read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), and the three [discovery tools](#discovery-curation-tools-api538) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -39,6 +39,7 @@ Batches are rejected with `-32600`. Unknown methods are `-32601`, unknown tools 
 | `get_elimination_terms` | none | `GET /mcp-lookups/elimination-terms`: `{ terms }`, from Azure. See below. |
 | `get_known_terms` | `language` (`*`, `en`) | `GET /mcp-lookups/known-terms/{language}`: `{ language, knownTerms, isDefault }`, from Azure. See below. |
 | `get_newsshow`, `get_film`, `get_tv_show` | `id` | The record from Azure. See below. |
+| `list_subjects` | none | `GET /mcp-lookups/subjects`: the published subject list. See below. |
 | `audit_recent` | `limit` (1 to 50, default 20) | `GET /mcp-audit/recent`: `{ calls, count }`, the newest audit rows (below), without IP address, Auth0 subject or deleted-record copies. 503 until the audit database is bound. |
 
 Tool results are text content with the route's JSON body. HTTP errors come back as `isError: true` with
@@ -61,6 +62,19 @@ their known terms.
 the caller's token. Callers and rate limit are those of the other read tools; the MCP audience is accepted on these
 routes only. Azure must accept the two MCP callers on those GETs (RPP#2142); until it is deployed the tools return
 Azure's refusal.
+
+## Subject list (Api#570)
+
+`list_subjects` returns the R2 `subjects` object that `GET /subjects` (curate only) serves, unchanged, through
+`GET /mcp-lookups/subjects`. Today each entry has `name` only. The publisher (RedditPodcastPoster
+`SubjectsPublisher`) has to add aliases, associated subjects and the meta-subject flag; the tool relays them without
+a change here once it does.
+
+## Supervised curator read tools (Api#570)
+
+A supervised curator's own sign-in is offered `lookup_episode_by_service_id`, `search_docs`, `get_podcast_episode`
+and `list_subjects`, with the [discovery tools](#discovery-curation-tools-api538). Their routes admit it only for
+those tools' own calls.
 
 ## Trial runs of write tools (Api#412)
 
@@ -148,7 +162,7 @@ For supervised curators: the token must carry `curate` and `curate:supervised`. 
 of caller:
 
 - **A supervised curator's own sign-in** (Api#547): an MCP-audience token with `use:mcp`, `curate` and
-  `curate:supervised`, and **no** `admin`. It reaches these three tools, `get_podcast_episode` (Api#569) and nothing else
+  `curate:supervised`, and **no** `admin`. It reaches these three tools, four read tools (Api#569, Api#570) and nothing else
   ([mcp-connector-signin.md](mcp-connector-signin.md#supervised-curator-sign-in-api547)).
 - **An M2M client** holding `read:mcp` as well (to use `/mcp`).
 
