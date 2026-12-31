@@ -278,6 +278,36 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions", "scope"],
 		unauthenticatedStatus: 401
 	},
+	"get /proposals": {
+		kind: "authorised",
+		anyOf: ["admin", "supervise", "curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /proposals": {
+		kind: "authorised",
+		anyOf: ["curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"get /proposals/episode-fields/{podcastId}/{episodeId}": {
+		kind: "authorised",
+		anyOf: ["curate:supervised"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /proposals/{id}/approve": {
+		kind: "authorised",
+		anyOf: ["admin", "supervise"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
+	"post /proposals/{id}/reject": {
+		kind: "authorised",
+		anyOf: ["admin", "supervise"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"get /signed-out-submissions": {
 		kind: "authorised",
 		anyOf: ["curate"],

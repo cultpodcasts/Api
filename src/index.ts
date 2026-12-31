@@ -30,7 +30,8 @@ import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
 import { callMcpDiscoveryTool, isMcpDiscoveryToolName } from './mcpDiscoveryTools';
-import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpSupervisedReadRequest, MCP_SUPERVISED_READ_TOOLS } from './mcpSupervisedSignIn';
+import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpProposalRequest, markMcpSupervisedReadRequest, MCP_SUPERVISED_READ_TOOLS } from './mcpSupervisedSignIn';
+import { callMcpProposalTool, isMcpProposalToolName } from './mcpProposalTools';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -335,7 +336,7 @@ app.get('/docs/forbidden', (c) => {
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 
 // Read-only MCP tools (cultpodcasts/Api#359). The read:mcp M2M client or a person with use:mcp may call it (mcpReadAccess.ts).
-// A supervised curator's sign-in may call it for the discovery tools and four read tools alone (mcpSupervisedSignIn.ts, Api#547, #569, #570).
+// A supervised curator's sign-in may call it for the discovery tools, the proposal tools and four read tools alone (mcpSupervisedSignIn.ts, Api#547, #569, #570).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
 // RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.
@@ -382,7 +383,7 @@ mcpApp.post('/', async (c) => {
 		}
 		body = JSON.parse(text);
 		if (new TextEncoder().encode(text).byteLength > MCP_MAX_BODY_BYTES &&
-			(body as { params?: { name?: unknown } } | null)?.params?.name !== 'discovery_submit') {
+			!['discovery_submit', 'proposal_submit'].includes(String((body as { params?: { name?: unknown } } | null)?.params?.name))) {
 			return c.json({ error: 'Request body too large' }, 413);
 		}
 	} catch {
@@ -396,7 +397,7 @@ mcpApp.post('/', async (c) => {
 	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
-		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || MCP_SUPERVISED_READ_TOOLS.includes(name) } : {}),
+		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || isMcpProposalToolName(name) || MCP_SUPERVISED_READ_TOOLS.includes(name) } : {}),
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
@@ -404,6 +405,14 @@ mcpApp.post('/', async (c) => {
 		discovery: (name, args) => callMcpDiscoveryTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller,
 			dispatch: async (path, json) => app.fetch(markMcpDiscoveryRequest(new Request(new URL(path, c.req.url), {
+				method: json === undefined ? 'GET' : 'POST',
+				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
+				body: json === undefined ? undefined : JSON.stringify(json)
+			})), c.env)
+		}),
+		proposals: (name, args) => callMcpProposalTool(name, args, {
+			db: c.env.mcpAuditDB, payload: payload!, caller,
+			dispatch: async (path, json) => app.fetch(markMcpProposalRequest(new Request(new URL(path, c.req.url), {
 				method: json === undefined ? 'GET' : 'POST',
 				headers: { Authorization: authorization, ...(json === undefined ? {} : { 'Content-Type': 'application/json' }) },
 				body: json === undefined ? undefined : JSON.stringify(json)

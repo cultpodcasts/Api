@@ -183,16 +183,29 @@ and `resource` = entered URL ([source above](https://claude.com/docs/connectors/
 - The earlier open item "metadata `resource`" is resolved: `resource` is now the MCP URI (`<origin>/mcp`), matching RFC 9728
   s3.3 for the path-suffixed document and the URL a user enters in Claude. The bare well-known path serves the same document.
 
+## Proposal tools (Api#569)
+
+A supervised curator sign-in also gets `get_episode_edit_fields`, `proposal_submit` and `proposals_list`. They call
+`/proposals` inside the Worker; a proposal changes nothing until a person approves it there, and there is no approve
+tool. Tests: `tests/proposals.business-rules.spec.ts`.
+
+The first two read the episode from the backend (`GET episode/{podcastId}/{episodeId}`), which takes this sign-in from
+RedditPodcastPoster#2260 (PR #2311). **Deploy that first**: before it, the read is refused and nothing is held. The
+answer for this sign-in is `id`, `podcastId`, `podcastName`, `contentKind`, `title`, `description`, `subjects`,
+`searchTerms`, `ignored` and `removed`, with `title` and `description` as stored. Only `contentKind` `Episode` is
+accepted.
+
 ## Supervised curator sign-in (Api#547)
 
 A supervised curator signs in as a person, **without** `admin`, and gets the three
-[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538) and four read tools only: `get_podcast_episode`
+[discovery tools](mcp-read-tools.md#discovery-curation-tools-api538), the three [proposal tools](#proposal-tools-api569)
+and four read tools only: `get_podcast_episode`
 (Api#569), `search_docs`, `lookup_episode_by_service_id` and `list_subjects` (Api#570). Backend for the discovery
 tools: RedditPodcastPoster#2224, which **deploys first**. The read tools are answered by the Worker (the search index
 and the published subject list), so they need no backend change.
 
 - `/mcp` lets in an MCP-audience token with `use:mcp`, `curate` and `curate:supervised` and no `admin`. It lists and
-  runs only those seven tools; any other name is "Unknown tool".
+  runs only those ten tools; any other name is "Unknown tool".
 - The read tools return what the search index holds (no hidden search terms; ignored and removed episodes are not
   indexed) and the published subject list. Their routes (`GET /search/docs/{id}`, `GET /search/lookup/docs`,
   `GET /search/lookup/episode/{service}/{id}`, `GET /mcp-lookups/subjects`) admit this sign-in only for a tool's own
@@ -260,7 +273,7 @@ The HCL is not applied or planned: treat it as a draft.
 (`https://api-preview.cultpodcasts.com/mcp`), so Azure refuses a preview sign-in and the three tools answer "refused"
 there.
 
-On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists those seven tools only, and that any
+On `api-preview` only the Worker's side can be tried: the sign-in, that `/mcp` lists those ten tools only, and that any
 other tool is unknown. That needs the same two permissions on the preview-host MCP API and in a preview role.
 
 Then, by hand:

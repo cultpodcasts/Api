@@ -6,6 +6,7 @@ vi.mock("@cfworker/jwt", () => ({ parseJwt: vi.fn() }));
 import { parseJwt } from "@cfworker/jwt";
 import worker from "../src/index";
 import { MCP_DISCOVERY_TOOLS } from "../src/mcpDiscoveryTools";
+import { MCP_PROPOSAL_TOOLS } from "../src/mcpProposalTools";
 import { MCP_READ_TOOLS } from "../src/mcpReadTools";
 import {
 	isSupervisedDiscoveryRequest,
@@ -17,7 +18,7 @@ import { MCP_WRITE_TOOLS } from "../src/mcpWriteTools";
 import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
 import { testEnv } from "./support/honoRoute";
 
-/** cultpodcasts/Api#547, #569, #570: a supervised curator's own MCP sign-in reaches the three discovery tools, four read tools and nothing else. */
+/** cultpodcasts/Api#547, #569, #570: a supervised curator's own MCP sign-in reaches the three discovery tools, the three proposal tools, four read tools and nothing else. */
 
 const API_AUD = "https://api.cultpodcasts.com/";
 const MCP_AUD = "https://api.cultpodcasts.com/mcp";
@@ -26,8 +27,9 @@ const CARD = "2b000000-0000-4000-8000-000000000001";
 const DISCOVERY = ["discovery_room", "discovery_submissions", "discovery_submit"];
 const EPISODE_READ = "get_podcast_episode";
 const READS = ["lookup_episode_by_service_id", "search_docs", EPISODE_READ, "list_subjects"];
-const OFFERED = [...READS, ...DISCOVERY];
-const EVERY_TOOL = [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS].map((t) => t.name);
+const PROPOSALS = ["get_episode_edit_fields", "proposal_submit", "proposals_list"];
+const OFFERED = [...READS, ...DISCOVERY, ...PROPOSALS];
+const EVERY_TOOL = [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS, ...MCP_PROPOSAL_TOOLS].map((t) => t.name);
 
 const person = (permissions: string[], aud = MCP_AUD) => ({ sub: "auth0|agent", azp: "connector", aud, permissions, scope: permissions.join(" ") });
 const SUPERVISED = person(["use:mcp", "curate", "curate:supervised"]);
@@ -96,10 +98,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("a supervised sign-in reaches the three discovery tools and four read tools", () => {
+describe("a supervised sign-in reaches the discovery and proposal tools and four read tools", () => {
 	beforeEach(() => signedIn(SUPERVISED));
 
-	it("is offered those seven tools only", async () => {
+	it("is offered those ten tools only", async () => {
 		const { status, body } = await mcp("tools/list");
 
 		expect(status).toBe(200);

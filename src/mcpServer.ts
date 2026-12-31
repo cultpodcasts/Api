@@ -3,6 +3,7 @@ import type { McpToolAudit } from "./mcpAuditedReadTool";
 import type { McpToolResult } from "./mcpReadTools";
 import { isMcpWriteToolName, MCP_WRITE_TOOLS } from "./mcpWriteTools";
 import { isMcpDiscoveryToolName, MCP_DISCOVERY_TOOLS } from "./mcpDiscoveryTools";
+import { isMcpProposalToolName, MCP_PROPOSAL_TOOLS } from "./mcpProposalTools";
 
 /**
  * Minimal MCP server over JSON-RPC 2.0 (Streamable HTTP, single JSON responses, no SSE).
@@ -42,6 +43,8 @@ export async function handleMcpPayload(
 		write: (name: string, args: unknown) => Promise<McpToolResult>;
 		/** Runs a discovery curation tool (mcpDiscoveryTools.ts), which keeps its own audit record. */
 		discovery: (name: string, args: unknown) => Promise<McpToolResult>;
+		/** Runs a proposal tool (mcpProposalTools.ts), which keeps its own audit record. */
+		proposals: (name: string, args: unknown) => Promise<McpToolResult>;
 	}
 ): Promise<McpReply | null> {
 	if (Array.isArray(payload)) {
@@ -75,11 +78,11 @@ export async function handleMcpPayload(
 			return rpcResult(id, {});
 		case "tools/list":
 			return rpcResult(id, {
-				tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS].filter((tool) => deps.offers?.(tool.name) ?? true)
+				tools: [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS, ...MCP_PROPOSAL_TOOLS].filter((tool) => deps.offers?.(tool.name) ?? true)
 			});
 		case "tools/call": {
 			const name = params.name;
-			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name) || isMcpDiscoveryToolName(name)) ||
+			if (typeof name !== "string" || !(isMcpReadToolName(name) || isMcpWriteToolName(name) || isMcpDiscoveryToolName(name) || isMcpProposalToolName(name)) ||
 				deps.offers?.(name) === false) {
 				return rpcError(id, JSON_RPC_ERRORS.invalidParams, `Unknown tool: ${String(name)}`);
 			}
@@ -89,6 +92,9 @@ export async function handleMcpPayload(
 			}
 			if (isMcpDiscoveryToolName(name)) {
 				return rpcResult(id, await deps.discovery(name, args));
+			}
+			if (isMcpProposalToolName(name)) {
+				return rpcResult(id, await deps.proposals(name, args));
 			}
 			const run = (dispatch: McpReadToolDispatch) => callMcpReadTool(name, args, dispatch);
 			const result = deps.audit ? await deps.audit(name, args, deps.dispatch, run) : await run(deps.dispatch);

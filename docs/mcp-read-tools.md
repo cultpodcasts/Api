@@ -21,7 +21,7 @@ Connector-style sign-in for a person (an MCP-audience token with `use:mcp` AND t
 |--------|---------|
 | `initialize` | Server info and the `tools` capability |
 | `ping` | Empty result |
-| `tools/list` | The twelve read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), and the three [discovery tools](#discovery-curation-tools-api538) |
+| `tools/list` | The twelve read tools below and thirteen [trial-run tools](#trial-runs-of-write-tools-api412), the three [discovery tools](#discovery-curation-tools-api538) and the three [proposal tools](mcp-connector-signin.md#proposal-tools-api569) |
 | `tools/call` | Runs a tool |
 | notifications (no `id`) | `202`, no body |
 
@@ -73,8 +73,8 @@ a change here once it does.
 ## Supervised curator read tools (Api#570)
 
 A supervised curator's own sign-in is offered `lookup_episode_by_service_id`, `search_docs`, `get_podcast_episode`
-and `list_subjects`, with the [discovery tools](#discovery-curation-tools-api538). Their routes admit it only for
-those tools' own calls.
+and `list_subjects`, with the [discovery tools](#discovery-curation-tools-api538) and the
+[proposal tools](mcp-connector-signin.md#proposal-tools-api569). Their routes admit it only for those tools' own calls.
 
 ## Trial runs of write tools (Api#412)
 
@@ -162,7 +162,8 @@ For supervised curators: the token must carry `curate` and `curate:supervised`. 
 of caller:
 
 - **A supervised curator's own sign-in** (Api#547): an MCP-audience token with `use:mcp`, `curate` and
-  `curate:supervised`, and **no** `admin`. It reaches these three tools, four read tools (Api#569, Api#570) and nothing else
+  `curate:supervised`, and **no** `admin`. It reaches these three tools, four read tools
+  (Api#569, Api#570), the proposal tools (Api#569) and nothing else
   ([mcp-connector-signin.md](mcp-connector-signin.md#supervised-curator-sign-in-api547)).
 - **An M2M client** holding `read:mcp` as well (to use `/mcp`).
 

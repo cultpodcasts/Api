@@ -4,10 +4,10 @@ import { MCP_USE_PERMISSION } from "./mcpReadAccess";
 
 /**
  * A supervised curator's own MCP sign-in (cultpodcasts/Api#547, backend RPP #2224). It reaches the three discovery
- * tools and four read tools, the episode read (Api#569), catalogue search, the lookup by service id and the subject
- * list (Api#570), and nothing else:
+ * tools, the three proposal tools (Api#569) and four read tools, the episode read (Api#569), catalogue search, the
+ * lookup by service id and the subject list (Api#570), and nothing else:
  *  - on /mcp, only those tools are listed and callable;
- *  - the discovery routes and those read tools' routes take the sign-in only from the Worker's own in-process tool
+ *  - the discovery and proposal routes and those read tools' routes take the sign-in only from the Worker's own in-process tool
  *    dispatch, never from a request that arrived from outside;
  *  - every other route keeps refusing it (mcpReadRefusal still needs `admin`).
  * An `admin` sign-in is not supervised, whatever else it holds, and behaves as before.
@@ -67,6 +67,23 @@ const toolRequests = new WeakSet<Request>();
 export function markMcpDiscoveryRequest(request: Request): Request {
 	toolRequests.add(request);
 	return request;
+}
+
+/** Marks a call a proposal tool made inside this Worker. */
+export const markMcpProposalRequest = markMcpDiscoveryRequest;
+
+/** The proposal tools' calls (Api#569): submit, the caller's list and an episode's edit fields. Never approve or reject. */
+export function isSupervisedProposalRequest(request: Request, path: string): boolean {
+	if (!toolRequests.has(request)) {
+		return false;
+	}
+	if (request.method === "POST") {
+		return path === "/proposals";
+	}
+	return request.method === "GET" && (
+		path === "/proposals" ||
+		/^\/proposals\/episode-fields\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(path)
+	);
 }
 
 /** The only calls a supervised sign-in's token gets permissions for: those the three discovery tools make. */
