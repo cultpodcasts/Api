@@ -30,7 +30,7 @@ import { readCappedText } from './readCappedText';
 import { auditReadTools } from './mcpAuditedReadTool';
 import { callMcpWriteTool } from './mcpWriteTools';
 import { callMcpDiscoveryTool, isMcpDiscoveryToolName } from './mcpDiscoveryTools';
-import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpEpisodeReadRequest, MCP_SUPERVISED_READ_TOOL } from './mcpSupervisedSignIn';
+import { isSupervisedMcpPerson, markMcpDiscoveryRequest, markMcpSupervisedReadRequest, MCP_SUPERVISED_READ_TOOLS } from './mcpSupervisedSignIn';
 import { purgeMcpAudit } from './mcpAudit';
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from './mcpRateLimit';
 
@@ -335,7 +335,7 @@ app.get('/docs/forbidden', (c) => {
 app.get(SEARCH_SHADOW_SOAK_PATH, (c) => searchShadowSoakPage(c));
 
 // Read-only MCP tools (cultpodcasts/Api#359). The read:mcp M2M client or a person with use:mcp may call it (mcpReadAccess.ts).
-// A supervised curator's sign-in may call it for the discovery tools alone (mcpSupervisedSignIn.ts, Api#547).
+// A supervised curator's sign-in may call it for the discovery tools and four read tools alone (mcpSupervisedSignIn.ts, Api#547, #569, #570).
 // Tool calls are dispatched through this same app with the caller's token, so the read routes run
 // the same gate as a direct call.
 // RFC 9728 protected-resource metadata for the MCP connector sign-in (cultpodcasts/Api#416). Public by design.
@@ -396,7 +396,7 @@ mcpApp.post('/', async (c) => {
 	};
 	const reply = await handleMcpPayload(body, {
 		serverInfo: { name: 'cultpodcasts-api', version: openApiDocumentVersion },
-		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || name === MCP_SUPERVISED_READ_TOOL } : {}),
+		...(supervised ? { offers: (name: string) => isMcpDiscoveryToolName(name) || MCP_SUPERVISED_READ_TOOLS.includes(name) } : {}),
 		audit: auditReadTools(c.env.mcpAuditDB, caller),
 		write: (name, args) => callMcpWriteTool(name, args, {
 			db: c.env.mcpAuditDB, payload: payload!, caller, request: c.req, env: c.env
@@ -411,8 +411,8 @@ mcpApp.post('/', async (c) => {
 		}),
 		dispatch: async (path) => {
 			const read = new Request(new URL(path, c.req.url), { method: 'GET', headers: { Authorization: authorization } });
-			// A supervised sign-in is offered one read tool only, so this is that tool's call.
-			return app.fetch(supervised ? markMcpEpisodeReadRequest(read) : read, c.env);
+			// Only an offered tool gets here, so for a supervised sign-in this is one of its read tools' calls.
+			return app.fetch(supervised ? markMcpSupervisedReadRequest(read) : read, c.env);
 		}
 	});
 	if (reply === null) {

@@ -1,7 +1,7 @@
 import { Auth0ActionContext } from "./Auth0ActionContext";
 import { Auth0JwtPayload } from "./Auth0JwtPayload";
 import { mcpReadRefusal } from "./mcpReadAccess";
-import { isSupervisedEpisodeReadRequest, isSupervisedMcpPerson } from "./mcpSupervisedSignIn";
+import { isSupervisedRead } from "./mcpSupervisedSignIn";
 import { isMcpRateLimited, MCP_RATE_LIMIT_PERIOD_SECONDS, MCP_RATE_LIMITED_MESSAGE } from "./mcpRateLimit";
 
 /**
@@ -22,6 +22,11 @@ export async function mcpReadRouteRefusal(c: Auth0ActionContext, admitted = fals
 		return c.json({ error: MCP_RATE_LIMITED_MESSAGE }, 429, { "Retry-After": String(MCP_RATE_LIMIT_PERIOD_SECONDS) });
 	}
 	return null;
+}
+
+/** A supervised curator's sign-in is admitted to a route only for its own read tool's call (Api#569, Api#570). */
+export function admitsSupervisedRead(c: Auth0ActionContext): boolean {
+	return isSupervisedRead(c.req.raw, c.req.path, c.var.auth0("payload"));
 }
 
 export async function searchLookupRefusal(c: Auth0ActionContext, admitted = false): Promise<Response | null> {
@@ -50,7 +55,7 @@ async function relaySearchGet(c: Auth0ActionContext, upstreamPath: string): Prom
 export const SEARCH_LOOKUP_SERVICES = ["spotify", "apple", "youtube"] as const;
 
 export async function searchLookupEpisode(c: Auth0ActionContext): Promise<Response> {
-	const refused = await searchLookupRefusal(c);
+	const refused = await searchLookupRefusal(c, admitsSupervisedRead(c));
 	if (refused) return refused;
 	const service = c.req.param("service") ?? "";
 	const id = c.req.param("id") ?? "";
@@ -58,7 +63,7 @@ export async function searchLookupEpisode(c: Auth0ActionContext): Promise<Respon
 }
 
 export async function searchQueryDocs(c: Auth0ActionContext): Promise<Response> {
-	const refused = await searchLookupRefusal(c);
+	const refused = await searchLookupRefusal(c, admitsSupervisedRead(c));
 	if (refused) return refused;
 	// The search Worker holds the parameter allow-list and refuses anything else.
 	return relaySearchGet(c, `/query/docs${new URL(c.req.url).search}`);
@@ -71,9 +76,7 @@ export async function searchQueryCounts(c: Auth0ActionContext): Promise<Response
 }
 
 export async function searchDocById(c: Auth0ActionContext): Promise<Response> {
-	// A supervised curator's sign-in is admitted here only for its episode read tool's own call (Api#569).
-	const supervisedRead = isSupervisedEpisodeReadRequest(c.req.raw, c.req.path) && isSupervisedMcpPerson(c.var.auth0("payload"));
-	const refused = await searchLookupRefusal(c, supervisedRead);
+	const refused = await searchLookupRefusal(c, admitsSupervisedRead(c));
 	if (refused) return refused;
 	const id = c.req.param("id") ?? "";
 	const series = new URL(c.req.url).searchParams.get("series");
