@@ -89,11 +89,12 @@ const row = (id: string) => sqlite.prepare('SELECT * FROM "proposals" WHERE id =
 beforeEach(() => {
 	sqlite = new DatabaseSync(":memory:");
 	sqlite.exec(readFileSync(fileURLToPath(new URL("../migrations/0004_proposals.sql", import.meta.url)), "utf8"));
+	// The backend's supervised read (RPP#2260), plus one field of the full read that must not reach a proposal.
 	const episode = {
-		title: "Old title", description: "Old", subjects: ["One"], searchTerms: null, ignored: false, removed: false,
-		podcastName: "A show", tweeted: true
+		podcastId: PODCAST, podcastName: "A show", contentKind: "Episode", title: "Old title", description: "Old",
+		subjects: ["One"], searchTerms: null, ignored: false, removed: false, tweeted: true
 	};
-	episodes = { [EPISODE]: { ...episode }, [OTHER]: { ...episode } };
+	episodes = { [EPISODE]: { id: EPISODE, ...episode }, [OTHER]: { id: OTHER, ...episode } };
 	written = [];
 	patchStatus = 202;
 	vi.stubGlobal("fetch", vi.fn(async (input: URL | string, init?: RequestInit) => {
@@ -127,6 +128,13 @@ describe("submitting", () => {
 		]);
 		expect(body.results.map((r) => r.status)).toEqual(["refused", "refused", "refused", "held"]);
 		expect(sqlite.prepare('SELECT COUNT(*) AS n FROM "proposals"').get()).toEqual({ n: 1 });
+	});
+
+	it.each(["NewsReport", "TvShowEpisode", "Film", undefined])("refuses an item whose kind is %s", async (contentKind) => {
+		episodes[EPISODE].contentKind = contentKind;
+		const { body } = await submit(AGENT, [item({ title: "New title" })]);
+		expect(body.results[0]).toMatchObject({ status: "refused", error: "Not a podcast episode" });
+		expect(sqlite.prepare('SELECT COUNT(*) AS n FROM "proposals"').get()).toEqual({ n: 0 });
 	});
 
 	it("takes at most 20 items", async () => {

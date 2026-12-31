@@ -60,6 +60,7 @@ import { searchAdminDocs, searchAdminInventory, searchAdminRebuild, searchAdminR
 import { searchDocById, searchLookupEpisode, searchQueryCounts, searchQueryDocs } from "./searchLookups";
 import { getMcpEliminationTerms, getMcpKnownTerms } from "./mcpTermsLookups";
 import { getMcpFilm, getMcpNewsShow, getMcpTvShow } from "./mcpRecordLookups";
+import { getMcpSubjects } from "./mcpSubjects";
 import { addBookmark } from "./addBookmark";
 import { createPerson } from "./createPerson";
 import { createSubject } from "./createSubject";
@@ -3130,6 +3131,24 @@ export const McpKnownTermsRoute = createOpenApiRoute(getMcpKnownTerms, {
 			400: { description: "Language is not * or en" },
 			404: { description: "No rules for that language" },
 			502: { description: "Unexpected upstream body" },
+			...mcpTermsErrors,
+			...authResponses
+		}
+	}
+});
+
+export const McpSubjectsRoute = createOpenApiRoute(getMcpSubjects, {
+	auth: mcpReadAuth,
+	schema: {
+		tags: [OpenApiTags.Metadata],
+		summary: "Canonical subjects for MCP callers (read-only, read:mcp)",
+		description:
+			"Read-only (cultpodcasts/Api#570); the route behind the `list_subjects` MCP tool. Returns the published subjects " +
+			"object that `GET /subjects` serves, unchanged. A supervised curator's sign-in is admitted only for that tool's own call.",
+		responses: {
+			200: { description: "The published subjects" },
+			404: { description: "No subject list is published" },
+			503: { description: "The subject list could not be read. Retryable" },
 			...mcpTermsErrors,
 			...authResponses
 		}

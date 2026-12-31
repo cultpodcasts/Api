@@ -119,7 +119,7 @@ describe("POST /mcp protocol", () => {
 		expect(body.result.capabilities).toEqual({ tools: {} });
 	});
 
-	it("lists exactly the eleven read tools, the thirteen write tools, the three discovery tools and the three proposal tools", async () => {
+	it("lists exactly the twelve read tools, the thirteen write tools, the three discovery tools and the three proposal tools", async () => {
 		const resp = await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-read")), env(searchBinding(() => jsonResponse({}))));
 		const body = (await resp.json()) as any;
 		expect(body.result.tools.map((t: { name: string }) => t.name)).toEqual([
@@ -131,6 +131,7 @@ describe("POST /mcp protocol", () => {
 			"get_podcast_episode",
 			"get_elimination_terms",
 			"get_known_terms",
+			"list_subjects",
 			"get_newsshow",
 			"get_film",
 			"get_tv_show",
@@ -154,7 +155,7 @@ describe("POST /mcp protocol", () => {
 			"proposal_submit",
 			"proposals_list"
 		]);
-		expect(MCP_READ_TOOLS).toHaveLength(11);
+		expect(MCP_READ_TOOLS).toHaveLength(12);
 	});
 
 	it("accepts a notification with 202 and no body", async () => {
@@ -418,7 +419,7 @@ describe("catalogue kinds, 409 contract and scope-only tokens", () => {
 		const search = searchBinding(() => jsonResponse({ id: EPISODE, kind: "Episode", podcastAppleId: null }));
 		const e = env(search);
 		const list = (await (await worker.fetch(mcp(rpc("tools/list"), bearer("m2m-scope-only")), e)).json()) as any;
-		expect(list.result.tools).toHaveLength(30);
+		expect(list.result.tools).toHaveLength(31);
 		const route = await worker.fetch(new Request("https://api.test/search/lookup/episode/apple/ap1", { headers: { Authorization: bearer("m2m-scope-only") } }), e);
 		expect(route.status).toBe(200);
 	});
@@ -431,5 +432,57 @@ describe("catalogue kinds, 409 contract and scope-only tokens", () => {
 		expect(admin.status).toBe(403);
 		expect(curator.status).toBe(403);
 		expect(search.fetch).not.toHaveBeenCalled();
+	});
+});
+
+describe("tool: list_subjects and its route (cultpodcasts/Api#570)", () => {
+	const SUBJECTS = [{ name: "Scientology", aliases: ["CoS"], associatedSubjects: ["Narconon"], subjectType: "Canonical" }];
+
+	function subjectsEnv(get: () => Promise<unknown>) {
+		return { ...env(searchBinding(() => jsonResponse({}))), Content: { get } as unknown as R2Bucket };
+	}
+
+	const published = async () => ({ body: new Response(JSON.stringify(SUBJECTS)).body, httpEtag: '"1"' });
+
+	const route = (caller: Caller, get: () => Promise<unknown> = published) => worker.fetch(
+		new Request("https://api.test/mcp-lookups/subjects", { headers: { Authorization: bearer(caller) } }),
+		subjectsEnv(get)
+	);
+
+	it("relays the published object unchanged, further fields included, to the M2M client", async () => {
+		const resp = await worker.fetch(mcp(callTool("list_subjects", {}), bearer("m2m-read")), subjectsEnv(published));
+		const body = (await resp.json()) as any;
+
+		expect(body.result.isError).toBe(false);
+		expect(JSON.parse(body.result.content[0].text)).toEqual(SUBJECTS);
+	});
+
+	it("takes no arguments", () => {
+		expect(buildReadToolRequest("list_subjects", { name: "x" })).toEqual({ ok: false, message: "list_subjects takes no arguments." });
+	});
+
+	it.each(["m2m-no-scope", "person-read", "person-curate", "m2m-admin-curate"] as Caller[])(
+		"refuses %s with 403, as the other MCP read routes do",
+		async (caller) => {
+			const get = vi.fn(published);
+
+			const resp = await route(caller, get);
+
+			expect(resp.status).toBe(403);
+			expect(get).not.toHaveBeenCalled();
+		}
+	);
+
+	it("answers 404 when no list is published", async () => {
+		expect((await route("m2m-read", async () => null)).status).toBe(404);
+	});
+
+	it("answers 503 when the list cannot be read", async () => {
+		const resp = await route("m2m-read", async () => {
+			throw new Error("r2 down");
+		});
+
+		expect(resp.status).toBe(503);
+		expect(await resp.text()).not.toContain("r2 down");
 	});
 });

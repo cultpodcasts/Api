@@ -37,6 +37,7 @@ import {
 	GetEliminationTermsRoute,
 	McpEliminationTermsRoute,
 	McpKnownTermsRoute,
+	McpSubjectsRoute,
 	McpNewsShowRoute,
 	McpFilmRoute,
 	McpTvShowRoute,
@@ -248,6 +249,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("get", "/search/lookup/counts", SearchCountsRoute);
 	add("get", "/mcp-lookups/elimination-terms", McpEliminationTermsRoute);
 	add("get", "/mcp-lookups/known-terms/:language", McpKnownTermsRoute);
+	add("get", "/mcp-lookups/subjects", McpSubjectsRoute);
 	add("get", "/mcp-lookups/newsshow/:identifier", McpNewsShowRoute);
 	add("get", "/mcp-lookups/film/:identifier", McpFilmRoute);
 	add("get", "/mcp-lookups/tvshow/:identifier", McpTvShowRoute);

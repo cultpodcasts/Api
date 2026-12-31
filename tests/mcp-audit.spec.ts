@@ -212,7 +212,7 @@ describe("dry-run framework", () => {
 	it("is not a read tool: the read list holds no write tool", () => {
 		expect(MCP_READ_TOOLS.map((t) => t.name).sort()).toEqual([
 			"audit_recent", "get_catalogue_item", "get_counts", "get_elimination_terms", "get_film", "get_known_terms",
-			"get_newsshow", "get_podcast_episode", "get_tv_show", "lookup_episode_by_service_id", "search_docs"
+			"get_newsshow", "get_podcast_episode", "get_tv_show", "list_subjects", "lookup_episode_by_service_id", "search_docs"
 		]);
 	});
 });

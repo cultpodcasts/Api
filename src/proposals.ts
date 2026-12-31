@@ -133,8 +133,8 @@ async function readEpisode(c: Auth0ActionContext, podcastId: string, episodeId: 
 	}
 	if (response.status !== 200) return { ok: false, status: 502, error: "The episode could not be read" };
 	const episode: unknown = await response.json().catch(() => null);
-	if (!isObject(episode) || typeof episode.title !== "string" ||
-		(episode.contentKind !== undefined && episode.contentKind !== "Episode")) {
+	// Both backend reads name the kind (RPP#2260); a body without it is refused rather than assumed to be an episode.
+	if (!isObject(episode) || typeof episode.title !== "string" || episode.contentKind !== "Episode") {
 		return { ok: false, status: 404, error: "Not a podcast episode" };
 	}
 	return {

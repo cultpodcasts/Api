@@ -10,15 +10,15 @@ import { MCP_PROPOSAL_TOOLS } from "../src/mcpProposalTools";
 import { MCP_READ_TOOLS } from "../src/mcpReadTools";
 import {
 	isSupervisedDiscoveryRequest,
-	isSupervisedEpisodeReadRequest,
+	isSupervisedReadRequest,
 	markMcpDiscoveryRequest,
-	markMcpEpisodeReadRequest
+	markMcpSupervisedReadRequest
 } from "../src/mcpSupervisedSignIn";
 import { MCP_WRITE_TOOLS } from "../src/mcpWriteTools";
 import { registerOpenApiRoutes } from "../src/registerOpenApiRoutes";
 import { testEnv } from "./support/honoRoute";
 
-/** cultpodcasts/Api#547, #569: a supervised curator's own MCP sign-in reaches the discovery and proposal tools, the episode read and nothing else. */
+/** cultpodcasts/Api#547, #569, #570: a supervised curator's own MCP sign-in reaches the three discovery tools, the three proposal tools, four read tools and nothing else. */
 
 const API_AUD = "https://api.cultpodcasts.com/";
 const MCP_AUD = "https://api.cultpodcasts.com/mcp";
@@ -26,8 +26,9 @@ const ID = "1a000000-0000-4000-8000-000000000001";
 const CARD = "2b000000-0000-4000-8000-000000000001";
 const DISCOVERY = ["discovery_room", "discovery_submissions", "discovery_submit"];
 const EPISODE_READ = "get_podcast_episode";
+const READS = ["lookup_episode_by_service_id", "search_docs", EPISODE_READ, "list_subjects"];
 const PROPOSALS = ["get_episode_edit_fields", "proposal_submit", "proposals_list"];
-const OFFERED = [EPISODE_READ, ...DISCOVERY, ...PROPOSALS];
+const OFFERED = [...READS, ...DISCOVERY, ...PROPOSALS];
 const EVERY_TOOL = [...MCP_READ_TOOLS, ...MCP_WRITE_TOOLS, ...MCP_DISCOVERY_TOOLS, ...MCP_PROPOSAL_TOOLS].map((t) => t.name);
 
 const person = (permissions: string[], aud = MCP_AUD) => ({ sub: "auth0|agent", azp: "connector", aud, permissions, scope: permissions.join(" ") });
@@ -97,10 +98,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe("a supervised sign-in reaches the three discovery tools and the episode read", () => {
+describe("a supervised sign-in reaches the discovery and proposal tools and four read tools", () => {
 	beforeEach(() => signedIn(SUPERVISED));
 
-	it("is offered the episode read, discovery and proposal tools only", async () => {
+	it("is offered those ten tools only", async () => {
 		const { status, body } = await mcp("tools/list");
 
 		expect(status).toBe(200);
@@ -191,10 +192,23 @@ describe("that sign-in reads one episode from the search index (#569)", () => {
 
 	it("counts only the tool's own GET of one document", () => {
 		const get = (path: string, method = "GET") => request(method, path);
-		expect(isSupervisedEpisodeReadRequest(get(`/search/docs/${CARD}`), `/search/docs/${CARD}`)).toBe(false);
-		expect(isSupervisedEpisodeReadRequest(markMcpEpisodeReadRequest(get(`/search/docs/${CARD}`)), `/search/docs/${CARD}`)).toBe(true);
-		for (const [method, path] of [["POST", `/search/docs/${CARD}`], ["GET", "/search/docs"], ["GET", `/search/docs/${CARD}/x`], ["GET", `/episode/${ID}`]]) {
-			expect(isSupervisedEpisodeReadRequest(markMcpEpisodeReadRequest(get(path, method)), path)).toBe(false);
+		expect(isSupervisedReadRequest(get(`/search/docs/${CARD}`), `/search/docs/${CARD}`)).toBe(false);
+		for (const path of [`/search/docs/${CARD}`, "/search/lookup/docs", "/search/lookup/episode/youtube/abc", "/mcp-lookups/subjects"]) {
+			expect(isSupervisedReadRequest(markMcpSupervisedReadRequest(get(path)), path)).toBe(true);
+			expect(isSupervisedReadRequest(markMcpSupervisedReadRequest(get(path, "POST")), path)).toBe(false);
+		}
+		for (const path of [
+			"/search/docs",
+			`/search/docs/${CARD}/x`,
+			"/search/lookup/counts",
+			"/search/counts",
+			"/mcp-audit/recent",
+			"/mcp-lookups/elimination-terms",
+			`/mcp-lookups/film/${ID}`,
+			"/subjects",
+			`/episode/${ID}`
+		]) {
+			expect(isSupervisedReadRequest(markMcpSupervisedReadRequest(get(path)), path)).toBe(false);
 		}
 	});
 
@@ -205,6 +219,82 @@ describe("that sign-in reads one episode from the search index (#569)", () => {
 
 		expect(response.status).toBe(403);
 		expect(searched).toEqual([]);
+	});
+});
+
+describe("that sign-in searches the catalogue, looks up a service id and lists subjects (#570)", () => {
+	const SUBJECTS = [{ name: "Scientology" }, { name: "NXIVM" }];
+	let searched: string[];
+	let read: string[];
+
+	function readEnv() {
+		const SEARCH = {
+			fetch: async (url: string, init?: RequestInit) => {
+				searched.push(`${init?.method ?? "GET"} ${new URL(url).pathname}${new URL(url).search}`);
+				return new Response(JSON.stringify({ items: [{ id: CARD, title: "Found" }] }), { status: 200 });
+			}
+		} as unknown as Fetcher;
+		const Content = {
+			get: async (key: string) => {
+				read.push(key);
+				return { body: new Response(JSON.stringify(SUBJECTS)).body, httpEtag: '"1"' };
+			}
+		} as unknown as R2Bucket;
+		return { ...env(), SEARCH, Content };
+	}
+
+	const call = async (name: string, args: unknown) => {
+		const response = await worker.fetch(request("POST", "/mcp", {
+			jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args }
+		}), readEnv());
+		return (await response.json()) as any;
+	};
+
+	beforeEach(() => {
+		searched = [];
+		read = [];
+		signedIn(SUPERVISED);
+	});
+
+	it.each([
+		["search_docs", { match: "cult", limit: 5 }, "GET /query/docs?match=cult&limit=5"],
+		["lookup_episode_by_service_id", { service: "youtube", id: "abc_-1" }, "GET /lookup/episode/youtube/abc_-1"],
+		["lookup_episode_by_service_id", { service: "spotify", id: "a/b" }, "GET /lookup/episode/spotify/a%2Fb"]
+	])("answers %s %j from the search index, records it and calls no backend", async (name, args, asked) => {
+		const body = await call(name, args);
+
+		expect(body.result.isError).toBeFalsy();
+		expect(body.result.content[0].text).toContain("Found");
+		expect(searched).toEqual([asked]);
+		expect(read).toEqual([]);
+		expect(sent).toEqual([]);
+		expect(audited.flat()).toContain(name);
+		expect(audited.flat()).toContain("auth0|agent");
+	});
+
+	it("lists subjects from the published subjects object, records it and calls no backend", async () => {
+		const body = await call("list_subjects", {});
+
+		expect(body.result.isError).toBeFalsy();
+		expect(JSON.parse(body.result.content[0].text)).toEqual(SUBJECTS);
+		expect(read).toEqual(["subjects"]);
+		expect(searched).toEqual([]);
+		expect(sent).toEqual([]);
+		expect(audited.flat()).toContain("list_subjects");
+	});
+
+	it.each([
+		"/search/lookup/docs",
+		"/search/lookup/episode/youtube/abc",
+		"/search/lookup/counts",
+		"/mcp-lookups/subjects",
+		"/subjects"
+	])("is refused GET %s from outside, reading nothing", async (path) => {
+		const response = await worker.fetch(request("GET", path), readEnv());
+
+		expect([401, 403]).toContain(response.status);
+		expect(searched).toEqual([]);
+		expect(read).toEqual([]);
 	});
 });
 
