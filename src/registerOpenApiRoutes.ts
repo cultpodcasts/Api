@@ -30,6 +30,7 @@ import {
 	GetAwaitingApprovalRoute,
 	GetBookmarksRoute,
 	GetDiscoveryCurationSessionRoute,
+	GetDiscoveryBadgesRoute,
 	GetDiscoveryInfoRoute,
 	GetDiscoveryReportsRoute,
 	GetDiscoveryScheduleRoute,
@@ -358,6 +359,7 @@ export function registerOpenApiRoutes(openapi: OpenApiRegistrar): RegisteredOpen
 	add("post", "/staged-submissions/:id/approve", PostStagedSubmissionApproveRoute);
 	add("post", "/staged-submissions/:id/return", PostStagedSubmissionReturnRoute);
 	add("get", "/discovery-info", GetDiscoveryInfoRoute);
+	add("get", "/discovery-badges", GetDiscoveryBadgesRoute);
 	add("post", "/searchindex/run", RunSearchIndexerRoute);
 	add("post", "/publish/homepage", PublishHomepageRoute);
 	add("get", "/discovery-schedule", GetDiscoveryScheduleRoute);
