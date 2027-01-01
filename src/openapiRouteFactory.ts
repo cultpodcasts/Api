@@ -52,6 +52,8 @@ export const curatePermissionsClaimAuth: OpenApiAuth = {
 	anyOf: ["curate"],
 	claims: ["permissions"]
 };
+/** Discovery badge counts: either badge's permission; each count is judged in getDiscoveryBadges.ts. */
+export const discoveryBadgeAuth: OpenApiAuth = { anyOf: ["curate", "supervise", "admin"] };
 /** Supervised discovery: list/read submissions (RPP DiscoverySubmissionsController ViewRoles). */
 export const discoverySubmissionViewAuth: OpenApiAuth = { anyOf: ["supervise", "admin", "curate:supervised"] };
 /** Supervised discovery: save review / apply (RPP SuperviseRoles). */

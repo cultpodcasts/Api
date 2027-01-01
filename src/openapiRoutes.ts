@@ -15,6 +15,7 @@ import {
 	mcpReadAuth,
 	curateOrAdminAuth,
 	curatePermissionsClaimAuth,
+	discoveryBadgeAuth,
 	discoverySubmissionViewAuth,
 	discoverySuperviseAuth,
 	discoveryReportReleaseAuth,
@@ -69,6 +70,7 @@ import { deletePodcastEpisode } from "./deleteEpisode";
 import { deleteFilm, deleteNewsReport, deleteTvShowEpisode } from "./deleteCatalogue";
 import { getBookmarks } from "./getBookmarks";
 import { getDiscoveryInfo } from "./getDiscoveryInfo";
+import { getDiscoveryBadges } from "./getDiscoveryBadges";
 import { getDiscoveryReports } from "./getDiscoveryReports";
 import { banDiscoveryChannel } from "./banDiscoveryChannel";
 import {
@@ -145,6 +147,7 @@ import {
 	discoverySubmitConflictSchema,
 	discoverySubmitBadRequestSchema,
 	discoveryInfoResponseSchema,
+	discoveryBadgesResponseSchema,
 	discoveryScheduleResponseSchema,
 	discoveryScheduleUpdateRequestSchema,
 	eliminationTermAddRequestSchema,
@@ -2374,6 +2377,19 @@ export const GetDiscoveryInfoRoute = createOpenApiRoute(getDiscoveryInfo, {
         responses: {
             200: { description: "Discovery info", ...contentJson(discoveryInfoResponseSchema) },
             404: { description: "Discovery info object is missing" },
+            ...authResponses
+        }
+    }
+});
+
+export const GetDiscoveryBadgesRoute = createOpenApiRoute(getDiscoveryBadges, {
+    auth: discoveryBadgeAuth,
+    schema: {
+        tags: [OpenApiTags.Discovery],
+        summary: "Get the caller's Discovery badge counts",
+        description: "Query, read from storage the Functions publish; never calls Azure, not cached. `openHolds` is returned to `curate`. `pendingSubmissions` is returned to `admin` or `supervise` without `curate:supervised`: submissions the caller may review. A count the caller has no badge for is omitted; null means unknown (not yet published or unreadable), not zero. A count may be stale until the next write or Discovery run.",
+        responses: {
+            200: { description: "The caller's counts", ...contentJson(discoveryBadgesResponseSchema) },
             ...authResponses
         }
     }

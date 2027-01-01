@@ -2217,6 +2217,12 @@ export const subjectsNameListResponseSchema = z.array(z.object({
 	name: z.string()
 }));
 
+/** GET /discovery-badges (Api#576). Omitted: the caller has no such badge. Null: unknown, not zero. */
+export const discoveryBadgesResponseSchema = z.strictObject({
+	pendingSubmissions: z.number().int().nonnegative().nullable().optional(),
+	openHolds: z.number().int().nonnegative().nullable().optional()
+});
+
 /** ContentPublisher DiscoveryInfo (R2 `discovery-info`). */
 export const discoveryInfoResponseSchema = z.object({
 	documentCount: z.number(),
@@ -2322,6 +2328,10 @@ export const searchIndexDocSchema = z.object({
 		.describe("Branded news show under the organisation (RPP #1616): the show-hub filter key. Null/absent for desk reports and non-news kinds."),
 	newsShowName: z.string().nullable().optional()
 		.describe("Denormalised show name: retrievable and filterable (newsShowName eq ...), not full-text searchable; the show hub filters on newsShowId. Null/absent for desk reports and non-news kinds."),
+	newsOrganisationId: z.string().nullable().optional()
+		.describe("Owner organisation of a news podcast's episode (RPP #1672): filterable and facetable. Search returns it only when set."),
+	newsOrganisationName: z.string().nullable().optional()
+		.describe("Denormalised organisation name: filterable (unindexed), not full-text searchable. Search returns it only when set."),
 	description: z.string().nullable().optional().describe("Full description, never truncated"),
 	release: z.string().describe("ISO-8601 date-time with a zone (Z or ±hh:mm); stored as UTC yyyy-MM-ddTHH:mm:ssZ"),
 	releaseYearOnly: z.boolean().nullable().optional()

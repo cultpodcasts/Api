@@ -284,8 +284,13 @@ export const D1_MAX_COMPOUND_SELECTS = 5;
 export type AggregateStatement = SearchStatement & { parts: number[] };
 
 /** Column of `search_docs` behind each facet; `podcastName` is the old name of `seriesName`. */
-const facetColumn = (field: string) =>
-	field === "contentKind" ? "kind" : field === "newsShowId" ? "news_show_id" : field === "lang" ? "lang" : "series_name";
+const FACET_COLUMNS: Record<string, string> = {
+	contentKind: "kind",
+	newsShowId: "news_show_id",
+	newsOrganisationId: "news_organisation_id",
+	lang: "lang"
+};
+const facetColumn = (field: string) => FACET_COLUMNS[field] ?? "series_name";
 
 /**
  * A text search's count and facets over one read of its matches (Api #525). Run separately, each one
@@ -422,7 +427,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	const facets = facetSpecs.map((f) => {
 		// f.count is a parsed integer (parseFacet), safe to inline. Ties on count end in `value`, so
 		// a LIMIT that cuts a tie returns the same buckets every time (SP-1.7).
-		// series_name / news_show_id can be NULL (Films, desk reports). Azure never returns a null
+		// series_name, news_show_id and news_organisation_id can be NULL (Films, desk reports, most rows). Azure never returns a null
 		// facet bucket; exclude those rows so D1 matches (Api #338). lang uses COALESCE; contentKind
 		// and subjects cannot be null.
 		const facetSql =
@@ -431,12 +436,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 				: f.field === "lang"
 					? `SELECT COALESCE(d.lang, 'en') AS value, COUNT(*) AS count FROM ${from} ${whereSql} GROUP BY COALESCE(d.lang, 'en') ORDER BY count DESC, value ASC LIMIT ${f.count}`
 					: (() => {
-							const col =
-								f.field === "contentKind"
-									? "d.kind"
-									: f.field === "newsShowId"
-										? "d.news_show_id"
-										: "d.series_name";
+							const col = `d.${facetColumn(f.field)}`;
 							const facetWhere =
 								f.field === "contentKind"
 									? whereSql

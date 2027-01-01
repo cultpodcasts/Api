@@ -44,6 +44,13 @@ Design docs: RedditPodcastPoster `docs/search-platform/` (start at `README.md`).
   Since migration `0008` it also carries `release_year_only` (RPP #2024: JSON key `releaseYearOnly`, a
   news report whose release is only a year, stored in `release` as 1 January). Written as 1 or NULL;
   search and `GET /docs/{id}` return `releaseYearOnly: true` only when set.
+  Since migration `0009` it also carries `news_organisation_id` / `news_organisation_name` (RPP #1672, ADR
+  0008: the organisation that owns a news podcast; the episode stays `Episode`). Both are filterable
+  (`newsOrganisationId` is indexed, the name is a scan), `newsOrganisationId` is a facet, neither is in
+  `search_fts`, and search and `GET /docs/{id}` return them only when set. The Podcast kind
+  (`contentKind eq 'Episode'`) includes these episodes; for the News kind a client asks for
+  `(contentKind eq 'NewsReport' or newsOrganisationId ne null)`, and a `newsOrganisationId` facet bucket
+  says such episodes match (the `contentKind` facet counts them as `Episode`).
 - `doc_subjects`: subject filter/facet rows (cascade on delete).
 - `search_fts`: external-content FTS5, `tokenize='porter unicode61'`, kept in step by
   insert/update/delete triggers. Column order is a contract (SP-1.8 weights against it):
@@ -284,7 +291,7 @@ sequenceDiagram
 - **Verified** on local workerd D1 (`wrangler dev --env local`): two full cycles (finish, then
   swap-back + abort), with updates and deletes reaching the FTS index after each swap. A preview run
   is the remaining check before production.
-- **Preview-proof step: index build time.** The swap batch recreates six secondary indexes over the
+- **Preview-proof step: index build time.** The swap batch recreates seven secondary indexes over the
   whole new generation (`idx_search_docs_*` and `idx_doc_subjects_subject`, ~92k documents in
   production). Each `CREATE INDEX` is its own statement and must stay inside D1's 30 s
   per-statement limit. Building them during the load instead would leave them with `_new` names
@@ -418,7 +425,7 @@ read-only, against the SP-1.1 schema:
 Contract (same as `search-demo`): `search`, `searchMode` (`any` default, `all`), `filter`,
 `orderby` (`release desc` / `release asc`; relevance when searching, newest first when browsing),
 `top` (default 50, max 1000) / `skip` / `count`, `facets` (`subjects`, `contentKind`, `lang`,
-`seriesName`; `count:n` up to 1000) and `select`. The `{index}` segment and `api-version` are
+`seriesName`, `newsShowId`, `newsOrganisationId`; `count:n` up to 1000) and `select`. The `{index}` segment and `api-version` are
 accepted and ignored (one database per Worker), and so is `api-key`: the Worker is reachable only
 over a service binding.
 
