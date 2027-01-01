@@ -14,6 +14,10 @@ import { isAuth0M2mPayload } from "./verifyAuth0M2mBearer";
  * for changes to an episode, and nothing changes until a person approves. The Worker reads `before` from the backend
  * itself, and at approval reads again: a field that moved meanwhile makes the proposal `stale` and nothing is written.
  * The change is applied through the ordinary episode update with the approver's own token.
+ *
+ * An approver without `curate` cannot use that update (cultpodcasts/Api#603). They send only the proposal id to the
+ * backend, which reads the claimed proposal back from here with the Functions' managed identity
+ * (privateProposals.ts), applies the same rule again and writes exactly the proposed values.
  */
 
 export const PROPOSAL_FIELDS = ["title", "description", "subjects", "searchTerms", "ignored", "removed"] as const;
@@ -27,12 +31,17 @@ export const MAX_PENDING_PROPOSALS = 100;
 export const MAX_PROPOSAL_BODY_BYTES = 256 * 1024;
 /** A claim older than this is a request that died part-way, so the proposal may be decided again. */
 export const CLAIM_TIMEOUT_MS = 5 * 60 * 1000;
+/**
+ * How long the backend may read a claimed proposal. It reads at once, inside the approval request; kept well under
+ * {@link CLAIM_TIMEOUT_MS} so that nothing is applied from a claim another decision may already have replaced.
+ */
+export const CLAIM_READ_MS = 2 * 60 * 1000;
 const HISTORY_LIMIT = 100;
 const SUPERVISORS_CLAIM = "https://api.cultpodcasts.com/supervisors";
-const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const logName = "secure-proposals-endpoint";
 
-type Row = {
+export type ProposalRow = {
 	id: string;
 	type: string;
 	parent_id: string;
@@ -49,8 +58,11 @@ type Row = {
 	status: string;
 	note: string | null;
 	created_at: string;
+	decided_by: string | null;
+	claimed_at: string | null;
 	decided_at: string | null;
 };
+type Row = ProposalRow;
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -380,10 +392,17 @@ export async function getProposals(c: Auth0ActionContext): Promise<Response> {
 	}
 }
 
-type Claimed = { row: Row; payload: Auth0JwtPayload & { sub: string } };
+type Claimed = { row: Row; claimedAt: string };
 
-/** The proposal, taken by this caller's decision; or the response that says why not. */
-async function claim(c: Auth0ActionContext, payload: Auth0JwtPayload & { sub: string }): Promise<Claimed | Response> {
+/**
+ * The proposal, taken by this caller's decision; or the response that says why not. `applier` names the caller on a
+ * claim the backend is to apply, and is what makes the proposal readable to it; every other claim leaves it empty.
+ */
+async function claim(
+	c: Auth0ActionContext,
+	payload: Auth0JwtPayload & { sub: string },
+	applier: string | null = null
+): Promise<Claimed | Response> {
 	const id = c.req.param("id") ?? "";
 	const db = c.env.apiDB;
 	const row = await db.prepare('SELECT * FROM "proposals" WHERE id = ?1').bind(id).first<Row>();
@@ -392,45 +411,129 @@ async function claim(c: Auth0ActionContext, payload: Auth0JwtPayload & { sub: st
 	const now = new Date();
 	const result = await db
 		.prepare(
-			'UPDATE "proposals" SET status = \'applying\', claimed_at = ?1 WHERE id = ?2 AND ' +
+			'UPDATE "proposals" SET status = \'applying\', claimed_at = ?1, decided_by = ?4 WHERE id = ?2 AND ' +
 			"(status = 'pending' OR (status = 'applying' AND claimed_at < ?3))"
 		)
-		.bind(now.toISOString(), id, new Date(now.getTime() - CLAIM_TIMEOUT_MS).toISOString())
+		.bind(now.toISOString(), id, new Date(now.getTime() - CLAIM_TIMEOUT_MS).toISOString(), applier)
 		.run();
-	return result.meta.changes === 1 ? { row, payload } : c.json({ error: "Already decided", status: row.status }, 409);
+	return result.meta.changes === 1
+		? { row, claimedAt: now.toISOString() }
+		: c.json({ error: "Already decided", status: row.status }, 409);
 }
 
-async function release(db: D1Database, id: string): Promise<void> {
-	await db.prepare('UPDATE "proposals" SET status = \'pending\', claimed_at = NULL WHERE id = ?1 AND status = \'applying\'').bind(id).run();
+/** Only the caller's own claim: a later one is left alone. */
+async function release(db: D1Database, { row, claimedAt }: Claimed): Promise<void> {
+	await db
+		.prepare(
+			'UPDATE "proposals" SET status = \'pending\', claimed_at = NULL, decided_by = NULL ' +
+			"WHERE id = ?1 AND status = 'applying' AND claimed_at = ?2"
+		)
+		.bind(row.id, claimedAt)
+		.run();
 }
 
 async function decide(
 	db: D1Database,
-	id: string,
+	{ row, claimedAt }: Claimed,
 	by: string,
 	outcome: { status: "applied" | "rejected" | "stale" | "failed"; applied?: ProposalValues; current?: ProposalValues; note?: string }
 ): Promise<void> {
 	await db
 		.prepare(
 			'UPDATE "proposals" SET status = ?1, applied = ?2, current = ?3, note = ?4, decided_by = ?5, decided_at = ?6 ' +
-			"WHERE id = ?7 AND status = 'applying'"
+			"WHERE id = ?7 AND status = 'applying' AND claimed_at = ?8"
 		)
 		.bind(outcome.status, outcome.applied ? JSON.stringify(outcome.applied) : null,
-			outcome.current ? JSON.stringify(outcome.current) : null, outcome.note ?? null, by, new Date().toISOString(), id)
+			outcome.current ? JSON.stringify(outcome.current) : null, outcome.note ?? null, by, new Date().toISOString(), row.id, claimedAt)
 		.run();
+}
+
+const UNKNOWN_OUTCOME = "The update may or may not have been written: check the episode";
+
+/** The named fields of `values` that have a proposable type; nothing else of what the backend sent. */
+function reported(values: unknown, fields: ProposalField[]): ProposalValues {
+	if (!isObject(values)) return {};
+	return Object.fromEntries(fields.flatMap((field) => {
+		const value = values[field];
+		const typed = typeof value === "string" || typeof value === "boolean" ||
+			(Array.isArray(value) && value.every((s) => typeof s === "string"));
+		return typed ? [[field, value]] : [];
+	})) as ProposalValues;
+}
+
+/**
+ * Approval by an admin or supervisor without `curate` (cultpodcasts/Api#603): the backend gets the proposal id and
+ * nothing else, and reads what to write from the claimed proposal, so the approver cannot change the values. Its
+ * answers: 202 applied; 409 `{ status: "stale", current }`; 422 refused; 400, 401, 403, 404 or any other 409 mean
+ * nothing was written and the proposal goes back to waiting (404 also before the backend has the route).
+ */
+async function approveThroughBackend(
+	c: Auth0ActionContext,
+	payload: Auth0JwtPayload & { sub: string },
+	body: Json | undefined
+): Promise<Response> {
+	if (body === undefined) return c.json({ error: "Body must be a JSON object" }, 400);
+	if (body.changes !== undefined) return c.json({ error: "Changing proposed values needs curate" }, 403);
+	const db = c.env.apiDB;
+	const claimed = await claim(c, payload, payload.sub);
+	if (claimed instanceof Response) return claimed;
+	const changes = JSON.parse(claimed.row.changes) as ProposalChanges;
+	const fields = Object.keys(changes) as ProposalField[];
+	const applied = Object.fromEntries(fields.map((field) => [field, changes[field]!.after])) as ProposalValues;
+
+	const response = await proxyToAzure(c, {
+		permission: ["admin", "supervise"],
+		endpoint: Endpoint.proposal,
+		method: "POST",
+		pathSuffix: `/${encodeURIComponent(claimed.row.id)}/apply`,
+		successStatuses: [202],
+		forwardStatuses: [400, 401, 403, 404, 409, 422],
+		logName
+	});
+	if (response.status === 202) {
+		await decide(db, claimed, payload.sub, { status: "applied", applied });
+		return c.newResponse(null, 202);
+	}
+	if (response.status === 409) {
+		const answer: unknown = await response.json().catch(() => null);
+		if (isObject(answer) && answer.status === "stale") {
+			const current = reported(answer.current, fields);
+			await decide(db, claimed, payload.sub, { status: "stale", current });
+			return c.json({ status: "stale", current }, 409);
+		}
+	}
+	if ([400, 401, 403, 404, 409].includes(response.status)) {
+		await release(db, claimed);
+		const error = "The backend did not apply the proposal; it is still waiting";
+		if (response.status === 401 || response.status === 403) return c.json({ error }, response.status);
+		return response.status === 409 ? c.json({ status: "pending", error }, 409) : c.json({ error }, 502);
+	}
+	if (response.status === 422) {
+		const note = "The update was refused (HTTP 422)";
+		await decide(db, claimed, payload.sub, { status: "failed", applied, note });
+		return c.json({ status: "failed", error: note }, 422);
+	}
+	await decide(db, claimed, payload.sub, { status: "failed", applied, note: UNKNOWN_OUTCOME });
+	return c.json({ status: "failed", error: UNKNOWN_OUTCOME }, 502);
 }
 
 /**
  * `POST /proposals/{id}/approve`, body `{ changes? }` to edit proposed values first. Command: empty 202 once applied.
  * 409 `stale` when a field moved since it was proposed (nothing written), 422 `failed` when the update was refused,
- * 502 when it may or may not have been written.
+ * 502 when it may or may not have been written. Without `curate`, `changes` is refused and the backend applies it.
  */
 export async function postProposalApprove(c: Auth0ActionContext): Promise<Response> {
 	headers(c, "POST");
 	const payload = payloadOf(c);
 	if (!isViewer(payload)) return denied(c);
-	if (!hasPermission(payload, "curate")) return c.json({ error: "Applying an episode change needs curate" }, 403);
 	const body = await jsonBody(c);
+	if (!hasPermission(payload, "curate")) {
+		try {
+			return await approveThroughBackend(c, payload, body);
+		} catch {
+			return unavailable(c, "proposals.approve_failed");
+		}
+	}
 	const edits = body === undefined ? undefined : body.changes === undefined ? { values: {} } : checkedValues(body.changes);
 	if (!edits || "error" in edits) return c.json({ error: edits?.error ?? "Body must be a JSON object" }, 400);
 	const db = c.env.apiDB;
@@ -441,7 +544,7 @@ export async function postProposalApprove(c: Auth0ActionContext): Promise<Respon
 		const changes = JSON.parse(row.changes) as ProposalChanges;
 		const fields = Object.keys(changes) as ProposalField[];
 		if (Object.keys(edits.values).some((field) => !(field in changes))) {
-			await release(db, row.id);
+			await release(db, claimed);
 			return c.json({ error: "Only proposed fields can be edited" }, 400);
 		}
 		const applied = Object.fromEntries(
@@ -449,12 +552,12 @@ export async function postProposalApprove(c: Auth0ActionContext): Promise<Respon
 
 		const read = await readEpisode(c, row.parent_id, row.target_id);
 		if (!read.ok) {
-			await release(db, row.id);
+			await release(db, claimed);
 			return c.json({ error: read.error }, read.status as 502);
 		}
 		if (fields.some((field) => !same(read.fields[field], changes[field]!.before))) {
 			const current = Object.fromEntries(fields.map((field) => [field, read.fields[field]])) as ProposalValues;
-			await decide(db, row.id, payload.sub, { status: "stale", current });
+			await decide(db, claimed, payload.sub, { status: "stale", current });
 			return c.json({ status: "stale", current }, 409);
 		}
 
@@ -469,20 +572,20 @@ export async function postProposalApprove(c: Auth0ActionContext): Promise<Respon
 			logName
 		});
 		if (response.status === 202) {
-			await decide(db, row.id, payload.sub, { status: "applied", applied });
+			await decide(db, claimed, payload.sub, { status: "applied", applied });
 			return c.newResponse(null, 202);
 		}
 		if (response.status === 401 || response.status === 403) {
-			await release(db, row.id);
+			await release(db, claimed);
 			return c.json({ error: "The backend refused the update" }, response.status);
 		}
 		if ([400, 404, 409].includes(response.status)) {
 			const note = `The update was refused (HTTP ${response.status})`;
-			await decide(db, row.id, payload.sub, { status: "failed", applied, note });
+			await decide(db, claimed, payload.sub, { status: "failed", applied, note });
 			return c.json({ status: "failed", error: note }, 422);
 		}
-		const note = "The update may or may not have been written: check the episode";
-		await decide(db, row.id, payload.sub, { status: "failed", applied, note });
+		const note = UNKNOWN_OUTCOME;
+		await decide(db, claimed, payload.sub, { status: "failed", applied, note });
 		return c.json({ status: "failed", error: note }, 502);
 	} catch {
 		return unavailable(c, "proposals.approve_failed");
@@ -501,7 +604,7 @@ export async function postProposalReject(c: Auth0ActionContext): Promise<Respons
 	try {
 		const claimed = await claim(c, payload);
 		if (claimed instanceof Response) return claimed;
-		await decide(c.env.apiDB, claimed.row.id, payload.sub, { status: "rejected", note: body.note as string | undefined });
+		await decide(c.env.apiDB, claimed, payload.sub, { status: "rejected", note: body.note as string | undefined });
 		return c.newResponse(null, 202);
 	} catch {
 		return unavailable(c, "proposals.reject_failed");

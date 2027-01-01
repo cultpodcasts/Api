@@ -189,6 +189,11 @@ A supervised curator sign-in also gets `get_episode_edit_fields`, `proposal_subm
 `/proposals` inside the Worker; a proposal changes nothing until a person approves it there, and there is no approve
 tool. Tests: `tests/proposals.business-rules.spec.ts`.
 
+A person approves with `POST /proposals/{id}/approve`. With `curate` the Worker applies it through the episode update.
+An admin or supervisor without `curate` (Api#603) sends only the id: the backend reads the claimed proposal from
+[`GET /private/proposals/{id}`](entra-machine-writers.md#the-proposals-role-api603), checks the caller again and writes
+exactly the proposed values if the episode has not moved; they cannot edit them.
+
 The first two read the episode from the backend (`GET episode/{podcastId}/{episodeId}`), which takes this sign-in from
 RedditPodcastPoster#2260 (PR #2311). **Deploy that first**: before it, the read is refused and nothing is held. The
 answer for this sign-in is `id`, `podcastId`, `podcastName`, `contentKind`, `title`, `description`, `subjects`,

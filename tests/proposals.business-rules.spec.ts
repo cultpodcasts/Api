@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("workers-og", () => ({ ImageResponse: class ImageResponse {} }));
@@ -12,6 +10,7 @@ import { MCP_PROPOSAL_TOOLS } from "../src/mcpProposalTools";
 import { isSupervisedProposalRequest, markMcpProposalRequest } from "../src/mcpSupervisedSignIn";
 import { MAX_PENDING_PROPOSALS } from "../src/proposals";
 import { testEnv } from "./support/honoRoute";
+import { d1, proposalsDatabase } from "./support/proposalsD1";
 
 /** cultpodcasts/Api#569: an agent proposes episode changes; nothing changes until a person approves. */
 
@@ -33,21 +32,9 @@ const AGENT_MCP = person("auth0|agent", ["use:mcp", "curate", "curate:supervised
 let episodes: Record<string, Record<string, unknown>>;
 let written: { path: string; body: unknown }[];
 let patchStatus: number;
+let backendApply: () => Response;
+let applyCalls: { path: string; body: unknown; row: Record<string, any> }[];
 let sqlite: DatabaseSync;
-
-/** Enough of D1 over node:sqlite for the proposal queries. */
-function d1(database: DatabaseSync): D1Database {
-	const statement = (sql: string, values: unknown[] = []) => ({
-		bind: (...next: unknown[]) => statement(sql, next),
-		first: async () => database.prepare(sql).get(...(values as never[])) ?? null,
-		all: async () => ({ results: database.prepare(sql).all(...(values as never[])) }),
-		run: async () => ({ meta: { changes: Number(database.prepare(sql).run(...(values as never[])).changes) } })
-	});
-	return {
-		prepare: (sql: string) => statement(sql),
-		batch: async (statements: { run: () => Promise<unknown> }[]) => Promise.all(statements.map((s) => s.run()))
-	} as unknown as D1Database;
-}
 
 const env = () => testEnv({
 	auth0Audience: API_AUD,
@@ -87,8 +74,9 @@ async function held(changes: Record<string, unknown>, as = AGENT, key = "run-1")
 const row = (id: string) => sqlite.prepare('SELECT * FROM "proposals" WHERE id = ?').get(id) as Record<string, any>;
 
 beforeEach(() => {
-	sqlite = new DatabaseSync(":memory:");
-	sqlite.exec(readFileSync(fileURLToPath(new URL("../migrations/0004_proposals.sql", import.meta.url)), "utf8"));
+	sqlite = proposalsDatabase();
+	backendApply = () => new Response(null, { status: 202 });
+	applyCalls = [];
 	// The backend's supervised read (RPP#2260), plus one field of the full read that must not reach a proposal.
 	const episode = {
 		podcastId: PODCAST, podcastName: "A show", contentKind: "Episode", title: "Old title", description: "Old",
@@ -100,6 +88,10 @@ beforeEach(() => {
 	vi.stubGlobal("fetch", vi.fn(async (input: URL | string, init?: RequestInit) => {
 		const path = new URL(String(input)).pathname;
 		const id = path.split("/").pop()!;
+		if (path.startsWith("/api/proposal/")) {
+			applyCalls.push({ path, body: init?.body, row: row(path.split("/")[3]) });
+			return backendApply();
+		}
 		if (init?.method === "PATCH") {
 			written.push({ path, body: JSON.parse(String(init.body)) });
 			return new Response(patchStatus === 202 ? "{}" : "no", { status: patchStatus });
@@ -195,10 +187,91 @@ describe("who may decide", () => {
 		expect(written).toEqual([]);
 	});
 
-	it("needs curate to apply, and leaves the proposal waiting without it", async () => {
-		const id = await held({ title: "n" });
-		expect(await approve(person("auth0|boss", ["supervise"]), id)).toBe(403);
+});
+
+/** cultpodcasts/Api#603: a supervisor without curate sends the id; the backend reads the claim and writes. */
+describe("approving without curate", () => {
+	const BOSS = person("auth0|boss", ["supervise"]);
+	const approve = (id: string, body: unknown = {}, as = BOSS) => call(as, `/proposals/${id}/approve`, body);
+	const stored = () => held({ title: "New title", removed: true });
+
+	it("sends the backend the id alone, with the claim naming the approver, and records it applied", async () => {
+		const id = await stored();
+		expect((await approve(id)).status).toBe(202);
+		expect(applyCalls).toHaveLength(1);
+		expect(applyCalls[0].path).toBe(`/api/proposal/${id}/apply`);
+		expect(applyCalls[0].body).toBeUndefined();
+		expect(applyCalls[0].row).toMatchObject({ status: "applying", decided_by: "auth0|boss" });
+		expect(row(id)).toMatchObject({ status: "applied", decided_by: "auth0|boss" });
+		expect(JSON.parse(row(id).applied)).toEqual({ title: "New title", removed: true });
+		expect(written).toEqual([]);
+	});
+
+	it.each([{ title: "Mine" }, {}, null])("cannot change the values (changes %j)", async (changes) => {
+		const id = await stored();
+		expect((await approve(id, { changes })).status).toBe(403);
 		expect(row(id).status).toBe("pending");
+		expect(applyCalls).toEqual([]);
+	});
+
+	it.each<[string, ReturnType<typeof person>, number]>([
+		["the submitter", person("auth0|agent", ["supervise"]), 404],
+		["a supervised curator", person("auth0|x", ["supervise", "curate:supervised"]), 404],
+		["a machine", person("client@clients", ["admin", "supervise"], { gty: "client-credentials" }), 404],
+		["a plain signed-in caller", person("auth0|x", []), 403]
+	])("is not open to %s", async (_who, as, status) => {
+		const id = await stored();
+		expect((await approve(id, {}, as)).status).toBe(status);
+		expect(row(id).status).toBe("pending");
+		expect(applyCalls).toEqual([]);
+	});
+
+	it("is not open to a supervisor who was not named", async () => {
+		const id = await held({ title: "n" }, person("auth0|agent", ["curate", "curate:supervised"], { [SUPERVISORS_CLAIM]: ["auth0|named"] }));
+		expect((await approve(id)).status).toBe(404);
+		expect(applyCalls).toEqual([]);
+	});
+
+	it("marks it stale with the proposed fields the backend found, and nothing else", async () => {
+		const id = await stored();
+		backendApply = () => Response.json({ status: "stale", current: { title: "Moved", removed: false, tweeted: true } }, { status: 409 });
+		const response = await approve(id);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toEqual({ status: "stale", current: { title: "Moved", removed: false } });
+		expect(row(id).status).toBe("stale");
+	});
+
+	it.each([400, 401, 403, 404, 409])("leaves it waiting when the backend answers %i", async (status) => {
+		const id = await stored();
+		backendApply = () => new Response("no", { status });
+		expect((await approve(id)).status).toBe(status === 400 || status === 404 ? 502 : status);
+		expect(row(id)).toMatchObject({ status: "pending", claimed_at: null, decided_by: null, applied: null });
+	});
+
+	it.each([[422, 422], [500, 502], [503, 502]])("records a backend %i as failed", async (status, answered) => {
+		const id = await stored();
+		backendApply = () => new Response("no", { status });
+		expect((await approve(id)).status).toBe(answered);
+		expect(row(id).status).toBe("failed");
+	});
+
+	it("leaves a later claim alone when its own request is overtaken", async () => {
+		const id = await stored();
+		backendApply = () => {
+			sqlite.prepare('UPDATE "proposals" SET claimed_at = ?, decided_by = ? WHERE id = ?').run("2999-01-01T00:00:00.000Z", "auth0|later", id);
+			return new Response(null, { status: 404 });
+		};
+		await approve(id);
+		expect(row(id)).toMatchObject({ status: "applying", decided_by: "auth0|later" });
+	});
+
+	it("does not name an approver on a claim the Worker applies itself", async () => {
+		const id = await held({ title: "n" });
+		vi.mocked(fetch).mockImplementationOnce(async () => {
+			expect(row(id)).toMatchObject({ status: "applying", decided_by: null });
+			return new Response(null, { status: 403 });
+		});
+		expect((await call(ADMIN, `/proposals/${id}/approve`, {})).status).toBe(403);
 	});
 });
 

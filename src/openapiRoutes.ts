@@ -3612,14 +3612,15 @@ export const PostProposalApproveRoute = createOpenApiRoute(postProposalApprove, 
 		summary: "Approve a proposal and apply it",
 		description:
 			"Command. `changes` edits proposed values first. An admin, or a supervisor named for the submitter (any " +
-			"supervisor when none are named), never their own. Applying also needs `curate`.",
+			"supervisor when none are named), never their own. Without `curate` the backend applies the proposed values " +
+			"as they are, and `changes` is refused (403).",
 		request: { params: proposalIdParams, body: contentJson(z.object({ changes: proposalFieldValuesSchema.optional() })) },
 		responses: {
 			202: { description: "Applied" },
 			400: { description: "Bad edit", ...contentJson(errorSchema) },
 			404: { description: "Unknown, or not the caller's to decide", ...contentJson(errorSchema) },
 			409: {
-				description: "Already decided, or stale (nothing written)",
+				description: "Already decided, stale, or not applied and still waiting (nothing written)",
 				...contentJson(z.object({ status: z.string(), error: z.string().optional(), current: proposalFieldValuesSchema.optional() }))
 			},
 			422: { description: "The update was refused", ...contentJson(z.object({ status: z.string(), error: z.string() })) },
