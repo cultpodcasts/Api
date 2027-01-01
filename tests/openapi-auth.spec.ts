@@ -106,6 +106,12 @@ const runtimeAuthByOpenApiPath: Record<string, OpenApiAuthAnnotation> = {
 		claims: ["permissions"],
 		unauthenticatedStatus: 401
 	},
+	"get /discovery-badges": {
+		kind: "authorised",
+		anyOf: ["curate", "supervise", "admin"],
+		claims: ["permissions", "scope"],
+		unauthenticatedStatus: 401
+	},
 	"get /discovery-info": {
 		kind: "authorised",
 		anyOf: ["curate"],
