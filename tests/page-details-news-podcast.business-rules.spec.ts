@@ -7,10 +7,17 @@ import type { ActionContext } from "../src/ActionContext";
 import type { Env } from "../src/Env";
 import { getNewsNestedPageDetails, getNewsShowItemPageDetails, getPageDetails } from "../src/getPageDetails";
 import { GuidService } from "../src/guid-service";
+import {
+	newsOrganisationEpisodesFilter,
+	newsOrganisationLookupFilter,
+	newsPodcastFilter
+} from "../src/hubPageDetails";
 import { testEnv } from "./honoTestApp";
+import { migratedSearchDb } from "./support/searchD1";
 
 const episodeId = "00112233-4455-4677-8899-aabbccddeeff";
 const showId = "5f3c1d52-9a41-4c1e-8f0b-2d7e6a9b1c34";
+const organisationId = "9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d";
 
 const episode = {
 	id: episodeId,
@@ -36,17 +43,24 @@ type Index = { shows?: boolean; reports?: number; episodes?: number; podcastStat
 /** Answers each page query from what the index is said to hold. */
 function indexEnv(index: Index, overrides: Partial<Env> = {}) {
 	const filters: string[] = [];
+	const tops: (number | undefined)[] = [];
 	const links: string[] = [];
 	const answer = (count: number, value: object) =>
 		Response.json({ "@odata.count": count, value: count > 0 ? [value] : [] });
 	const search = {
 		fetch: async (_url: string, init: RequestInit) => {
-			const body = JSON.parse(String(init.body)) as { filter: string; select?: string };
+			const body = JSON.parse(String(init.body)) as { filter: string; select?: string; top?: number };
 			filters.push(body.filter);
-			if (body.filter.includes("newsOrganisationName")) {
-				return index.podcastStatus
-					? new Response("{}", { status: index.podcastStatus })
-					: answer(index.episodes ?? 0, episode);
+			tops.push(body.top);
+			if (body.filter.includes("newsOrganisation")) {
+				if (index.podcastStatus) {
+					return new Response("{}", { status: index.podcastStatus });
+				}
+				if (body.top === 0) {
+					const ids = index.episodes ? [{ value: organisationId, count: index.episodes }] : [];
+					return Response.json({ "@search.facets": { newsOrganisationId: ids }, value: [] });
+				}
+				return answer(index.episodes ?? 0, episode);
 			}
 			if (body.filter.includes("(id eq ")) {
 				const underPodcast = body.filter.includes("(seriesName eq 'In The News')");
@@ -72,7 +86,7 @@ function indexEnv(index: Index, overrides: Partial<Env> = {}) {
 		} as unknown as KVNamespace,
 		...overrides
 	});
-	return { env, filters, links };
+	return { env, filters, tops, links };
 }
 
 function get(path: string, env: Env) {
@@ -85,6 +99,78 @@ function get(path: string, env: Env) {
 
 const hubPath = "/pagedetails/news/Desk%20News/In%20The%20News";
 const itemPath = (id: string) => `${hubPath}/${id}`;
+
+/** The search schema with the organisation columns and index of search migration 0009 (Api #596). */
+function organisationSearchDb() {
+	const db = migratedSearchDb();
+	const columns = db.prepare("PRAGMA table_info(search_docs)").all() as { name: string }[];
+	if (!columns.some((c) => c.name === "news_organisation_id")) {
+		db.exec(`ALTER TABLE search_docs ADD COLUMN news_organisation_id TEXT;
+			ALTER TABLE search_docs ADD COLUMN news_organisation_name TEXT;
+			CREATE INDEX idx_search_docs_news_organisation_release ON search_docs (news_organisation_id, release DESC, id)
+				WHERE news_organisation_id IS NOT NULL;`);
+	}
+	return db;
+}
+
+describe("news podcast hub queries read only what they need", () => {
+	// The WHERE the search Worker builds for each filter (Api #596): `ne null` on the id is `> ''`.
+	const notAReport = "(d.kind IS NULL OR d.kind <> 'NewsReport')";
+	const name = "d.news_organisation_name = 'Desk News'";
+	const page = "ORDER BY d.release DESC, d.id ASC LIMIT 1";
+	it.each([
+		[
+			"one podcast's page",
+			"*",
+			`d.series_name = 'In The News' AND ${name} AND ${notAReport}`,
+			page,
+			"idx_search_docs_series_release"
+		],
+		[
+			"one podcast's count",
+			"COUNT(*)",
+			`d.series_name = 'In The News' AND ${name} AND ${notAReport}`,
+			"",
+			"idx_search_docs_series_release"
+		],
+		[
+			"the organisation lookup",
+			"d.news_organisation_id, COUNT(*)",
+			`d.news_organisation_id > '' AND ${name} AND ${notAReport} AND d.news_organisation_id IS NOT NULL`,
+			"GROUP BY 1",
+			"idx_search_docs_news_organisation_release"
+		],
+		[
+			"the organisation's page",
+			"*",
+			`d.news_organisation_id = 'o1' AND ${notAReport}`,
+			page,
+			"idx_search_docs_news_organisation_release"
+		],
+		[
+			"the organisation's count",
+			"COUNT(*)",
+			`d.news_organisation_id = 'o1' AND ${notAReport}`,
+			"",
+			"idx_search_docs_news_organisation_release"
+		]
+	])("reads %s by its own index", (_, select, where, tail, index) => {
+		const plan = organisationSearchDb()
+			.prepare(`EXPLAIN QUERY PLAN SELECT ${select} FROM search_docs d WHERE ${where} ${tail}`)
+			.all() as { detail: string }[];
+		expect(plan.map((step) => step.detail).join("; ")).toContain(index);
+	});
+
+	it("never filters a news podcast query by contentKind eq, which takes the kind index", () => {
+		for (const filter of [
+			newsPodcastFilter("Desk News", "In The News"),
+			newsOrganisationLookupFilter("Desk News"),
+			newsOrganisationEpisodesFilter("o1")
+		]) {
+			expect(filter).not.toContain("contentKind eq");
+		}
+	});
+});
 
 describe("news podcast pages under a news organisation (ADR 0008)", () => {
 	afterEach(() => {
@@ -101,8 +187,17 @@ describe("news podcast pages under a news organisation (ADR 0008)", () => {
 			description: "In The News has 4 episodes found by CultPodcasts.com"
 		});
 		expect(filters.at(-1)).toBe(
-			"(seriesName eq 'In The News') and (newsOrganisationName eq 'Desk News') and (contentKind eq 'Episode')"
+			"(seriesName eq 'In The News') and (newsOrganisationName eq 'Desk News') and (contentKind ne 'NewsReport')"
 		);
+	});
+
+	it("counts the podcast when the show is reached by its slug", async () => {
+		const { env, filters } = indexEnv({ shows: true, reports: 2, episodes: 1 });
+		const resp = await get("/pagedetails/news/Desk%20News/in_the_news", env);
+		expect(await resp.json()).toMatchObject({
+			description: "In The News has 2 reports and 1 episode found by CultPodcasts.com"
+		});
+		expect(filters.at(-1)).toContain("(seriesName eq 'In The News')");
 	});
 
 	it("gives a show and a podcast sharing a name one page counting both", async () => {
@@ -151,12 +246,17 @@ describe("news podcast pages under a news organisation (ADR 0008)", () => {
 	});
 
 	it("gives an organisation with only podcasts a hub", async () => {
-		const { env } = indexEnv({ episodes: 3 });
+		const { env, filters, tops } = indexEnv({ episodes: 3 });
 		const resp = await get("/pagedetails/news/Desk%20News", env);
 		expect(await resp.json()).toMatchObject({
 			title: "Desk News",
 			description: "Desk News has 3 episodes found by CultPodcasts.com"
 		});
+		expect(filters.slice(-2)).toEqual([
+			"(newsOrganisationId ne null) and (newsOrganisationName eq 'Desk News') and (contentKind ne 'NewsReport')",
+			`(newsOrganisationId eq '${organisationId}') and (contentKind ne 'NewsReport')`
+		]);
+		expect(tops.slice(-2)).toEqual([0, 1]);
 	});
 
 	it.each([

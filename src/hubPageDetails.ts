@@ -92,12 +92,32 @@ export function newsShowHubFilter(newsShowId: string): string {
 }
 
 /**
- * OData filter for the episodes of an organisation's news podcasts (cultpodcasts/RedditPodcastPoster#1672, ADR 0008):
- * all of them, or those of one podcast. They are ordinary `Episode` documents that carry the organisation.
+ * OData filters for the episodes of news podcasts (cultpodcasts/RedditPodcastPoster#1672, ADR 0008). They are
+ * ordinary `Episode` documents that carry the organisation.
+ *
+ * The shape decides which D1 index is read, so there is **no `contentKind eq`**: search D1 is never ANALYZEd, and with
+ * it SQLite takes the kind index and walks every podcast episode. `contentKind ne 'NewsReport'` cannot pick an index;
+ * it keeps a report out, for a podcast named like its organisation.
  */
-export function newsPodcastFilter(organisation: string, podcastName?: string): string {
-	const episodes = odata`(newsOrganisationName eq ${organisation}) and (contentKind eq ${"Episode"})`;
-	return podcastName === undefined ? episodes : `${odata`(seriesName eq ${podcastName})`} and ${episodes}`;
+const notAReport = odata`(contentKind ne ${"NewsReport"})`;
+
+/** One podcast of the organisation, read by its `seriesName`. */
+export function newsPodcastFilter(organisation: string, podcastName: string): string {
+	return `${odata`(seriesName eq ${podcastName}) and (newsOrganisationName eq ${organisation})`} and ${notAReport}`;
+}
+
+/**
+ * Every podcast of the organisation, **only to count or facet**: there is no index on the name, so
+ * `newsOrganisationId ne null` reads just the rows that have an organisation. A page of it in release order would not:
+ * SQLite walks the release index instead. Read items with {@link newsOrganisationEpisodesFilter}.
+ */
+export function newsOrganisationLookupFilter(organisation: string): string {
+	return `(newsOrganisationId ne null) and ${odata`(newsOrganisationName eq ${organisation})`} and ${notAReport}`;
+}
+
+/** Every podcast episode of the organisation, by id: its index is in release order. */
+export function newsOrganisationEpisodesFilter(newsOrganisationId: string): string {
+	return `${odata`(newsOrganisationId eq ${newsOrganisationId})`} and ${notAReport}`;
 }
 
 /** True when the search hit is a news podcast episode of that organisation. */
@@ -347,11 +367,50 @@ async function searchNewsPodcast(
 	organisation: string,
 	podcastName?: string
 ): Promise<HubSearch> {
+	const nothing: HubSearch = { status: 200, count: 0 };
 	if (!pageSearchUsesD1(c.env)) {
-		return { status: 200, count: 0 };
+		return nothing;
 	}
-	const result = await searchHub(c, logCollector, newsPodcastFilter(organisation, podcastName));
-	return result.status === 400 ? { status: 200, count: 0 } : result;
+	let filter: string;
+	if (podcastName === undefined) {
+		const found = await findNewsOrganisationId(c, logCollector, organisation);
+		if (found.status !== 200) {
+			return found.status === 400 ? nothing : { status: found.status, count: 0 };
+		}
+		if (!found.id) {
+			return nothing;
+		}
+		filter = newsOrganisationEpisodesFilter(found.id);
+	} else {
+		filter = newsPodcastFilter(organisation, podcastName);
+	}
+	const result = await searchHub(c, logCollector, filter);
+	return result.status === 400 ? nothing : result;
+}
+
+/** The id the organisation's podcast episodes carry, if it has any. `top: 0` reads no page of them. */
+async function findNewsOrganisationId(
+	c: ActionContext,
+	logCollector: LogCollector,
+	organisation: string
+): Promise<{ status: number; id?: string }> {
+	const response = await queryPageSearch(
+		c.env,
+		{
+			search: "",
+			filter: newsOrganisationLookupFilter(organisation),
+			skip: "0",
+			top: 0,
+			facets: ["newsOrganisationId,count:1"]
+		},
+		logCollector
+	);
+	if (response.status !== 200) {
+		return { status: response.status };
+	}
+	const json = await response.json<{ "@search.facets"?: { newsOrganisationId?: { value?: unknown }[] } }>();
+	const id = json["@search.facets"]?.newsOrganisationId?.[0]?.value;
+	return { status: 200, id: typeof id === "string" ? id : undefined };
 }
 
 function counted(count: number, noun: string): string {
@@ -491,7 +550,8 @@ export async function getNewsShowHubPageDetails(
 		return respondHub(c, logCollector, "news", label, resolution.show.name, result);
 	}
 	// A failed podcast lookup does not take the show's page down with it.
-	const podcast = await searchNewsPodcast(c, logCollector, outlet, show);
+	// By the show's own name: the segment may be its slug or differ in case, and `seriesName` is matched exactly.
+	const podcast = await searchNewsPodcast(c, logCollector, outlet, resolution.show.name);
 	if (podcast.count === 0) {
 		return respondHub(c, logCollector, "news", label, resolution.show.name, result);
 	}
