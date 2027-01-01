@@ -118,7 +118,7 @@ export async function postStagedSubmissionDiscard(c: Auth0ActionContext): Promis
 			forwardStatuses,
 			logName
 		},
-		"reason"
+		"reason?"
 	);
 }
 

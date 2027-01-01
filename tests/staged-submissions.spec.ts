@@ -17,6 +17,7 @@ import {
 	stagedSubmissionCommitOutcomeSchema,
 	stagedSubmissionCommitRequestSchema,
 	stagedSubmissionListResponseSchema,
+	stagedSubmissionDiscardRequestSchema,
 	stagedSubmissionReasonRequestSchema,
 	stagedSubmissionSchema
 } from "../src/openapiSchemas";
@@ -286,6 +287,32 @@ describe("staged-submissions proxy", () => {
 			expect(bad.status).toBe(400);
 			expect(refused.status).toBe(403);
 			expect(fetchMock).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("discard reason is optional (cultpodcasts/Api#618)", () => {
+		const discard = (body: string | undefined) =>
+			appWithPermissions("/staged-submissions/:id/discard", "post", postStagedSubmissionDiscard, ["curate"])
+				.request(`/staged-submissions/${id}/discard`, { method: "POST", headers: authJsonHeaders, body }, testEnv());
+
+		it.each([
+			["no body", undefined, {}],
+			["an empty object", "{}", {}],
+			["an empty reason", JSON.stringify({ reason: "" }), { reason: "" }],
+			["a given reason", JSON.stringify({ reason: "dup" }), { reason: "dup" }]
+		])("a discard with %s reaches Azure", async (_name, body, forwarded) => {
+			const fetchMock = stubAzure(202);
+
+			const resp = await discard(body);
+
+			expect(resp.status).toBe(202);
+			expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual(forwarded);
+		});
+
+		it("the discard schema takes no reason; return's still requires one", () => {
+			expect(stagedSubmissionDiscardRequestSchema.safeParse({}).success).toBe(true);
+			expect(stagedSubmissionDiscardRequestSchema.safeParse({ reason: "dup" }).success).toBe(true);
+			expect(stagedSubmissionReasonRequestSchema.safeParse({}).success).toBe(false);
 		});
 	});
 
