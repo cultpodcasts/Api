@@ -380,6 +380,19 @@ export function parseODataFilter(filter: string): SqlFilter {
 	return { sql, binds };
 }
 
+const NEWS_KIND_SQL =
+	/^\(*d\.kind (?:= \?|IN \(SELECT value FROM json_each\(\?\)\)) OR \(*d\.news_organisation_id > ''\)*$/;
+
+/**
+ * True when the whole filter is the News kind: `contentKind` is NewsReport, or the item has a news
+ * organisation (Api #596). Any other kind in the list, or any further clause, is a different shape.
+ */
+export function isNewsKindFilter({ whereSql, whereBinds, subjectHits }: AppliedODataFilter): boolean {
+	if (subjectHits.length || !NEWS_KIND_SQL.test(whereSql)) return false;
+	const [kind] = whereBinds;
+	return kind === "NewsReport" || kind === '["NewsReport"]';
+}
+
 export interface FacetSpec {
 	field: string;
 	count: number;
