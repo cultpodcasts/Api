@@ -58,6 +58,10 @@ export type SearchDocUpsert = {
 	 * the show hub filters on `newsShowId`), not full-text searchable. Null for desk/non-news.
 	 */
 	newsShowName?: string | null;
+	/** Owner organisation of a news podcast's episode (RPP #1672): filterable and facetable, null otherwise. */
+	newsOrganisationId?: string | null;
+	/** Denormalised organisation name: filterable (unindexed, so a scan), not full-text searchable. */
+	newsOrganisationName?: string | null;
 	/** Full description, never truncated (SP-0.3). */
 	description?: string | null;
 	/** Any ISO-8601 date-time; stored as UTC `yyyy-MM-ddTHH:mm:ssZ` (the Azure shape). */
@@ -124,6 +128,8 @@ type DocRow = {
 	series_name_norm: string | null;
 	news_show_id: string | null;
 	news_show_name: string | null;
+	news_organisation_id: string | null;
+	news_organisation_name: string | null;
 	description: string | null;
 	guests: string | null;
 	alternative_titles: string | null;
@@ -164,6 +170,8 @@ const ROW_COLUMNS = [
 	"series_name_norm",
 	"news_show_id",
 	"news_show_name",
+	"news_organisation_id",
+	"news_organisation_name",
 	"description",
 	"guests",
 	"alternative_titles",
@@ -349,6 +357,8 @@ const STRING_FIELDS = [
 	"seriesName",
 	"newsShowId",
 	"newsShowName",
+	"newsOrganisationId",
+	"newsOrganisationName",
 	"description",
 	"spotifyId",
 	"appleId",
@@ -476,6 +486,8 @@ export function toDocRow(doc: SearchDocUpsert): DocRow {
 		series_name_norm: doc.seriesName ? normalizeSeriesName(doc.seriesName) : null,
 		news_show_id: doc.newsShowId ?? null,
 		news_show_name: doc.newsShowName ?? null,
+		news_organisation_id: doc.newsOrganisationId ?? null,
+		news_organisation_name: doc.newsOrganisationName ?? null,
 		description: doc.description ?? null,
 		guests: lines(doc.guests),
 		alternative_titles: lines(doc.alternativeTitles),

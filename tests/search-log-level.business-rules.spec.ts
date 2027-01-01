@@ -22,6 +22,7 @@ const siteFilters = [
 	"(contentKind eq 'NewsReport') and (seriesName eq 'Outlet') and id ne 'abc'",
 	"(contentKind eq 'NewsReport') and (seriesName eq 'Outlet') and (newsShowId ne null)",
 	"(contentKind eq 'NewsReport') and (newsShowId eq 'abc')",
+	"(search.in(contentKind, 'NewsReport', '£') or (contentKind eq 'Episode' and newsOrganisationId ne null))",
 	"(contentKind eq 'Film') and (title eq 'Heaven''s Gate (2000) and/or')",
 	"contentKind eq 'Film'",
 	"seriesName eq 'Show'",
@@ -35,7 +36,7 @@ const siteFilters = [
 ];
 
 /** The parser's fields, by hand: a new one goes here and in searchFilterRecognition.ts. */
-const filterFields = ["seriesName", "podcastName", "newsShowId", "newsShowName", "contentKind", "lang", "id", "title"];
+const filterFields = ["seriesName", "podcastName", "newsShowId", "newsShowName", "newsOrganisationId", "newsOrganisationName", "contentKind", "lang", "id", "title"];
 
 const oddFilters = [
 	"weird",
