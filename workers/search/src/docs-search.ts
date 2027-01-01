@@ -33,7 +33,7 @@ import {
 	SearchPhase,
 	watchCallerAbort
 } from "./request-trace";
-import { applyODataFilter, parseFacet } from "./odata";
+import { applyODataFilter, isNewsKindFilter, parseFacet } from "./odata";
 import { toMatch, type SearchMode } from "./query";
 import { DEFAULT_RANKING, rankingSql, relevanceScore, unwrapAzurePhraseBoost, type RankingConfig } from "./ranking";
 
@@ -370,6 +370,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	const matchBinds: unknown[] = [];
 	const filterBinds: unknown[] = [];
 	let subjectHits: { alias: string; sql: string; binds: unknown[] }[] = [];
+	let newsKind = false;
 	// Relevance: title/AKA phrase-first tiers, then weighted bm25 (SP-1.8, ranking.ts). Browse: no score.
 	const rank = match ? rankingSql(search, ranking) : null;
 	if (match) {
@@ -381,6 +382,7 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	if (req.filter?.trim()) {
 		const applied = applyODataFilter(req.filter);
 		subjectHits = applied.subjectHits;
+		newsKind = isNewsKindFilter(applied);
 		if (applied.whereSql) {
 			where.push(applied.whereSql);
 			filterBinds.push(...applied.whereBinds);
@@ -413,7 +415,11 @@ export function prepareSearch(req: ODataSearchRequest, ranking: RankingConfig = 
 	}
 	const facetSpecs = (req.facets ?? []).map(parseFacet);
 	const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
-	const orderSql = orderBy(req.orderby, rank?.order ?? null);
+	// A News kind browse has few matches, but SQLite walks the release index for its order and reads most
+	// of the table to fill a page. `+` takes that index away, so the page uses both kind indexes, as the
+	// count does, and sorts the matches (Api #609). Every other browse keeps the release index.
+	const ordered = orderBy(req.orderby, rank?.order ?? null);
+	const orderSql = newsKind && !match ? ordered.replace("d.release", "+d.release") : ordered;
 	const select = `${rank ? rank.select : "3 AS tier, 0 AS bm"}, ${DOC_COLUMNS.map((c) => `d.${c}`).join(", ")}`;
 	const whereBinds = [...matchBinds, ...filterBinds];
 
