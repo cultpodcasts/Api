@@ -5,6 +5,7 @@ import searchWorker from "../workers/search/src/index";
 import { parseAdminDocsRequest, toDocRow, type SearchDocUpsert } from "../workers/search/src/admin-docs";
 import { searchIndexDocSchema } from "../src/openapiSchemas";
 import { parseODataFilter } from "../workers/search/src/odata";
+import { prepareSearch } from "../workers/search/src/docs-search";
 import type { SearchEnv } from "../workers/search/src/env";
 import { applySearchMigration, d1, migratedSearchDb, migratedSearchDbThrough, searchMigrationsDir } from "./support/searchD1";
 
@@ -95,6 +96,39 @@ describe("news organisation on a search document (Api #596)", () => {
 			await fetch("/admin/docs", { upserts: [doc(NEWS_PODCAST_EPISODE, { modifiedAt: T0 + 1 })] });
 			expect(await ids("newsOrganisationId ne null")).toEqual([]);
 		});
+	});
+});
+
+describe("search page plan for the News kind browse (Api #609)", () => {
+	const SEARCH_IN = "(search.in(contentKind, 'NewsReport', '£') or (newsOrganisationId ne null))";
+	const EQ = "(contentKind eq 'NewsReport' or newsOrganisationId ne null)";
+	const pagePlan = (body: Record<string, unknown>) => {
+		const { page } = prepareSearch({ search: "*", ...body });
+		const rows = migratedSearchDb().prepare(`EXPLAIN QUERY PLAN ${page.sql}`).all(...(page.binds as string[]));
+		return JSON.stringify(rows);
+	};
+
+	it.each([
+		[SEARCH_IN, undefined],
+		[SEARCH_IN, "release asc"],
+		[EQ, "release desc"]
+	])("reads the News page from both indexes, not the release index (%s, %s)", (filter, orderby) => {
+		const plan = pagePlan({ filter, orderby });
+		expect(plan).toContain("MULTI-INDEX OR");
+		expect(plan).toContain("idx_search_docs_kind_release");
+		expect(plan).toContain("idx_search_docs_news_organisation_release");
+		expect(plan).not.toContain("idx_search_docs_release");
+	});
+
+	it.each([
+		["no filter", undefined],
+		["Podcast and News together", "search.in(contentKind, 'Episode£NewsReport', '£') or (newsOrganisationId ne null)"]
+	])("keeps the release index for other browses (%s)", (_name, filter) => {
+		expect(pagePlan({ filter })).toContain("idx_search_docs_release");
+	});
+
+	it("keeps the series index when the News kind is narrowed to a series", () => {
+		expect(pagePlan({ filter: `${SEARCH_IN} and seriesName eq 'Show'` })).toContain("idx_search_docs_series_release");
 	});
 });
 
