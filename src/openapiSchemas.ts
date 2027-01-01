@@ -3338,7 +3338,12 @@ export const stagedSubmissionCommitRequestSchema = z.object({
 	)
 });
 
-/** Api.Dtos.StagedSubmissionDiscardRequest: also the body of return. The reason is required and non-blank. */
+/** Api.Dtos.StagedSubmissionDiscardRequest as discard reads it: the reason is optional (cultpodcasts/Api#618). */
+export const stagedSubmissionDiscardRequestSchema = z.object({
+	reason: z.string().optional()
+});
+
+/** The same DTO as return reads it: the reason is required and non-blank. */
 export const stagedSubmissionReasonRequestSchema = z.object({
 	reason: z.string().min(1)
 });
