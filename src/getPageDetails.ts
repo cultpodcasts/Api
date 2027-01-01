@@ -25,6 +25,7 @@ import {
 	getHubPageDetails,
 	getNewsShowHubPageDetails,
 	isCatalogueIdSegment,
+	isNewsPodcastEpisodeOf,
 	isWellFormedItemId,
 	newsShowMatchesSegment
 } from "./hubPageDetails";
@@ -151,6 +152,13 @@ async function runFilter(
 	return { status: 200 };
 }
 
+function searchUpstreamError(c: ActionContext, logCollector: LogCollector, status: number): Response {
+	logCollector.add({ status });
+	logCollector.addMessage(`Search-api responded with status '${status}'`);
+	logCollector.emitError({ event: "page_details.search_upstream_error", outcome: "error" });
+	return c.text(logCollector.message ?? "Search-api error", 400);
+}
+
 export async function getPageDetails(c: ActionContext): Promise<Response> {
 	const logCollector = new LogCollector();
 	logCollector.collectRequest(c);
@@ -174,7 +182,7 @@ function newsOutletSegment(c: ActionContext): string | undefined {
  * `GET /pagedetails/news/{outlet}/{second}` (cultpodcasts/RedditPodcastPoster#1652). One shape, two meanings:
  * - `{second}` is a UUID or catalogue short id: a **desk item** of the outlet (`/news/{outlet}/{id}`), served exactly
  *   as the episode path serves `/pagedetails/{outlet}/{id}`.
- * - anything else: the NewsShow hub `/news/{outlet}/{show}` ({@link getNewsShowHubPageDetails}); never the org hub
+ * - anything else: the NewsShow or news podcast hub `/news/{outlet}/{show}` ({@link getNewsShowHubPageDetails}); never the org hub
  *   (that is `/pagedetails/news/{outlet}`) and never a fall-through when the show is unknown.
  */
 export async function getNewsNestedPageDetails(c: ActionContext): Promise<Response> {
@@ -203,6 +211,9 @@ export async function getNewsNestedPageDetails(c: ActionContext): Promise<Respon
  * is only ever served under its own outlet and show (a desk report under a show path, a report of another show, or
  * another outlet's report); the website's moved-kind canonicalisation sends the reader to the right path instead
  * of this endpoint guessing. `{id}` that is not a UUID / short id is "No item found" too.
+ *
+ * The same path is a news podcast episode, `/news/{outlet}/{podcast}/{id}` (#1672, ADR 0008): its id has no kind
+ * prefix, it is looked up under the podcast and its `newsOrganisationName` must be the outlet. D1 only.
  */
 export async function getNewsShowItemPageDetails(c: ActionContext): Promise<Response> {
 	const logCollector = new LogCollector();
@@ -225,6 +236,19 @@ export async function getNewsShowItemPageDetails(c: ActionContext): Promise<Resp
 		logCollector.emitError({ event: "page_details.search_empty", outcome: "error" });
 		return c.text("No item found", 400);
 	}
+	// A report's short id carries its kind; a GUID or an unprefixed short id may be a podcast episode.
+	const parsed = new GuidService().parseCatalogueShortId(id);
+	if (pageSearchUsesD1(c.env) && isWellFormedItemId(id) && !parsed?.contentKind) {
+		const guid = (parsed?.id ?? id).toLowerCase();
+		const underPodcast = await lookupSearchEpisode(c, logCollector, show, guid);
+		// A 400 is an index without the field: nothing there is a news podcast episode.
+		if (underPodcast.status !== 200 && underPodcast.status !== 400) {
+			return searchUpstreamError(c, logCollector, underPodcast.status);
+		}
+		if (underPodcast.episode && isNewsPodcastEpisodeOf(underPodcast.episode, outlet)) {
+			return getEpisodePageDetails(c, logCollector, show, id, undefined, underPodcast);
+		}
+	}
 	return getEpisodePageDetails(c, logCollector, outlet, id, (episode) => {
 		const showId = episode["newsShowId"];
 		const showName = episode["newsShowName"];
@@ -246,7 +270,8 @@ async function getEpisodePageDetails(
 	logCollector: LogCollector,
 	podcastName: string,
 	requestedId: string | undefined,
-	accept?: (episode: Record<string, unknown>) => boolean
+	accept?: (episode: Record<string, unknown>) => boolean,
+	found?: { status: number; episode?: Record<string, unknown> }
 ): Promise<Response> {
 	if (!requestedId || !podcastName) {
 		logCollector.addMessage(
@@ -264,15 +289,12 @@ async function getEpisodePageDetails(
 	// Lower case, because search matches the id exactly.
 	const episodeId = (new GuidService().parseCatalogueShortId(requestedId)?.id ?? requestedId).toLowerCase();
 
-	let lookupResult: { status: number; episode?: Record<string, unknown> } | undefined;
+	let lookupResult = found;
 	const lookupOnce = async () => (lookupResult ??= await lookupSearchEpisode(c, logCollector, podcastName, episodeId));
 	if (accept) {
 		const checked = await lookupOnce();
 		if (checked.status !== 200) {
-			logCollector.add({ status: checked.status });
-			logCollector.addMessage(`Search-api responded with status '${checked.status}'`);
-			logCollector.emitError({ event: "page_details.search_upstream_error", outcome: "error" });
-			return c.text(logCollector.message ?? "Search-api error", 400);
+			return searchUpstreamError(c, logCollector, checked.status);
 		}
 		if (!checked.episode || !accept(checked.episode)) {
 			logCollector.addMessage(
@@ -361,8 +383,5 @@ async function getEpisodePageDetails(
 		return c.text(logCollector.message ?? "No item found", 400);
 	}
 
-	logCollector.add({ status: lookup.status });
-	logCollector.addMessage(`Search-api responded with status '${lookup.status}'`);
-	logCollector.emitError({ event: "page_details.search_upstream_error", outcome: "error" });
-	return c.text(logCollector.message ?? "Search-api error", 400);
+	return searchUpstreamError(c, logCollector, lookup.status);
 }

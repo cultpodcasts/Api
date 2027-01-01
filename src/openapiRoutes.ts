@@ -2887,7 +2887,7 @@ export const GetPageDetailsRoute = createOpenApiRoute(getPageDetails, {
         tags: [OpenApiTags.Public],
         summary: "Get page details by podcast and episode, or for a news outlet / TV show hub",
         description:
-            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. For `news`, `{name}` is always the news organisation (reports filtered on `seriesName`): a news show name on its own no longer resolves (the flat `/news/{show}` route is dropped); a show is reached through `/pagedetails/news/{outlet}/{show}`. `tv` is always a TV show. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
+            "`/pagedetails/{podcastName}/{episodeId}` for an episode. `/pagedetails/news/{name}` and `/pagedetails/tv/{name}` (second segment not a UUID or short id) return the hub: title = name, description = item count, image from the newest item. For `news`, `{name}` is always the news organisation (reports filtered on `seriesName`): a news show name on its own no longer resolves (the flat `/news/{show}` route is dropped); a show is reached through `/pagedetails/news/{outlet}/{show}`. An organisation with no reports but with news podcasts is described by their episodes. `tv` is always a TV show. Caller: website server render of `/news/{name}` and `/tv/{name}` (website #530, `connectCatalogueHubSeo`).",
         request: { params: pageDetailsParam },
         responses: {
             200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
@@ -2903,9 +2903,9 @@ export const GetPageDetailsRoute = createOpenApiRoute(getPageDetails, {
 export const GetNewsNestedPageDetailsRoute = createOpenApiRoute(getNewsNestedPageDetails, {
     schema: {
         tags: [OpenApiTags.Public],
-        summary: "Get page details for a news show hub, or a news desk item",
+        summary: "Get page details for a news show or news podcast hub, or a news desk item",
         description:
-            "`/pagedetails/news/{outlet}/{second}`. When `{second}` is a UUID or catalogue short id it is a desk item of the outlet, served exactly like `/pagedetails/{outlet}/{id}`. Otherwise it is the news show hub `/news/{outlet}/{show}`: `{show}` (name or slug, case-insensitive) is resolved within the organisation `{outlet}` and must be exactly one show (reports filtered on `newsShowId`, title = the show name). An unknown show, a show of another organisation, or a slug that fits two shows of the organisation is `No item found` (never the organisation hub, which is `/pagedetails/news/{outlet}`). Caller: website server render of `/news/{outlet}/{show}` (RPP #1652).",
+            "`/pagedetails/news/{outlet}/{second}`. When `{second}` is a UUID or catalogue short id it is a desk item of the outlet, served exactly like `/pagedetails/{outlet}/{id}`. Otherwise it is the news show hub `/news/{outlet}/{show}`: `{show}` (name or slug, case-insensitive) is resolved within the organisation `{outlet}` and must be exactly one show (reports filtered on `newsShowId`, title = the show name). An unknown show, a show of another organisation, or a slug that fits two shows of the organisation is `No item found` (never the organisation hub, which is `/pagedetails/news/{outlet}`). A news podcast of the organisation has its hub at the same address (`{show}` is then its exact name); a show and a podcast sharing a name give one page counting both, titled with the show name. Caller: website server render of `/news/{outlet}/{show}` (RPP #1652).",
         request: { params: newsNestedPageDetailsParam },
         responses: {
             200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
@@ -2921,9 +2921,9 @@ export const GetNewsNestedPageDetailsRoute = createOpenApiRoute(getNewsNestedPag
 export const GetNewsShowItemPageDetailsRoute = createOpenApiRoute(getNewsShowItemPageDetails, {
     schema: {
         tags: [OpenApiTags.Public],
-        summary: "Get page details for a report under a news show",
+        summary: "Get page details for a report under a news show, or a news podcast episode",
         description:
-            "`/pagedetails/news/{outlet}/{show}/{id}`. The report is looked up under the outlet like an episode and must belong to the show in the path (its `newsShowId` / `newsShowName` matches `{show}` by name or slug). A mismatch (a desk report, a report of another show, another outlet's report) is `No item found`: the Worker never serves a report under a path it does not belong to, the website canonicalises the URL instead. Caller: website server render of `/news/{outlet}/{show}/{id}` (RPP #1652).",
+            "`/pagedetails/news/{outlet}/{show}/{id}`. The report is looked up under the outlet like an episode and must belong to the show in the path (its `newsShowId` / `newsShowName` matches `{show}` by name or slug). A mismatch (a desk report, a report of another show, another outlet's report) is `No item found`: the Worker never serves a report under a path it does not belong to, the website canonicalises the URL instead. The same path serves a news podcast episode, `/pagedetails/news/{outlet}/{podcast}/{id}`: the id has no kind prefix, `{podcast}` is the exact podcast name and the episode must belong to the outlet. Caller: website server render of `/news/{outlet}/{show}/{id}` (RPP #1652).",
         request: { params: newsShowItemPageDetailsParam },
         responses: {
             200: { description: "Page details", ...contentJson(pageDetailsResponseSchema) },
