@@ -14,7 +14,7 @@ const MAX_SHAPE_LENGTH = 500;
 const LITERAL = "\u0001";
 const CLAUSE = "\u0002";
 
-const FIELD = "(?:seriesName|podcastName|newsShowId|newsShowName|contentKind|lang|id|title)";
+const FIELD = "(?:seriesName|podcastName|newsShowId|newsShowName|newsOrganisationId|newsOrganisationName|contentKind|lang|id|title)";
 const LIST = `${LITERAL}(?:\\s*,\\s*${LITERAL})?`;
 
 const CLAUSES = [

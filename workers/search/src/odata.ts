@@ -30,6 +30,8 @@ const FIELD_MAP: Record<string, string> = {
 	podcastName: "d.series_name",
 	newsShowId: "d.news_show_id",
 	newsShowName: "d.news_show_name",
+	newsOrganisationId: "d.news_organisation_id",
+	newsOrganisationName: "d.news_organisation_name",
 	contentKind: "d.kind",
 	lang: "d.lang",
 	id: "d.id",
@@ -110,7 +112,9 @@ function eqSql(name: string, value: string | null, binds: unknown[]): string {
 /** `id ne '…'` (related-rails exclude-self). NULL-safe so nullable columns still match. */
 function neSql(name: string, value: string | null, binds: unknown[]): string {
 	const col = column(name);
-	if (value === null) return `${col} IS NOT NULL`;
+	// `> ''` means the same for an id, and lets SQLite use the partial index on both sides of the News
+	// kind's `or` (Api #596); `IS NOT NULL` under `or` walks the whole table.
+	if (value === null) return name === "newsOrganisationId" ? `${col} > ''` : `${col} IS NOT NULL`;
 	binds.push(value);
 	return `(${col} IS NULL OR ${col} <> ?)`;
 }
@@ -389,7 +393,7 @@ export function parseFacet(spec: string): FacetSpec {
 		const m = /^count:(\d+)$/.exec(o);
 		if (m) count = Math.min(Number(m[1]), 1000);
 	}
-	if (!["seriesName", "podcastName", "contentKind", "lang", "subjects", "newsShowId"].includes(field)) // pragma: allowlist secret
+	if (!["seriesName", "podcastName", "contentKind", "lang", "subjects", "newsShowId", "newsOrganisationId"].includes(field)) // pragma: allowlist secret
 		throw new SearchRequestError(`unsupported facet field: ${field}`);
 	return { field, count };
 }
