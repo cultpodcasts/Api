@@ -302,14 +302,14 @@ export const newsNestedPageDetailsParam = z.object({
 	second: z
 		.string()
 		.describe(
-			"Episode UUID or catalogue short id: a desk item of the outlet. Anything else is the news show name or slug within the outlet (the show hub)."
+			"Episode UUID or catalogue short id: a desk item of the outlet. Anything else is the news show name or slug, or the exact news podcast name, within the outlet (the hub)."
 		)
 });
 /** `GET /pagedetails/news/:outlet/:show/:id`: a report under a NewsShow (RPP #1652). */
 export const newsShowItemPageDetailsParam = z.object({
 	outlet: z.string().describe("News organisation display name."),
-	show: z.string().describe("News show name or slug within the outlet."),
-	id: z.string().describe("Episode UUID or catalogue short id of a report that belongs to the show.")
+	show: z.string().describe("News show name or slug, or exact news podcast name, within the outlet."),
+	id: z.string().describe("Episode UUID or catalogue short id of a report of the show, or of an episode of the podcast.")
 });
 export const podcastIdAndEpisodeParam = z.object({ podcastId: z.string(), episodeId: z.string() });
 export const podcastNameAndIdParam = z.object({ name: z.string(), id: z.string() });
