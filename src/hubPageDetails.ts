@@ -92,6 +92,21 @@ export function newsShowHubFilter(newsShowId: string): string {
 }
 
 /**
+ * OData filter for the episodes of an organisation's news podcasts (cultpodcasts/RedditPodcastPoster#1672, ADR 0008):
+ * all of them, or those of one podcast. They are ordinary `Episode` documents that carry the organisation.
+ */
+export function newsPodcastFilter(organisation: string, podcastName?: string): string {
+	const episodes = odata`(newsOrganisationName eq ${organisation}) and (contentKind eq ${"Episode"})`;
+	return podcastName === undefined ? episodes : `${odata`(seriesName eq ${podcastName})`} and ${episodes}`;
+}
+
+/** True when the search hit is a news podcast episode of that organisation. */
+export function isNewsPodcastEpisodeOf(episode: Record<string, unknown>, organisation: string): boolean {
+	const owner = episode["newsOrganisationName"];
+	return typeof owner === "string" && owner.trim().toLowerCase() === organisation.trim().toLowerCase();
+}
+
+/**
  * Port of RPP `FileKeyFactory.GetFileKey(name)`: ASCII letters, digits and spaces survive, a double space is
  * dropped, the rest of the spaces become `_`, lower-cased. The `/news/{slug}` of a show is this value, unless RPP
  * stored a different key (a `_2` collision suffix, or a key kept after a rename), which this copy cannot know:
@@ -322,17 +337,42 @@ async function searchHub(c: ActionContext, logCollector: LogCollector, filter: s
 	return { status: 200, count, latest };
 }
 
+/**
+ * The news podcast half of a hub. Only D1 carries the organisation on an episode, so on Azure there is nothing to ask.
+ * A 400 is an index that does not know the field yet, which holds no news podcasts: the hub behaves as without them.
+ */
+async function searchNewsPodcast(
+	c: ActionContext,
+	logCollector: LogCollector,
+	organisation: string,
+	podcastName?: string
+): Promise<HubSearch> {
+	if (!pageSearchUsesD1(c.env)) {
+		return { status: 200, count: 0 };
+	}
+	const result = await searchHub(c, logCollector, newsPodcastFilter(organisation, podcastName));
+	return result.status === 400 ? { status: 200, count: 0 } : result;
+}
+
+function counted(count: number, noun: string): string {
+	return `${count} ${count === 1 ? noun : `${noun}s`}`;
+}
+
+function releasedAt(item?: Record<string, unknown>): string {
+	return typeof item?.release === "string" ? item.release : "";
+}
+
 export function hubPageDetails(
 	hub: CatalogueHub,
 	name: string,
 	count: number,
 	requestUrl: string,
-	latest?: Record<string, unknown>
+	latest?: Record<string, unknown>,
+	contents: string = counted(count, hubItemNoun[hub])
 ): IPageDetails {
-	const noun = count === 1 ? hubItemNoun[hub] : `${hubItemNoun[hub]}s`;
 	const details: IPageDetails = {
 		title: name,
-		description: `${name} has ${count} ${noun} found by CultPodcasts.com`
+		description: `${name} has ${contents} found by CultPodcasts.com`
 	};
 	const art = latest ? resolveShareImageAbsoluteUrl(latest as SearchEpisodeImageFields) : undefined;
 	if (art && latest) {
@@ -351,7 +391,8 @@ function respondHub(
 	hub: CatalogueHub,
 	label: string,
 	displayName: string,
-	result: HubSearch
+	result: HubSearch,
+	contents?: string
 ): Response {
 	if (result.status !== 200) {
 		logCollector.add({ status: result.status });
@@ -365,7 +406,7 @@ function respondHub(
 		return c.text(logCollector.message ?? "No item found", 400);
 	}
 	logCollector.emit({ event: "page_details.hub_hit", outcome: "success" });
-	return c.json(hubPageDetails(hub, displayName, result.count, c.req.url, result.latest));
+	return c.json(hubPageDetails(hub, displayName, result.count, c.req.url, result.latest, contents));
 }
 
 /**
@@ -376,6 +417,8 @@ function respondHub(
  * organisation**: the flat `/news/{show}` route is dropped (cultpodcasts/RedditPodcastPoster#1652), so a show name
  * on its own has no reports under any organisation and returns "No item found". Shows resolve only through
  * {@link getNewsShowHubPageDetails}. TV hubs are untouched.
+ *
+ * An organisation with no reports but with news podcasts still has a hub (ADR 0008), described by their episodes.
  */
 export async function getHubPageDetails(
 	c: ActionContext,
@@ -387,17 +430,29 @@ export async function getHubPageDetails(
 	if (result.status !== 200 && !pageSearchUsesD1(c.env)) {
 		result = await searchHub(c, logCollector, legacyFilter);
 	}
+	if (target.hub === "news" && result.status === 200 && result.count === 0) {
+		const podcasts = await searchNewsPodcast(c, logCollector, target.name);
+		if (podcasts.status !== 200 || podcasts.count > 0) {
+			const contents = counted(podcasts.count, "episode");
+			return respondHub(c, logCollector, target.hub, target.name, target.name, podcasts, contents);
+		}
+	}
 	return respondHub(c, logCollector, target.hub, target.name, target.name, result);
 }
 
 /**
- * Page details for a NewsShow hub `GET /pagedetails/news/{outlet}/{show}` (cultpodcasts/RedditPodcastPoster#1652).
+ * Page details for a NewsShow or news podcast hub `GET /pagedetails/news/{outlet}/{show}`
+ * (cultpodcasts/RedditPodcastPoster#1652, #1672).
+ *
+ * A news podcast uses the same address as a show (ADR 0008). Its hub is the episodes with that `seriesName` under the
+ * organisation. When a show and a podcast of the organisation share the name, the one page counts both, is titled with
+ * the show's name and takes its art from the newest item of either.
  *
  * `{outlet}` is the organisation's display name (matched exactly on `seriesName`, then `podcastName`, as the org hub
  * does). `{show}` is resolved **within that organisation** ({@link resolveNewsShow}); exactly one show is a hit and
  * its hub filters `contentKind=NewsReport AND newsShowId={show}`, titled with the show's name.
  *
- * Everything else is 400 "No item found", never a fall-through to the organisation hub (that is `/news/{outlet}`
+ * With no news podcast of the name, everything else is 400 "No item found", never a fall-through to the organisation hub (that is `/news/{outlet}`
  * alone): an unknown show, a show that lives under a different organisation (not leaked), or a slug that fits two
  * different shows of the organisation (not guessed at). A failing show lookup is 400 "Search-api error".
  */
@@ -416,6 +471,12 @@ export async function getNewsShowHubPageDetails(
 		return c.text(logCollector.message ?? "Search-api error", 400);
 	}
 	if (resolution.outcome !== "found") {
+		const podcast = await searchNewsPodcast(c, logCollector, outlet, show);
+		if (podcast.status !== 200 || podcast.count > 0) {
+			const title = typeof podcast.latest?.seriesName === "string" ? podcast.latest.seriesName : show;
+			const contents = counted(podcast.count, "episode");
+			return respondHub(c, logCollector, "news", label, title, podcast, contents);
+		}
 		logCollector.addMessage(
 			resolution.outcome === "ambiguous"
 				? `news show '${label}' matches ${resolution.shows.length} shows of the organisation; not guessing`
@@ -426,5 +487,22 @@ export async function getNewsShowHubPageDetails(
 	}
 	logCollector.addMessage(`news show hub '${label}' resolved to show '${resolution.show.id}'`);
 	const result = await searchHub(c, logCollector, newsShowHubFilter(resolution.show.id));
-	return respondHub(c, logCollector, "news", label, resolution.show.name, result);
+	if (result.status !== 200) {
+		return respondHub(c, logCollector, "news", label, resolution.show.name, result);
+	}
+	// A failed podcast lookup does not take the show's page down with it.
+	const podcast = await searchNewsPodcast(c, logCollector, outlet, show);
+	if (podcast.count === 0) {
+		return respondHub(c, logCollector, "news", label, resolution.show.name, result);
+	}
+	const both: HubSearch = {
+		status: 200,
+		count: result.count + podcast.count,
+		latest: releasedAt(podcast.latest) > releasedAt(result.latest) ? podcast.latest : result.latest
+	};
+	const contents = [
+		...(result.count > 0 ? [counted(result.count, "report")] : []),
+		counted(podcast.count, "episode")
+	].join(" and ");
+	return respondHub(c, logCollector, "news", label, resolution.show.name, both, contents);
 }
