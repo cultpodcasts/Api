@@ -142,6 +142,7 @@ import {
 	stagedSubmissionCommitRequestSchema,
 	stagedSubmissionListResponseSchema,
 	stagedSubmissionMessageSchema,
+	stagedSubmissionDiscardRequestSchema,
 	stagedSubmissionReasonRequestSchema,
 	stagedSubmissionSchema,
 	discoverySubmitConflictSchema,
@@ -3438,11 +3439,11 @@ export const PostStagedSubmissionDiscardRoute = createOpenApiRoute(postStagedSub
 		tags: [OpenApiTags.Submission],
 		summary: "Discard a staged submission",
 		description:
-			`Command. ${stagedSubmissionFlagNote} A curator discards any item, a submitter only their own (another's is 404). The reason is required. The answer is an empty 202; GET the item to see it Discarded.`,
-		request: { params: stagedSubmissionIdParam, body: jsonBody(stagedSubmissionReasonRequestSchema) },
+			`Command. ${stagedSubmissionFlagNote} A curator discards any item, a submitter only their own (another's is 404). The reason is optional: the body, and \`reason\` in it, may be left out; a given reason is stored. The answer is an empty 202; GET the item to see it Discarded.`,
+		request: { params: stagedSubmissionIdParam, body: { ...jsonBody(stagedSubmissionDiscardRequestSchema), required: false } },
 		responses: {
 			202: { description: "Accepted (empty body)" },
-			400: { description: "A discard needs a non-blank reason", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
+			400: { description: "The body is not JSON", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
 			404: { description: "Unknown item (or another subject's, for a submitter), or the flag is off" },
 			409: { description: "Already committed or discarded", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
 			412: { description: "The item changed while it was being discarded; read it again", ...contentJson(z.union([stagedSubmissionMessageSchema, errorSchema])) },
