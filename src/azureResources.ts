@@ -35,5 +35,6 @@ export const AzureResourcePaths = {
 	[Endpoint.newsShow]: "/api/newsshow",
 	[Endpoint.newsReport]: "/api/newsreport",
 	[Endpoint.catalogueIdentityLookup]: "/api/catalogue/identity/lookup",
-	[Endpoint.stagedSubmissions]: "/api/StagedSubmissions"
+	[Endpoint.stagedSubmissions]: "/api/StagedSubmissions",
+	[Endpoint.proposal]: "/api/proposal"
 } as const satisfies Record<Endpoint, string>;

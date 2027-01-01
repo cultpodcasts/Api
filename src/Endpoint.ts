@@ -30,5 +30,6 @@ export enum Endpoint {
     newsReport,
     catalogueIdentityLookup,
     newsShow,
-    stagedSubmissions
+    stagedSubmissions,
+    proposal
 }
