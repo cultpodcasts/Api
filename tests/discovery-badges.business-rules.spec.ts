@@ -137,20 +137,6 @@ describe("GET /discovery-badges", () => {
 		expect(content.get.mock.calls.map(([key]) => key)).toEqual([DISCOVERY_HOLD_BADGES_KEY]);
 	});
 
-	it("staged submissions not yet published are zero, unlike the Discovery counts", async () => {
-		expect(await counts(["curate", "admin"], bucket({})))
-			.toEqual({ pendingSubmissions: null, openHolds: null, pendingStagedSubmissions: 0 });
-	});
-
-	it.each([
-		["not JSON", "<html>"],
-		["another version", { ...staged, version: 2 }],
-		["the wrong shape", { version: 1, staged: ["soon"], awaitingSupervisorReview: [] }]
-	])("a staged submission object that is %s is unknown, not zero", async (_name, value) => {
-		const content = bucket({ [PENDING_SUBMISSION_BADGES_KEY]: value });
-		expect((await counts(["curate"], content)).pendingStagedSubmissions).toBeNull();
-	});
-
 	it("an empty published queue is zero", async () => {
 		const content = bucket({
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { version: 1, entries: [] },
@@ -163,18 +149,24 @@ describe("GET /discovery-badges", () => {
 
 	it.each([
 		["missing", {}],
-		["not JSON", { [DISCOVERY_SUBMISSION_BADGES_KEY]: "<html>", [DISCOVERY_HOLD_BADGES_KEY]: "" }],
+		["not JSON", {
+			[DISCOVERY_SUBMISSION_BADGES_KEY]: "<html>",
+			[DISCOVERY_HOLD_BADGES_KEY]: "",
+			[PENDING_SUBMISSION_BADGES_KEY]: "<html>"
+		}],
 		["another version", {
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { ...submissions, version: 2 },
-			[DISCOVERY_HOLD_BADGES_KEY]: { ...holds, version: 2 }
+			[DISCOVERY_HOLD_BADGES_KEY]: { ...holds, version: 2 },
+			[PENDING_SUBMISSION_BADGES_KEY]: { ...staged, version: 2 }
 		}],
 		["the wrong shape", {
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { version: 1, entries: [{ submitter: "x", count: "1" }] },
-			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: ["soon"] }
+			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: ["soon"] },
+			[PENDING_SUBMISSION_BADGES_KEY]: { version: 1, staged: ["soon"], awaitingSupervisorReview: [] }
 		}]
 	])("an object that is %s is unknown, not zero", async (_name, objects) => {
-		const body = await counts(["curate", "admin"], bucket(objects));
-		expect(body).toMatchObject({ pendingSubmissions: null, openHolds: null });
+		expect(await counts(["curate", "admin"], bucket(objects)))
+			.toEqual({ pendingSubmissions: null, openHolds: null, pendingStagedSubmissions: null });
 	});
 
 	it("a failing storage read is unknown", async () => {

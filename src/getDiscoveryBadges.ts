@@ -46,22 +46,18 @@ async function hashSubject(subject: string): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/**
- * The published object, or null (unknown) when it is unreadable or a format this Worker does not know. A missing
- * object is `whenMissing`, unknown unless the caller says otherwise.
- */
+/** The published object, or null (unknown) when it is missing, unreadable or a format this Worker does not know. */
 async function readBadges<T>(
 	bucket: R2Bucket,
 	key: string,
 	schema: z.ZodType<T>,
-	logCollector: LogCollector,
-	whenMissing: T | null = null
+	logCollector: LogCollector
 ): Promise<T | null> {
 	try {
 		const object = await bucket.get(key);
 		if (object === null) {
 			logCollector.addMessage(`discovery_badges.missing ${key}`);
-			return whenMissing;
+			return null;
 		}
 		const parsed = schema.safeParse(await object.json());
 		if (parsed.success) {
@@ -105,14 +101,9 @@ async function openHolds(c: Auth0ActionContext, logCollector: LogCollector): Pro
 	return badges === null ? null : countLaterThanNow(badges.expiresAt);
 }
 
-/** Both states summed. Nothing published yet is zero, so this Worker can go out before the publisher. */
+/** Both states summed. */
 async function pendingStaged(c: Auth0ActionContext, logCollector: LogCollector): Promise<number | null> {
-	const badges = await readBadges(
-		c.env.Content,
-		PENDING_SUBMISSION_BADGES_KEY,
-		pendingStagedBadgesSchema,
-		logCollector,
-		{ version: 1, staged: [], awaitingSupervisorReview: [] });
+	const badges = await readBadges(c.env.Content, PENDING_SUBMISSION_BADGES_KEY, pendingStagedBadgesSchema, logCollector);
 	return badges === null ? null : countLaterThanNow([...badges.staged, ...badges.awaitingSupervisorReview]);
 }
 
