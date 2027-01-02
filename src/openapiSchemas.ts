@@ -3389,7 +3389,11 @@ export const stagedSubmissionBulkItemSchema = z.object({
 	outcome: z.string().optional(),
 	committed: z.boolean(),
 	skipped: z.boolean(),
-	reason: z.string().optional()
+	reason: z.string().optional(),
+	kind: z.string().optional(),
+	parentId: z.string().uuid().optional(),
+	childId: z.string().uuid().optional(),
+	parentCreated: z.boolean().optional().describe("Whether this item's commit created the parent. Absent on a skipped row.")
 });
 
 export const stagedSubmissionBulkResponseSchema = z.array(stagedSubmissionBulkItemSchema);
