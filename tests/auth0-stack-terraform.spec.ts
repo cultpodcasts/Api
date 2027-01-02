@@ -270,6 +270,20 @@ describe("Auth0 post-login action User-Roles (cultpodcasts/Api#549)", () => {
 		}
 	);
 
+	it("puts the display name Jon set, trimmed, on the access token only", async () => {
+		const out = await login({ user: { app_metadata: { displayName: "  Sample Curator " } } });
+		expect(out.accessToken).toEqual({ [`${NAMESPACE}/display_name`]: "Sample Curator" });
+		expect(out.idToken).toEqual({});
+	});
+
+	it.each([[undefined], [null], [""], ["   "], [42], [["Sample Curator"]]])(
+		"leaves the display name claim off when displayName is %j, never using the account name, nickname or email",
+		async (displayName) => {
+			const user = { name: "Account Name", nickname: "nick", email: "someone@example.test", app_metadata: { displayName } };
+			expect(await login({ user })).toEqual({ idToken: {}, accessToken: {} });
+		}
+	);
+
 	it("manages the existing action on post-login v3 and Node 22, never its binding, secrets or a second action", () => {
 		expect([...actionTf.matchAll(/^resource "([a-z0-9_]+)"/gm)].map((m) => m[1])).toEqual(["auth0_action"]);
 		expect(actionTf).toMatch(/name\s*=\s*"User-Roles"/);
