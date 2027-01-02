@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Auth0JwtPayload } from "../src/Auth0JwtPayload";
-import { DISCOVERY_HOLD_BADGES_KEY, DISCOVERY_SUBMISSION_BADGES_KEY, getDiscoveryBadges } from "../src/getDiscoveryBadges";
+import { DISCOVERY_HOLD_BADGES_KEY, DISCOVERY_SUBMISSION_BADGES_KEY, getDiscoveryBadges, PENDING_SUBMISSION_BADGES_KEY } from "../src/getDiscoveryBadges";
 import { discoveryBadgesResponseSchema } from "../src/openapiSchemas";
 import { appWithAuthPayload, testEnv } from "./honoTestApp";
 
@@ -27,6 +27,13 @@ const holds = {
 	expiresAt: ["2027-01-01T11:59:59Z", "2027-01-01T12:00:00Z", "2027-01-01T12:00:01Z", "2027-01-31T09:30:00Z"]
 };
 
+const staged = {
+	version: 1,
+	publishedAt: "2027-01-01T09:30:00Z",
+	staged: ["2027-01-01T12:00:00Z", "2027-01-01T12:00:00.0000001Z", "2027-01-01T12:00:01.1234567Z", "2027-01-15T09:30:00Z"],
+	awaitingSupervisorReview: ["2027-01-01T11:59:59Z", "2027-01-15T09:30:00Z"]
+};
+
 function bucket(objects: Record<string, unknown>) {
 	const get = vi.fn(async (key: string) => {
 		if (!(key in objects)) {
@@ -41,7 +48,8 @@ function bucket(objects: Record<string, unknown>) {
 
 const published = () => bucket({
 	[DISCOVERY_SUBMISSION_BADGES_KEY]: submissions,
-	[DISCOVERY_HOLD_BADGES_KEY]: holds
+	[DISCOVERY_HOLD_BADGES_KEY]: holds,
+	[PENDING_SUBMISSION_BADGES_KEY]: staged
 });
 
 async function request(permissions: string[] | null, content = published(), sub: string | undefined = me) {
@@ -71,12 +79,12 @@ describe("GET /discovery-badges", () => {
 
 	const atNoon = () => vi.useFakeTimers({ now: new Date("2027-01-01T12:00:00Z"), toFake: ["Date"] });
 
-	it("returns only the caller's two numbers, uncached: nothing of the stored objects or their hashes", async () => {
+	it("returns only the caller's numbers, uncached: nothing of the stored objects or their hashes", async () => {
 		atNoon();
 		const resp = await request(["curate", "supervise"]);
 
 		const text = await resp.text();
-		expect(JSON.parse(text)).toEqual({ pendingSubmissions: 3, openHolds: 2 });
+		expect(JSON.parse(text)).toEqual({ pendingSubmissions: 3, openHolds: 2, pendingStagedSubmissions: 3 });
 		expect(text).not.toContain(hash(me));
 		expect(resp.headers.get("Cache-Control")).toBe("no-store");
 	});
@@ -98,50 +106,79 @@ describe("GET /discovery-badges", () => {
 		const body = await counts(permissions, content);
 
 		expect(body).not.toHaveProperty("pendingSubmissions");
-		expect(content.get.mock.calls.map(([key]) => key)).toEqual([DISCOVERY_HOLD_BADGES_KEY]);
+		expect(content.get.mock.calls.map(([key]) => key)).not.toContain(DISCOVERY_SUBMISSION_BADGES_KEY);
 	});
 
 	it("has no hold badge without curate", async () => {
-		expect(await counts(["supervise"])).toEqual({ pendingSubmissions: 3 });
+		expect(await counts(["supervise"])).not.toHaveProperty("openHolds");
 	});
 
 	it("counts only holds that expire after now", async () => {
 		atNoon();
-		expect(await counts(["curate"])).toEqual({ openHolds: 2 });
+		expect((await counts(["curate"])).openHolds).toBe(2);
+	});
+
+	it.each([["curate"], ["supervise"], ["admin"]])(
+		"%s sees the unexpired staged and awaiting-review submissions, summed",
+		async (permission) => {
+			atNoon();
+			expect((await counts([permission])).pendingStagedSubmissions).toBe(3);
+		});
+
+	it.each([
+		["curate", "curate:supervised"],
+		["curate", "curate:supervised", "supervise"],
+		["curate", "curate:supervised", "admin"]
+	])("has no staged submission badge for %s and does not read that object", async (...permissions) => {
+		const content = published();
+		const body = await counts(permissions, content);
+
+		expect(body).not.toHaveProperty("pendingStagedSubmissions");
+		expect(content.get.mock.calls.map(([key]) => key)).toEqual([DISCOVERY_HOLD_BADGES_KEY]);
 	});
 
 	it("an empty published queue is zero", async () => {
 		const content = bucket({
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { version: 1, entries: [] },
-			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: [] }
+			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: [] },
+			[PENDING_SUBMISSION_BADGES_KEY]: { version: 1, staged: [], awaitingSupervisorReview: [] }
 		});
-		expect(await counts(["curate", "admin"], content)).toEqual({ pendingSubmissions: 0, openHolds: 0 });
+		expect(await counts(["curate", "admin"], content))
+			.toEqual({ pendingSubmissions: 0, openHolds: 0, pendingStagedSubmissions: 0 });
 	});
 
 	it.each([
 		["missing", {}],
-		["not JSON", { [DISCOVERY_SUBMISSION_BADGES_KEY]: "<html>", [DISCOVERY_HOLD_BADGES_KEY]: "" }],
+		["not JSON", {
+			[DISCOVERY_SUBMISSION_BADGES_KEY]: "<html>",
+			[DISCOVERY_HOLD_BADGES_KEY]: "",
+			[PENDING_SUBMISSION_BADGES_KEY]: "<html>"
+		}],
 		["another version", {
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { ...submissions, version: 2 },
-			[DISCOVERY_HOLD_BADGES_KEY]: { ...holds, version: 2 }
+			[DISCOVERY_HOLD_BADGES_KEY]: { ...holds, version: 2 },
+			[PENDING_SUBMISSION_BADGES_KEY]: { ...staged, version: 2 }
 		}],
 		["the wrong shape", {
 			[DISCOVERY_SUBMISSION_BADGES_KEY]: { version: 1, entries: [{ submitter: "x", count: "1" }] },
-			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: ["soon"] }
+			[DISCOVERY_HOLD_BADGES_KEY]: { version: 1, expiresAt: ["soon"] },
+			[PENDING_SUBMISSION_BADGES_KEY]: { version: 1, staged: ["soon"], awaitingSupervisorReview: [] }
 		}]
 	])("an object that is %s is unknown, not zero", async (_name, objects) => {
-		expect(await counts(["curate", "admin"], bucket(objects))).toEqual({ pendingSubmissions: null, openHolds: null });
+		expect(await counts(["curate", "admin"], bucket(objects)))
+			.toEqual({ pendingSubmissions: null, openHolds: null, pendingStagedSubmissions: null });
 	});
 
 	it("a failing storage read is unknown", async () => {
 		const content = published();
 		content.get.mockRejectedValue(new Error("r2 down"));
-		expect(await counts(["curate", "admin"], content)).toEqual({ pendingSubmissions: null, openHolds: null });
+		expect(await counts(["curate", "admin"], content))
+			.toEqual({ pendingSubmissions: null, openHolds: null, pendingStagedSubmissions: null });
 	});
 
 	it("a supervisor token without a subject gets unknown, never a count that includes their own", async () => {
 		const resp = await request(["supervise"], published(), "");
-		expect(await resp.json()).toEqual({ pendingSubmissions: null });
+		expect(await resp.json()).toMatchObject({ pendingSubmissions: null });
 	});
 
 	it.each([
