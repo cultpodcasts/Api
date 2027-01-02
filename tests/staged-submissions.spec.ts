@@ -448,14 +448,15 @@ describe("staged-submissions proxy", () => {
 		});
 
 		it("passes the commit-high-confidence rows through", async () => {
-			const rows = [{ stagedSubmissionId: id, outcome: "Committed", committed: true, skipped: false }, { stagedSubmissionId: parentId, committed: false, skipped: true, reason: "Low confidence" }];
+			const rows = [{ stagedSubmissionId: id, outcome: "Committed", committed: true, skipped: false, kind: "Episode", parentId, childId: id, parentCreated: true }, { stagedSubmissionId: parentId, committed: false, skipped: true, reason: "Low confidence" }];
 			stubAzure(200, rows);
 			const app = appWithPermissions("/staged-submissions/commit-high-confidence", "post", postStagedSubmissionsCommitHighConfidence, ["curate"]);
 
 			const resp = await app.request("/staged-submissions/commit-high-confidence", { method: "POST", headers: authJsonHeaders }, testEnv());
 
 			expect(await resp.json()).toEqual(rows);
-			expect(stagedSubmissionBulkResponseSchema.safeParse(rows).success).toBe(true);
+			// parse strips unpublished fields, so equality proves the ids are in the schema.
+			expect(stagedSubmissionBulkResponseSchema.parse(rows)).toEqual(rows);
 		});
 	});
 
