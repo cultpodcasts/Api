@@ -2388,7 +2388,7 @@ export const GetDiscoveryBadgesRoute = createOpenApiRoute(getDiscoveryBadges, {
     schema: {
         tags: [OpenApiTags.Discovery],
         summary: "Get the caller's Discovery badge counts",
-        description: "Query, read from storage the Functions publish; never calls Azure, not cached. `openHolds` is returned to `curate`. `pendingSubmissions` is returned to `admin` or `supervise` without `curate:supervised`: submissions the caller may review. A count the caller has no badge for is omitted; null means unknown (not yet published or unreadable), not zero. A count may be stale until the next write or Discovery run.",
+        description: "Query, read from storage the Functions publish; never calls Azure, not cached. `openHolds` is returned to `curate`. `pendingSubmissions` is returned to `admin` or `supervise` without `curate:supervised`: submissions the caller may review. `pendingStagedSubmissions` is returned to `curate`, `supervise` or `admin` without `curate:supervised`: staged submissions waiting for a curator or a supervisor. A count the caller has no badge for is omitted; null means unknown (not yet published or unreadable), not zero. A count may be stale until the next write or Discovery run.",
         responses: {
             200: { description: "The caller's counts", ...contentJson(discoveryBadgesResponseSchema) },
             ...authResponses

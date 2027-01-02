@@ -9,9 +9,12 @@ import { LogCollector } from "./LogCollector";
  * Toolbar Discovery badge counts (Api#576), served from the two R2 objects the Functions publish (RPP #2261;
  * format: RPP docs/discovery-curation-api.md). Never calls Azure. Only the caller's own numbers leave the Worker:
  * never the stored object or its subject hashes, in a response or a log.
+ *
+ * The same read serves the pending staged submissions count (Api#617), from a third object (RPP #2331).
  */
 export const DISCOVERY_SUBMISSION_BADGES_KEY = "discovery-submission-badges";
 export const DISCOVERY_HOLD_BADGES_KEY = "discovery-hold-badges";
+export const PENDING_SUBMISSION_BADGES_KEY = "pending-submission-badges";
 
 const submissionBadgesSchema = z.object({
 	version: z.literal(1),
@@ -24,9 +27,17 @@ const submissionBadgesSchema = z.object({
 	)
 });
 
+const expiriesSchema = z.array(z.string().refine((value) => !Number.isNaN(Date.parse(value))));
+
 const holdBadgesSchema = z.object({
 	version: z.literal(1),
-	expiresAt: z.array(z.string().refine((value) => !Number.isNaN(Date.parse(value))))
+	expiresAt: expiriesSchema
+});
+
+const pendingStagedBadgesSchema = z.object({
+	version: z.literal(1),
+	staged: expiriesSchema,
+	awaitingSupervisorReview: expiriesSchema
 });
 
 /** Lower-case hex SHA-256 of the UTF-8 Auth0 `sub`, as the publisher hashes it. */
@@ -79,19 +90,28 @@ async function pendingSubmissions(
 		.reduce((sum, entry) => sum + entry.count, 0);
 }
 
-/** Holds expire with no write, so only expiry times later than now count. */
+/** Holds and staged items expire with no write, so only expiry times later than now count. */
+function countLaterThanNow(expiries: string[]): number {
+	const now = Date.now();
+	return expiries.filter((expiry) => Date.parse(expiry) > now).length;
+}
+
 async function openHolds(c: Auth0ActionContext, logCollector: LogCollector): Promise<number | null> {
 	const badges = await readBadges(c.env.Content, DISCOVERY_HOLD_BADGES_KEY, holdBadgesSchema, logCollector);
-	if (badges === null) {
-		return null;
-	}
-	const now = Date.now();
-	return badges.expiresAt.filter((expiry) => Date.parse(expiry) > now).length;
+	return badges === null ? null : countLaterThanNow(badges.expiresAt);
+}
+
+/** Both states summed. */
+async function pendingStaged(c: Auth0ActionContext, logCollector: LogCollector): Promise<number | null> {
+	const badges = await readBadges(c.env.Content, PENDING_SUBMISSION_BADGES_KEY, pendingStagedBadgesSchema, logCollector);
+	return badges === null ? null : countLaterThanNow([...badges.staged, ...badges.awaitingSupervisorReview]);
 }
 
 /**
  * Query. A number is the caller's count, null means unknown, and a count the caller has no badge for is omitted:
- * `openHolds` needs `curate`; `pendingSubmissions` needs `admin` or `supervise` without `curate:supervised`.
+ * `openHolds` needs `curate`; `pendingSubmissions` needs `admin` or `supervise` without `curate:supervised`;
+ * `pendingStagedSubmissions` needs `curate`, `supervise` or `admin` without `curate:supervised`, as those callers
+ * read every staged item.
  */
 export async function getDiscoveryBadges(c: Auth0ActionContext): Promise<Response> {
 	const payload: Auth0JwtPayload = c.var.auth0("payload");
@@ -109,16 +129,18 @@ export async function getDiscoveryBadges(c: Auth0ActionContext): Promise<Respons
 	const isAdmin = !supervised && hasPermission(payload, "admin");
 	const reviews = isAdmin || (!supervised && hasPermission(payload, "supervise"));
 	const curates = hasPermission(payload, "curate");
+	const readsEveryStagedItem = !supervised && (curates || reviews);
 	if (!reviews && !curates) {
 		logCollector.emitError({ event: "discovery_badges.forbidden", outcome: "forbidden" });
 		return c.json({ error: "Forbidden" }, 403);
 	}
 
-	const [submissions, holds] = await Promise.all([
+	const [submissions, holds, staged] = await Promise.all([
 		reviews ? pendingSubmissions(c, isAdmin, payload.sub, logCollector) : undefined,
-		curates ? openHolds(c, logCollector) : undefined
+		curates ? openHolds(c, logCollector) : undefined,
+		readsEveryStagedItem ? pendingStaged(c, logCollector) : undefined
 	]);
 	logCollector.emit({ event: "discovery_badges.ok", outcome: "success" });
 	// JSON drops undefined members: a badge the caller does not have is omitted.
-	return c.json({ pendingSubmissions: submissions, openHolds: holds });
+	return c.json({ pendingSubmissions: submissions, openHolds: holds, pendingStagedSubmissions: staged });
 }
