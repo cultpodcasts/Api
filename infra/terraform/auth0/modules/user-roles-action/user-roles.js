@@ -15,4 +15,11 @@ exports.onExecutePostLogin = async (event, api) => {
   if (Array.isArray(supervisorIds) && supervisorIds.length > 0 && supervisorIds.every((id) => typeof id === 'string')) {
     api.accessToken.setCustomClaim(`${namespace}/supervisors`, supervisorIds);
   }
+
+  // The name Jon sets for a curator, shown on the Discovery review page (cultpodcasts/Api#623). Only
+  // app_metadata, which the user cannot edit: never the account name, nickname or email.
+  const displayName = event.user.app_metadata?.displayName;
+  if (typeof displayName === 'string' && displayName.trim() !== '') {
+    api.accessToken.setCustomClaim(`${namespace}/display_name`, displayName.trim());
+  }
 };

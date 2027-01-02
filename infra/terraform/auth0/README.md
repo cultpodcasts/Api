@@ -197,7 +197,10 @@ staging: rebase that branch.
 
 - Claims: `https://api.cultpodcasts.com/roles` on the ID and access tokens (as before), and
   `https://api.cultpodcasts.com/supervisors` on the access token when `app_metadata.supervisorIds` is a non-empty
-  list of strings. It does not look at the audience, so both apply to MCP sign-ins too.
+  list of strings, and
+  `https://api.cultpodcasts.com/display_name` on the access token when `app_metadata.displayName` is a non-blank
+  string (trimmed; Api#623; never the account name, nickname or email). It does not look at the audience, so all of
+  these apply to MCP sign-ins too.
 - Runtime: Node 22, which Auth0 recommends (Node 18 is deprecated). Trigger: post-login v3.
 - The management app needs `read:actions`, `update:actions` and `create:actions` (Auth0 requires `create:actions`
   to deploy) **before** the first plan with this module. Without `read:actions` the plan fails at the import, so
