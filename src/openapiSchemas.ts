@@ -2220,7 +2220,8 @@ export const subjectsNameListResponseSchema = z.array(z.object({
 /** GET /discovery-badges (Api#576). Omitted: the caller has no such badge. Null: unknown, not zero. */
 export const discoveryBadgesResponseSchema = z.strictObject({
 	pendingSubmissions: z.number().int().nonnegative().nullable().optional(),
-	openHolds: z.number().int().nonnegative().nullable().optional()
+	openHolds: z.number().int().nonnegative().nullable().optional(),
+	pendingStagedSubmissions: z.number().int().nonnegative().nullable().optional()
 });
 
 /** ContentPublisher DiscoveryInfo (R2 `discovery-info`). */
